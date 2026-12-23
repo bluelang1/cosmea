@@ -963,8 +963,13 @@ async fn first_change_on_a_fresh_hub(url: &str, delay: Duration) -> bool {
     matches!(s.next(Duration::from_secs(3)).await, Next::Event(e) if e.event == "task.add")
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_change_committed_while_the_hub_reads_its_first_head_still_reaches_the_stream() {
+/// Each trial runs on a runtime of its own. A server's hub tasks (listener and poll) hold its
+/// `Db` for as long as their runtime lives, so on one shared runtime the pools and listener
+/// connections of all 20 trials stayed open until the test ended (about 100 connections, the
+/// whole of a default PostgreSQL server). Dropping a trial's runtime ends its tasks and closes
+/// its connections, so only the four running trials hold any.
+#[test]
+fn a_change_committed_while_the_hub_reads_its_first_head_still_reaches_the_stream() {
     let Some(url) = pg_url() else { return };
     let mut lost = Vec::new();
     // Four at a time: the shared database serves other tests too.
@@ -973,12 +978,19 @@ async fn a_change_committed_while_the_hub_reads_its_first_head_still_reaches_the
         for k in 0..4u64 {
             let url = url.clone();
             let delay = Duration::from_micros(((batch * 4 + k) % 8) * 500);
-            trials.push(tokio::spawn(async move {
-                (delay, first_change_on_a_fresh_hub(&url, delay).await)
+            trials.push(std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let got = rt.block_on(first_change_on_a_fresh_hub(&url, delay));
+                drop(rt);
+                (delay, got)
             }));
         }
         for t in trials {
-            let (delay, got) = t.await.unwrap();
+            let (delay, got) = t.join().unwrap();
             if !got {
                 lost.push(delay);
             }
