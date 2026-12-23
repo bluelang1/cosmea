@@ -229,7 +229,8 @@ other `/v1` routes.
     person | unknown}`.
   - **Gravity events** (`work_approved work_rejected attempt_failed lease_expired task_cancelled
     task_reopened review_done`) are written by the server only, in the write's transaction; no route writes or
-    deletes them and the table refuses changes and removal (row and statement triggers). No score is computed yet.
+    deletes them and the table refuses changes and removal (row and statement triggers). Scores are
+    computed from them on read (`GET /v1/gravity/scores`; see "Gravity scores" below).
   - **Board text:** control characters (except newline and tab), Unicode tag characters and
     bidirectional controls are refused (422) in every text field; emoji with the zero-width
     joiner pass the server's check (the store's own cleaning then drops format characters).
@@ -609,9 +610,9 @@ defaults. Unknown keys in the file are refused.
 | `[artifacts]` `init_if_empty` | (file only) | `false` | Let `serve` make the store (the folder and its marker `.cosmea-artifact-store`) at startup when `dir` is absent or empty. Without the marker the store is unavailable (503 `artifacts_unavailable`, the cleanup does nothing); a request never makes `dir` |
 | `[artifacts]` `account_max_bytes`, `idle_timeout_secs` | (file only) | `21474836480`, `60` | Bytes one uploading account may store over all tasks (413 `account_quota`); an upload body or a download reader idle this long is cut (408 `upload_stalled`). At most 2 uploads per runner at once (429 `too_many_uploads`) |
 | `[artifacts]` `request_timeout_secs`, `cleanup_every_secs` | (file only) | `1800`, `3600` | Request timeout of the artifact routes (the body limit and `request_timeout_secs` of the other routes do not apply to them), and the least time between two cleanups (run by the sweeper) |
-| `[checks]` `check_wait_secs`, `run_secs` | (file only) | `1800`, `1800` | Step S-R1: a requested check expires this long after its request, a claimed one this long after its claim (each 60-86400) |
-| `[checks]` `issuer_open_max` | (file only) | `50` | Step S-R1: the most open checks one issuer account may have over all its tasks (1-10000; 409 `check_queue_full` beyond) |
-| `[checks]` `pair_open_max`, `pair_daily_max` | (file only) | `5`, `100` | Step S-R1: per executor account and issuer account, the most open checks (1-10000; 409 `check_pair_open`) and the most requested in a rolling 24 hours, whatever became of them (1-1000000; 409 `check_pair_daily`) |
+| `[checks]` `check_wait_secs`, `run_secs` | (file only) | `1800`, `1800` | A requested check expires this long after its request, a claimed one this long after its claim (each 60-86400) |
+| `[checks]` `issuer_open_max` | (file only) | `50` | The most open checks one issuer account may have over all its tasks (1-10000; 409 `check_queue_full` beyond) |
+| `[checks]` `pair_open_max`, `pair_daily_max` | (file only) | `5`, `100` | Per executor account and issuer account, the most open checks (1-10000; 409 `check_pair_open`) and the most requested in a rolling 24 hours, whatever became of them (1-1000000; 409 `check_pair_daily`) |
 | `[gravity]` `approve_points`, `reject_points`, `failure_points`, `expired_points`, `discard_points` | (file only) | `10`, `10`, `5`, `5`, `5` | Points of each scored outcome (0-1000) |
 | `[gravity]` `half_life_days`, `pair_window_days` | (file only) | `90`, `30` | An event's weight halves every `half_life_days` (1-3650); repeats from the same approver to the same worker halve within `pair_window_days` (0-3650; 0: never) |
 | `[gravity]` `probation_tasks`, `min_events` | (file only) | `5`, `10` | Scored tasks before an account leaves probation (0-1000); scored events before a subject is listed and ranked (0-100000) |
@@ -703,7 +704,8 @@ does not send `Strict-Transport-Security`; set it on the proxy that terminates T
     BBARIT_TEST_PG_URL=postgres://postgres:change-me@127.0.0.1:5432/postgres \
     BBARIT_TEST_PG_REQUIRED=1 cargo test -p barycenter --locked
 
-The PostgreSQL tests use the same variables as the store's. They need a superuser URL; each test makes a fresh schema (one also a fresh role) and
+The PostgreSQL tests use the same variables as the store's (the `BBARIT_TEST_PG_*` names come
+from the shared board store crate, `store/`). They need a superuser URL; each test makes a fresh schema (one also a fresh role) and
 leaves it there, so point them at a throwaway server. `tests/pg.rs` covers migration and
 readiness, `tests/accounts.rs` accounts, tokens and the `/v1` API, `tests/signin.rs` browser
 sign-in against a fake GitHub and OpenID Connect provider it runs on loopback, `tests/device.rs`

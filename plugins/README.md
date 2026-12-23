@@ -23,10 +23,18 @@ computer up") can then register the wrappers for you.
 | `gemini/` | Gemini CLI extension |
 
 The wrappers live in this public repository. The Claude Code plugin's manifest and the
-marketplace file are validated in CI with `claude plugin validate --strict`, and the repository's
-tests run the install commands of all three wrappers against stand-in programs. Installing any
-wrapper into the real product has not been tested yet, and neither has adding this repository as a
-marketplace or extension source by its address.
+marketplace file are validated in CI with `claude plugin validate --strict`. The repository's
+tests (`client/tests/init.rs`) run the commands `cosmea init` issues against stand-in programs,
+not the real products:
+
+| Product | Run against a stand-in by the tests | Shown below, run by no test |
+|---|---|---|
+| Claude Code | `claude plugin marketplace add <folder>`, `claude plugin install cosmea@cosmea` | none |
+| Codex | `codex mcp add cosmea -- <program> mcp` (the MCP server, not the plugin) | `codex plugin marketplace add`, `codex plugin add` |
+| Gemini CLI | `gemini extensions install <folder>/plugins/gemini --consent --skip-settings` | the same command without `--consent --skip-settings` |
+
+Installing any wrapper into the real product has not been tested yet, and neither has adding this
+repository as a marketplace or extension source by its address.
 
 ## `claude/`: the Claude Code plugin
 

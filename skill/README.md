@@ -39,4 +39,5 @@ names against the server's list, and the links:
     cargo test -p cosmea --test wrappers
 
 It is a tripwire, not a proof. A word list cannot tell a harmless sentence from a harmful one in
-other words. So the maintainer reads the skill text line by line before a release.
+other words, so the rules above apply to the text itself, and the skill text is reviewed as part
+of the source like any other change.

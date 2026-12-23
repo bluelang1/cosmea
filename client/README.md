@@ -285,8 +285,11 @@ A task is taken when, in this order: it is open; it waits on no dependency; **it
 this runner's own account** (`own-tasks-only`), unless `[accept]` opts in (see "Other
 accounts' tasks" below); its type is
 served; its product (if it names one) is offered here and not at a usage limit; and its
-repository is one of `repositories` and is a git checkout here (a task without a repository is
-not taken). Remotes compare without scheme, user, `.git` and case
+workspace can be served here. For a `local` workspace (also when the task names none) that means
+its repository is one of `repositories` and is a git checkout here; a `local` task without a
+repository is not taken. `git` tasks (a remote repository) and `none` tasks (no repository, an
+empty private directory) have their own rules: `[[remote]]` and "Tasks without a repository" in
+the [root README](../README.md#runner-settings). Remotes compare without scheme, user, `.git` and case
 (`git@host:org/repo.git` equals `https://host/org/repo`).
 
 One runner per credentials directory and server: a lock file `runner-<hash>.lock` and a control
@@ -298,8 +301,8 @@ every log line. Board text such as task titles is not logged.
 
 ## Other accounts' tasks
 
-By default a runner takes only its own account's tasks and its presence report is the one from
-before this stage (no `accepts`). The `[accept]` table opts in (see the settings notes in
+By default a runner takes only its own account's tasks and its presence report carries no
+`accepts`. The `[accept]` table opts in (see the settings notes in
 `src/runner/settings.rs`):
 
 ```toml
@@ -341,8 +344,9 @@ same_company = false     # see the warning below
   until it can, such a runner takes no other account's task at all (the status says why).
 - **Your provider's terms.** You are responsible for following your AI provider's terms for
   every task your workers take, including other accounts' tasks and the use of
-  `same_company = true`. Cosmea does not make any shared use of an account or subscription
-  permitted; the setting only changes which tasks the runner offers to take.
+  `same_company = true`. Nothing in Cosmea grants permission to share an account or
+  subscription; your provider's terms decide. The setting only changes which tasks the runner
+  offers to take.
 - `daily_max_tokens` / `daily_max_cost_usd` are sent with `accepts`; the server enforces them for
   other accounts' work. The runner does not count them itself.
 - Windows: other accounts' tasks are refused ("not verified there").
@@ -450,7 +454,8 @@ in the relay's private folder, and one tool to report its verdict. Its settings,
 `PreToolUse` hook and the sandbox refuse anything else (credential places and the mirror
 included), and it starts from an empty environment with only the names the runner allows. Everything the other account wrote (task text, file names, the
 diff) goes in as quoted data and cannot close the quoted block. Reviews run only with the
-product on the host (with a container isolation the result is held).
+product on the host (with container isolation, which is not usable yet, see "Security model and
+limits", the result would be held).
 
 ```toml
 [review]
@@ -481,13 +486,20 @@ task. What it may do is limited by:
 - The runner's pre-tool hook (`cosmea worker-hook`), which Claude Code calls before a tool runs
   and which refuses what the runner's rules do not allow, or anything when it cannot reach the
   runner.
-- With `[isolation] mode = "container"`, a container per worker, as your container runtime and
-  its set-up provide it.
 - For your own write-only tasks, the relay and the review before a result lands, as the
   sections above describe them.
 
+The worker runs on the host, as your user. Container isolation (`[isolation] mode =
+"container"`, a container per worker) exists in the code but is **not usable yet**: a
+container-mode runner takes work only with a released worker image, and the list of released
+images (`RELEASED_WORKER_IMAGES` in `src/runner/isolation.rs`) is empty, so the runner logs that it
+takes no work. The worker image (`worker-image/Dockerfile`) bundles a third-party agent CLI, so it
+is not distributed; you would build it yourself. Only `allow_unreleased_image = true`, for tests
+and development, lets container mode take work. The container settings described in this file
+are reference for that mode.
+
 These limits reduce risk; they are not a guarantee. They are only as strong as those features of
-the agent CLI and your container or sandbox set-up. Limits already stated in this file:
+the agent CLI and its sandbox on your computer. Limits already stated in this file:
 
 - On the host the worker runs as your user. The credential rules are tripwires, not a wall: code
   that an allowed command runs (a build script) can drop a variable or call a secure store
@@ -537,7 +549,8 @@ path. Every worker gets `COSMEA_WORKER=1`, with which `cosmea` refuses this comp
 and never the runner's D-Bus session, keyring, `COSMEA_TOKEN_STORE` or `COSMEA_CONFIG_DIR`
 variables. On the host these are tripwires, not a wall: the worker runs as your user, so code
 that an allowed command runs (a build script) can drop the variable or call the store itself. In
-container mode there is no secure store and no credentials folder inside the container.
+container mode (not usable yet, see "Security model and limits") there is no secure store and no
+credentials folder inside the container.
 
 ## Workers
 
@@ -649,7 +662,7 @@ then (its lease runs out on the server).
 worker (state, task, branch, worktree, permissions, refusals, and `used so far`:
 tokens by kind, cost, model calls, seconds, models and the limits) and `since start` (the
 runner's totals). `--json` prints the status answer as one object with `running: true`; text
-is cleaned of control characters. Keys (camelCase; later stages only add keys):
+is cleaned of control characters. Keys (camelCase; new versions may add keys):
 
 - `pid`, `server`, `runner`, `account`, `startedAt`, `mode`, `cursor`, `teams`,
   `wouldTake`, `lastChangeAt`, `presenceAt`;
@@ -794,7 +807,8 @@ After updating cosmea, restart the runner: the running one is still the old vers
     BBARIT_TEST_PG_URL=postgres://postgres:change-me@127.0.0.1:5432/postgres \
     BBARIT_TEST_PG_REQUIRED=1 cargo test -p cosmea --locked
 
-`tests/login.rs` serves a real Barycenter on a loopback port against PostgreSQL (a fresh schema
+The `BBARIT_TEST_PG_*` names come from the shared board store crate (`store/`); these tests use
+the same names. `tests/login.rs` serves a real Barycenter on a loopback port against PostgreSQL (a fresh schema
 per test, left in the throwaway server), runs the real login with a stand-in for the person in
 the browser (it approves through the server's pages over HTTP), then `whoami` and `logout`, and
 checks the token is refused afterwards. `tests/runner.rs` runs the runner against a scripted
