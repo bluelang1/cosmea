@@ -2,13 +2,29 @@
 
 One folder per agent product. A wrapper holds no program and no logic: it tells the product to
 start `cosmea mcp` (the board over stdin and stdout, lead side only) and gives it the skill. The
-program itself is installed separately and must be on `PATH`; the wrapper does not download it.
+program itself is not included and must be on `PATH`; the wrapper does not download it.
 
-| Folder | Product | Stage |
-|---|---|---|
-| `claude/` | Claude Code plugin | M5g |
-| `codex/` | Codex plugin | M5h |
-| `gemini/` | Gemini CLI extension | M5i |
+No binaries or packages are published. Build the program from a checkout of this repository and
+copy it to a folder on your `PATH`, then sign the computer in:
+
+```
+cargo build --release -p cosmea --locked
+cp target/release/cosmea ~/.local/bin/    # or any other folder on your PATH
+cosmea login --server <board address>
+```
+
+`cosmea init --register claude --wrappers <path to checkout>` (see `client/README.md`, "Setting a
+computer up") can then register the wrappers for you.
+
+| Folder | Product |
+|---|---|
+| `claude/` | Claude Code plugin |
+| `codex/` | Codex plugin |
+| `gemini/` | Gemini CLI extension |
+
+The wrappers live in this public repository. Installing them from a local checkout is the only
+method that has been exercised; adding this repository as a marketplace or extension source by
+its address is not yet tested.
 
 ## `claude/`: the Claude Code plugin
 
@@ -18,8 +34,9 @@ program itself is installed separately and must be on `PATH`; the wrapper does n
 - `skills/cosmea/`: a copy of `skill/cosmea/` (see below).
 
 The marketplace file is `.claude-plugin/marketplace.json` at the repository root (the place Claude
-Code requires); its one entry points at `./plugins/claude`. Until the public home of the wrappers
-is decided (plan §5 Q1) it is used from a local checkout of this repository only.
+Code requires); its one entry points at `./plugins/claude`. Use it from a local checkout of this
+repository, as `cosmea init` does (`claude plugin marketplace add <folder>`, then
+`claude plugin install cosmea@cosmea`).
 
 What the plugin deliberately does not have: hooks, agents, commands, monitors, a `bin/` folder, an
 `engines` key, a setting for the token or the pool size. The token never passes through the
@@ -46,8 +63,8 @@ Neither marketplace file may hold a version of its own.
 - `skills/cosmea/`: a copy of `skill/cosmea/` (see below).
 
 The marketplace file is `.agents/plugins/marketplace.json` at the repository root; its one entry
-points at `./plugins/codex`. As with the Claude Code plugin, it is used from a local checkout of
-this repository only:
+points at `./plugins/codex`. It is meant to be used from a local checkout of this repository
+(not yet tested, see below):
 
 ```
 codex plugin marketplace add <path to checkout>
@@ -80,17 +97,16 @@ writes them.
   extension is active. It repeats the safety rules and points at the skill.
 - `skills/cosmea/`: a copy of `skill/cosmea/` (see below).
 
-There is no marketplace file: Gemini CLI installs an extension from a folder or a repository. As
-with the two plugins, it is used from a local checkout of this repository only `[to verify]`:
+There is no marketplace file: Gemini CLI installs an extension from a folder or a repository. It
+is meant to be installed from a local checkout of this repository:
 
 ```
 gemini extensions install <path to checkout>/plugins/gemini
 ```
 
-**Not tried with a real Gemini CLI.** The files follow the published format and the tests below
-read them, but nobody has installed the extension yet, so the command above is from the vendor's
-pages. Antigravity CLI, which replaced
-Gemini CLI for unpaid and Google One accounts, was not looked at.
+**Not yet tested:** installing from a local checkout. The files follow the published format and
+the tests below read them, but nobody has installed the extension with a real Gemini CLI yet, so
+the command above is from the vendor's pages.
 
 What the extension deliberately does not have: hooks, commands, sub-agents, a `policies/` folder,
 `excludeTools`, `trust` (an extension cannot set it, so Gemini CLI's own question before a tool
@@ -98,8 +114,8 @@ call stays), and an `env` block. The token never passes through the extension, a
 
 **The setting.** Empty is meant to mean: use this computer's one stored sign-in. A person signed
 in to several board servers fills in the address of one; Gemini CLI passes it to the program as
-the environment variable `COSMEA_SERVER`, and the program checks it, as above. Whether Gemini CLI
-lets it stay empty is `[to verify]`.
+the environment variable `COSMEA_SERVER`, and the program checks it, as above. Not yet tested: whether
+Gemini CLI lets it stay empty.
 
 **Version.** `version` and the value after `--wrapper-version`, both in `gemini-extension.json`,
 equal the program's version, and so the two plugins'; `scripts/release/stamp-version.sh` writes

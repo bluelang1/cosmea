@@ -39,6 +39,4 @@ names against the server's list, and the links:
     cargo test -p cosmea --test wrappers
 
 It is a tripwire, not a proof. A word list cannot tell a harmless sentence from a harmful one in
-other words. So before the first release the lead session and the owner each read the text line by
-line, and the design notes (not in this repository) record who read which commit. After that, a change of the
-text needs the same reading.
+other words. So the maintainer reads the skill text line by line before a release.
