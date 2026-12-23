@@ -1,14 +1,17 @@
 # server (`barycenter`)
 
-Barycenter, the Cosmea board server: one Rust binary for Linux in front of PostgreSQL. Stage
-M1b (the skeleton) has configuration, an explicit migration, the database clock, and the
-`/health`, `/ready` and `/version` endpoints. Stage M1c part 1 adds accounts, runners (one per
-computer), access tokens, token checking, the `/v1` account and admin API and the operator's
-`account` / `token` commands. Part 2 adds browser sign-in through GitHub and OpenID Connect,
-browser sessions, the membership rule and sign-up with a nickname. Part 3 adds device login for
-the `cosmea` CLI (RFC 8628) and the account pages (account, computers, sessions, admin); the
-board API comes in M1d (see the design document, "M1 sub-stages"; not in this repository).
-Choices are in the stage M1b and M1c design notes (not in this repository).
+Barycenter, the Cosmea board server: one Rust binary for Linux in front of PostgreSQL. It has:
+
+- configuration, an explicit migration, the database clock, and the `/health`, `/ready` and
+  `/version` endpoints;
+- accounts, runners (one per computer), access tokens, the `/v1` account and admin API and the
+  operator's `account` / `token` commands;
+- browser sign-in through GitHub and OpenID Connect, browser sessions, the membership rule,
+  sign-up with a nickname, device login for the `cosmea` CLI (RFC 8628) and the account pages
+  (account, computers, sessions, admin);
+- the board API (teams, tasks, attempts, decisions, approvals), the artifact store, gravity
+  scores, the change stream, the MCP endpoint (`POST /mcp`) and runner presence, all described
+  below.
 
 ## Run it locally
 
@@ -471,7 +474,8 @@ Decisions: stage M1f design notes (not in this repository); schema v7.
   argument chooses which; the read only brings that end forward by up to about one sweep interval). Each tool runs the `/v1` route it names, so rights, fencing, limits and audit are the
   API's. Board text in results (text and structured content) comes only inside
   `<board-data part=… origin=… written-by=…>` envelopes with `<`, `>`, `&` escaped; structured
-  content adds server-decided `facts` (lease epoch, states, numbers). A stdio bridge (`cosmea mcp`) is stage M5, not built yet.
+  content adds server-decided `facts` (lease epoch, states, numbers). The stdio bridge for agent products is `cosmea mcp`
+  (see `client/README.md`, "The MCP bridge").
 
 ## Runner presence (stage M2a)
 
@@ -619,7 +623,7 @@ defaults. Unknown keys in the file are refused.
 | `[gravity]` `horizon_days`, `max_events` | (file only) | `730`, `100000` | Stage M4e: how far back and how many events one score read takes (1-36500, 100-1000000); `truncated: true` when more existed |
 | `[pause]` `failures`, `pause_secs` | (file only) | `3`, `21600` | Stage M4f: after `failures` consecutive bad ends of **other accounts'** attempts (a counted failure, including `lease_ran_out`/`runner_gone`/`not_held` and the task's own `budget_exceeded`, or a `hold_limit` end) a runner, and separately its account (counted over all its runners), may not claim other accounts' tasks for `pause_secs` (0-100, 0: no pause; 60-2592000). A submitted or finished foreign attempt resets the streak. Own tasks are never affected. Direct claim 409 `paused`; claim-next skips foreign tasks. `GET /v1/me/pauses` shows it to the owner; `runner.paused`/`account.paused` audit rows for the operator |
 | `[accounts]` `public_mail_domains` | (file only) | `[]` | Stage M4j (S-W2): mail domains added to the built-in list of public mail domains (never replacing it); an address there is never a "same company". Each one a plain domain (lower-cased, a trailing dot dropped, international ones in `xn--` form), at most 1000 |
-| `[priority]` `enabled` | (file only) | `false` | Stage M4f: turns on the score-based rules below (`minGravity`, probation cap, priority window). **Keep it off** until the score-farming issues in the stage M4e design notes (not in this repository) are fixed |
+| `[priority]` `enabled` | (file only) | `false` | Turns on the score-based rules below (`minGravity`, probation cap, priority window). **Keep it off**: the gravity score can currently be gamed, so rules that trust it are not safe yet |
 | `[priority]` `window_secs`, `window_min_points` | (file only) | `5`, `10` | Stage M4f: for `window_secs` (0-300) after a task became claimable (created, or its last attempt ended), only runners whose account scores at least `window_min_points` may take it as another account's task (409 `priority_window`, also on a direct claim) |
 | `[priority]` `probation_max_tokens` | (file only) | `50000` | Stage M4f: an account on probation (`[gravity] probation_tasks`) may take another account's task only when the task's token budget is set and at most this (1-1000000000; 403 `probation`) |
 | `[priority]` `cache_secs` | (file only) | `60` | Stage M4f: account scores used by the claim path are recomputed at most this often per process (1-3600) |
@@ -704,8 +708,7 @@ does not send `Strict-Transport-Security`; set it on the proxy that terminates T
     BBARIT_TEST_PG_URL=postgres://postgres:change-me@127.0.0.1:5432/postgres \
     BBARIT_TEST_PG_REQUIRED=1 cargo test -p barycenter --locked
 
-The PostgreSQL tests use the same variables as the store's (names kept from BBARIT Terminal for
-now). They need a superuser URL; each test makes a fresh schema (one also a fresh role) and
+The PostgreSQL tests use the same variables as the store's. They need a superuser URL; each test makes a fresh schema (one also a fresh role) and
 leaves it there, so point them at a throwaway server. `tests/pg.rs` covers migration and
 readiness, `tests/accounts.rs` accounts, tokens and the `/v1` API, `tests/signin.rs` browser
 sign-in against a fake GitHub and OpenID Connect provider it runs on loopback, `tests/device.rs`
