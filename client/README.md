@@ -1,10 +1,17 @@
 # client (`cosmea`)
 
-The Cosmea client. Stage M1c part 3 starts it with sign-in only: `cosmea login` signs this
-computer in to a Barycenter board server the way other developer tools do (a code to approve in
-the browser, OAuth 2.0 Device Authorization Grant, RFC 8628) and keeps the computer's access
-token. The runner, the board commands and the MCP server come in later stages; nothing here is tied to
-one agent product.
+The Cosmea client, one program for macOS and Linux:
+
+- `cosmea login`, `whoami` and `logout` sign this computer in to a Barycenter board server the
+  way other developer tools do (a code to approve in the browser, OAuth 2.0 Device Authorization
+  Grant, RFC 8628) and keep the computer's access token.
+- `cosmea init` sets a computer up; `cosmea status` and `cosmea doctor` show what runs and what
+  to fix.
+- `cosmea runner` watches the board for this computer and, when its settings allow it, runs a
+  pool of agent workers on matching tasks (only Claude Code can be a worker today), alone or as a
+  service of this user.
+- `cosmea mcp` is the board as an MCP server for an agent product that leads: post tasks, read
+  results, approve or reject them, answer questions.
 
 ## Commands
 
@@ -13,13 +20,13 @@ one agent product.
 | `cosmea login --server URL [--name NAME] [--no-browser] [--token-store auto\|file\|keychain]` | Asks the server for a code, prints it with the address to open, tries to open a browser there (best effort; `--no-browser` skips it), then waits while you approve in the browser. Polls every `interval` seconds as the server says (5 s; 5 s more on each `slow_down`). The token goes into the system's secure store or the credentials file (see "Where the token is" below) and is never printed. `NAME` is the computer's name on the server (default: the host name, reduced to letters, digits, `.`, `-`, `_`); a name you already use gets `-2`, `-3`, … |
 | `cosmea whoami [--server URL]` | Calls `/v1/me` with the stored token: account, role, own email, computer name, token prefix, and where the token is kept |
 | `cosmea logout [--server URL] [--local]` | Removes this computer on the server (`DELETE /v1/me/runners/{uid}`; its token stops working at once), then deletes the local entry and, when it is there, the token in the secure store. When the server no longer accepts the token, only these local parts go. `--local` deletes only them and leaves the computer listed on the server. If the secure store does not delete the token, the command says so and fails |
-| `cosmea runner run [--server URL] [--config FILE] [-v]` | Watches the board for this computer and logs `would take <team>#<n>: <reason>` for every task it would take. With `workers = true` in the settings (stage M2b) it also claims the first such task and has one Claude Code worker do it in a git worktree, then submits it for review; without it, it starts nothing. Foreground; stops on Ctrl-C, SIGTERM or `cosmea runner stop` (a running worker is stopped and its task released). `-v` also logs why other tasks are not taken. macOS and Linux only |
+| `cosmea runner run [--server URL] [--config FILE] [-v]` | Watches the board for this computer and logs `would take <team>#<n>: <reason>` for every task it would take. With `workers = true` in the settings it also claims the first such task and has one Claude Code worker do it in a git worktree, then submits it for review; without it, it starts nothing. Foreground; stops on Ctrl-C, SIGTERM or `cosmea runner stop` (a running worker is stopped and its task released). `-v` also logs why other tasks are not taken. macOS and Linux only |
 | `cosmea runner status [--server URL]` | What the running runner does: stream or polling, cursor, teams, tasks it would take, last presence report, and the worker (state, task, since when, branch, worktree) |
 | `cosmea runner stop [--server URL]` | Asks the running runner to stop (clean shutdown) |
-| `cosmea status [--server URL] [--config FILE] [--json]` | This program's version, then what `cosmea runner status` prints (stage M5d). macOS and Linux only |
-| `cosmea doctor [--server URL] [--config FILE] [--json]` | Looks at this computer's setup and says what to fix; changes nothing (stage M5d). macOS and Linux only; see "Checking the setup" below |
-| `cosmea init [--server URL] [--workers yes\|no] [--product P]… [--team T]… [--type T]… [--pool N] [--register P]… [--wrappers FOLDER] [--service yes\|no] [--yes] [--dry-run] [--no-browser]` | Sets this computer up: signs in when needed, writes a first `runner.toml` when there is none, registers cosmea with Claude Code, Codex and Gemini CLI, offers the runner as a service, then runs `doctor` (stages M5j1, M5j2, M5j3). macOS and Linux only; see "Setting a computer up" below |
-| `cosmea mcp [--server URL] [--wrapper-version V]` | The board as an MCP server on stdin and stdout (stage M5a), started by an agent product's plugin: each JSON-RPC line becomes one `POST /mcp` to the stored server with the stored token. Lead side only; see "The MCP bridge" below |
+| `cosmea status [--server URL] [--config FILE] [--json]` | This program's version, then what `cosmea runner status` prints. macOS and Linux only |
+| `cosmea doctor [--server URL] [--config FILE] [--json]` | Looks at this computer's setup and says what to fix; changes nothing. macOS and Linux only; see "Checking the setup" below |
+| `cosmea init [--server URL] [--workers yes\|no] [--product P]… [--team T]… [--type T]… [--pool N] [--register P]… [--wrappers FOLDER] [--service yes\|no] [--yes] [--dry-run] [--no-browser]` | Sets this computer up: signs in when needed, writes a first `runner.toml` when there is none, registers cosmea with Claude Code, Codex and Gemini CLI, offers the runner as a service, then runs `doctor`. macOS and Linux only; see "Setting a computer up" below |
+| `cosmea mcp [--server URL] [--wrapper-version V]` | The board as an MCP server on stdin and stdout, started by an agent product's plugin: each JSON-RPC line becomes one `POST /mcp` to the stored server with the stored token. Lead side only; see "The MCP bridge" below |
 | `cosmea worker-mcp` | Hidden: the per-worker MCP server the agent program starts (stdio). Needs the one-time worker key the runner gives the worker; holds no token |
 | `cosmea version` | The version |
 
@@ -31,7 +38,7 @@ Approving: open the printed address, sign in if asked, type the code and check w
 shows (computer name, program and version, time, the address the request came from) before
 pressing Approve. Only approve a login you started yourself.
 
-## Setting a computer up (`cosmea init`, stages M5j1, M5j2 and M5j3)
+## Setting a computer up (`cosmea init`)
 
 `cosmea init` goes through these steps and prints a line for each, also for one it skips:
 
@@ -144,7 +151,7 @@ with a shell can pass the options. A sign-in still needs a person in the browser
       --team example-team --type implement --type test --pool 2 --register codex \
       --service no
 
-## The MCP bridge (`cosmea mcp`, stage M5a)
+## The MCP bridge (`cosmea mcp`)
 
 For an agent that leads work on the board (posts tasks, reads, answers questions, approves).
 Two limits come from the server, because the bridge and this computer's runner are one runner
@@ -239,7 +246,7 @@ worker on this computer, and that has not yet been measured for the secure store
 - **Windows:** the modes above do not exist there; the file gets the default permissions of its
   folder (your user profile is private to you by default). Keep `COSMEA_CONFIG_DIR` inside it.
 
-## The runner (stages M2a, M2b)
+## The runner
 
 Settings: `runner.toml` beside `credentials.toml` (or `--config FILE`). It holds no secret, so
 mode 0600 is not required, but a file or directory other users can write is refused, and so is
@@ -258,7 +265,7 @@ a symbolic link. Example (placeholders):
     name = "example-repo"                                          # what tasks call it ...
     remote = "https://git.example.com/example-org/example-repo.git"   # ... and/or its remote
     path = "/home/you/src/example-repo"                            # never sent to the server
-    # What a worker may do in it (stage M2c); all three optional:
+    # What a worker may do in it; all three optional:
     commands = ["cargo test", "cargo build"]  # shell command prefixes, run in the sandbox;
                                               # none listed: no shell at all
     network = ["index.crates.io"]             # domains those commands may reach; default none
@@ -278,8 +285,11 @@ A task is taken when, in this order: it is open; it waits on no dependency; **it
 this runner's own account** (`own-tasks-only`), unless `[accept]` opts in (see "Other
 accounts' tasks" below); its type is
 served; its product (if it names one) is offered here and not at a usage limit; and its
-repository is one of `repositories` and is a git checkout here (a task without a repository is
-not taken in M2). Remotes compare without scheme, user, `.git` and case
+workspace can be served here. For a `local` workspace (also when the task names none) that means
+its repository is one of `repositories` and is a git checkout here; a `local` task without a
+repository is not taken. `git` tasks (a remote repository) and `none` tasks (no repository, an
+empty private directory) have their own rules: `[[remote]]` and "Tasks without a repository" in
+the [root README](../README.md#runner-settings). Remotes compare without scheme, user, `.git` and case
 (`git@host:org/repo.git` equals `https://host/org/repo`).
 
 One runner per credentials directory and server: a lock file `runner-<hash>.lock` and a control
@@ -289,10 +299,10 @@ echoes it), printed, put in argv or the environment of anything, or written anyw
 Answers are capped (32 MiB JSON, 64 KiB per change event) and control characters are removed from
 every log line. Board text such as task titles is not logged.
 
-## Other accounts' tasks (stage M4j C-W1)
+## Other accounts' tasks
 
-By default a runner takes only its own account's tasks and its presence report is the one from
-before this stage (no `accepts`). The `[accept]` table opts in (see the settings notes in
+By default a runner takes only its own account's tasks and its presence report carries no
+`accepts`. The `[accept]` table opts in (see the settings notes in
 `src/runner/settings.rs`):
 
 ```toml
@@ -304,12 +314,12 @@ same_company = false     # see the warning below
 # daily_max_cost_usd = 5.0
 ```
 
-- Another account's `read` task is taken only with workspace `none` (no repository, no shell,
-  the result is text). The top-level `none_workspace` switch is for own tasks only.
+- Another account's `read` task is taken only with workspace `none` (no repository; the
+  generated settings and the hook deny every shell tool; the result is text). The top-level `none_workspace` switch is for own tasks only.
 - Another account's `code` task is taken only in write-only mode (workspace `bundle`, its base
   stored on the board). **Not built yet**: such tasks are skipped with "write-only jobs are not
-  built yet" until step C-W4 merges, and presence declares neither `code` nor `writeOnly`.
-- Write-only jobs (stage M4l C-R3): a worker that changed nothing hands in its summary as a
+  built yet", and presence declares neither `code` nor `writeOnly`.
+- Write-only jobs: a worker that changed nothing hands in its summary as a
   no-changes result (the task goes to review; nothing is uploaded). Another account's bundle
   task without review is skipped (the server would refuse the claim with `review_required`).
 - The worker of a write-only job has one more tool, `run_checks`: the runner commits the current
@@ -320,7 +330,7 @@ same_company = false     # see the warning below
   match the server's `foreign_hold_max_secs`) − `check_submit_margin_secs` (default 1200), so
   the worker can still submit; with less than 5 minutes left before that, `run_checks` is
   refused and the worker is told to submit now. The output reaches the
-  worker only as quoted data. **The issuer's side that runs checks is not built yet** (C-R2):
+  worker only as quoted data. **The issuer's side that runs checks is not built yet**:
   until it is, every request simply expires on the server and the worker is told so.
 - `secrets` is never taken for another account. A foreign attempt never asks for approvals and
   its result is never pushed to a `[[remote]]`.
@@ -332,17 +342,18 @@ same_company = false     # see the warning below
 - A `consumer` plan takes no other account's task unless `same_company = true`; then it offers
   itself only for tasks of accounts of the same company. **The server cannot do that yet**, so
   until it can, such a runner takes no other account's task at all (the status says why).
-- **Warning (consumer plans).** The model provider's consumer terms have no sentence that allows
-  running other people's work on a personal subscription. `same_company = true` is your own
-  decision and risk; the provider's route for shared work is a Team or Enterprise plan, or an
-  API key.
+- **Your provider's terms.** You are responsible for following your AI provider's terms for
+  every task your workers take, including other accounts' tasks and the use of
+  `same_company = true`. Nothing in Cosmea grants permission to share an account or
+  subscription; your provider's terms decide. The setting only changes which tasks the runner
+  offers to take.
 - `daily_max_tokens` / `daily_max_cost_usd` are sent with `accepts`; the server enforces them for
-  other accounts' work (stage M4b). The runner does not count them itself.
+  other accounts' work. The runner does not count them itself.
 - Windows: other accounts' tasks are refused ("not verified there").
 
 `cosmea runner status` shows the plan kind, what is taken and why something is not.
 
-## Relaying your own write-only tasks (stage M4l C-W5)
+## Relaying your own write-only tasks
 
 When **your** account issues a `code` task with workspace `bundle` for another account's
 runner, your own runner is the one that touches your repository. Opt in per remote:
@@ -416,7 +427,7 @@ does not approve the task. Look at the branch in the mirror (for example
 holding landed branches is kept by the unused-mirror cleanup until you deal with the branches
 and remove its `cosmea-landed` file. Landed objects count against `mirror_max_mb`.
 
-## Reviewing results before they land (stage M4l C-R4)
+## Reviewing results before they land
 
 A result that passed the checks above is not landed straight away. Your runner first has it
 read by **your own model** (the runner's product on this computer, headless), then decides:
@@ -443,7 +454,8 @@ in the relay's private folder, and one tool to report its verdict. Its settings,
 `PreToolUse` hook and the sandbox refuse anything else (credential places and the mirror
 included), and it starts from an empty environment with only the names the runner allows. Everything the other account wrote (task text, file names, the
 diff) goes in as quoted data and cannot close the quoted block. Reviews run only with the
-product on the host (with a container isolation the result is held).
+product on the host (with container isolation, which is not usable yet, see "Security model and
+limits", the result would be held).
 
 ```toml
 [review]
@@ -463,7 +475,43 @@ and **not** charged to the task's budget), and every task whose landing or landi
 run gave up on. `--json` has them as `relayHeld` and the `relay` list (step `review` with
 `tokens`).
 
-## Permissions (stage M2c)
+## Security model and limits
+
+A worker is an agent program (Claude Code) that the runner starts on your computer for one
+task. What it may do is limited by:
+
+- Claude Code's own permission rules and sandbox, which the runner configures through a
+  generated `settings.json` for each run (see "Permissions" below). Claude Code enforces them;
+  the runner asks for the sandbox to fail rather than run without it (`failIfUnavailable`).
+- The runner's pre-tool hook (`cosmea worker-hook`), which Claude Code calls before a tool runs
+  and which refuses what the runner's rules do not allow, or anything when it cannot reach the
+  runner.
+- For your own write-only tasks, the relay and the review before a result lands, as the
+  sections above describe them.
+
+The worker runs on the host, as your user. Container isolation (`[isolation] mode =
+"container"`, a container per worker) exists in the code but is **not usable yet**: a
+container-mode runner takes work only with a released worker image, and the list of released
+images (`RELEASED_WORKER_IMAGES` in `src/runner/isolation.rs`) is empty, so the runner logs that it
+takes no work. The worker image (`worker-image/Dockerfile`) bundles a third-party agent CLI, so it
+is not distributed; you would build it yourself. Only `allow_unreleased_image = true`, for tests
+and development, lets container mode take work. The container settings described in this file
+are reference for that mode.
+
+These limits reduce risk; they are not a guarantee. They are only as strong as those features of
+the agent CLI and its sandbox on your computer. Limits already stated in this file:
+
+- On the host the worker runs as your user. The credential rules are tripwires, not a wall: code
+  that an allowed command runs (a build script) can drop a variable or call a secure store
+  itself.
+- With `push = true` the work is pushed before any person has looked at it; the secret scan
+  before a push is a safety net, not a guarantee.
+- The checks of the wrapper files (`plugins/README.md`) catch mistakes in this repository's
+  files; they do not show that a plugin someone installed is this project's.
+
+The software comes with no warranty; see [`LICENSE.md`](../LICENSE.md).
+
+## Permissions
 
 Each run gets a permission profile computed by the runner from the repository's entry above,
 the worktree and fixed rules (nothing from a task or post goes in). It becomes a generated
@@ -501,12 +549,13 @@ path. Every worker gets `COSMEA_WORKER=1`, with which `cosmea` refuses this comp
 and never the runner's D-Bus session, keyring, `COSMEA_TOKEN_STORE` or `COSMEA_CONFIG_DIR`
 variables. On the host these are tripwires, not a wall: the worker runs as your user, so code
 that an allowed command runs (a build script) can drop the variable or call the store itself. In
-container mode there is no secure store and no credentials folder inside the container.
+container mode (not usable yet, see "Security model and limits") there is no secure store and no
+credentials folder inside the container.
 
-## Workers (stage M2b)
+## Workers
 
 Off unless the settings say `workers = true` (and `pool_max >= 1`). Up to `pool_max` at once
-per product (stage M2d).
+per product.
 
     workers = true
     turn_timeout_secs = 1800                  # 60 s to 6 h; the worker is stopped after this
@@ -517,7 +566,7 @@ per product (stage M2d).
     commit_author_email = "runner@example.com" # commits are by (default: the repository's user)
     commit_timeout_secs = 300                 # optional, 10-3600: the runner's commit step
     commit_max_mb = 2048                      # optional: most MiB of new and changed files
-    max_tokens_per_task = 2000000             # optional (stage M2e): every kind of token
+    max_tokens_per_task = 2000000             # optional: every kind of token
     max_cost_per_task = 5.0                   # optional: dollars, from [prices] below
     worker_idle_secs = 900                    # 30-86400: no output from the worker this long
     task_deadline_secs = 7200                 # optional, 60-604800, from the claim
@@ -550,7 +599,7 @@ numbers on the attempt, **commits the agent's changes itself** (`git add -A`, ho
 `--no-verify`, the identity above, the agent's summary as the message; the agent never runs
 git, and runs only the repository's listed commands, see Permissions), and submits (or marks done, for a task without
 review) with the summary, the branch and the commit. For a `local` task the runner pushes
-nothing; the worktree stays for the reviewer. For a `git` task (stage M3i, the `[[remote]]`
+nothing; the worktree stays for the reviewer. For a `git` task (the `[[remote]]`
 allowlist in the top-level README) the worktree comes from the runner's mirror of the remote
 (`<runner folder>/cache/<hash>.git`, fetched at the task's base ref), and after the commit the
 runner pushes exactly that `agent/…` branch to the allowlisted URL (no force, no tags, no
@@ -569,13 +618,10 @@ releases nothing; the worktree is kept and its path logged.
 The worker talks to the board only through `cosmea worker-mcp` → the runner's worker socket
 (`runner-<hash>.workers.sock`, 0600, in the 0700 credentials directory) with its one-time key.
 Tools: `task_read` (its task through the server's `/mcp` envelopes, and its thread),
-`post_note`, `ask_question` (posted; answers are not delivered to a running worker yet),
+`post_note`, `ask_question` (posted; once the worker ends its turn the run waits, and the answer is written to the worker as its next message),
 `checkpoint`, `submit`. No tool takes a team or task: the runner fixes them from the key. Per
 run: at most 200 calls and 50 posts, about 1 call per second; the key ends with the run.
-
-Until stage M2c a runner with workers on serves only tasks issued by its own account.
-
-## Usage and budgets (stage M2e)
+## Usage and budgets
 
 Tokens are read from the worker's stream as it goes: every message's usage once (by message
 id, the larger number of each kind), merged with the turn's `result` (the larger, never the
@@ -584,7 +630,7 @@ ignored. A worker stopped before its result still has its numbers. Every attempt
 carries input, output, cache-read and cache-write tokens, the model with the most tokens and
 `costUsdEstimate`, which **the runner computes from its price table**: `[prices."<model>"]`
 entries in dollars per million tokens (a dated name, `<entry>-` and 8 digits like `-20260101`, takes its
-entry's price; nothing else does). The built-in table is empty (no price was recorded when M2e was built), so set the
+entry's price; nothing else does). The built-in table is empty (no price is built in), so set the
 prices you use; a model without a price makes the cost unknown (null), never a guess.
 
 **`max_tokens_per_task` counts every kind of token, cache reads included**, so set it to the
@@ -613,27 +659,27 @@ then (its lease runs out on the server).
 ## Status
 
 `cosmea runner status` prints the server, runner, following mode, the pool line, one block per
-worker (state, task, branch, worktree, permissions, refusals, and since M2e `used so far`:
+worker (state, task, branch, worktree, permissions, refusals, and `used so far`:
 tokens by kind, cost, model calls, seconds, models and the limits) and `since start` (the
 runner's totals). `--json` prints the status answer as one object with `running: true`; text
-is cleaned of control characters. Keys (camelCase; later stages only add keys):
+is cleaned of control characters. Keys (camelCase; new versions may add keys):
 
 - `pid`, `server`, `runner`, `account`, `startedAt`, `mode`, `cursor`, `teams`,
   `wouldTake`, `lastChangeAt`, `presenceAt`;
 - `pool` (null while workers are off): `min`, `max`, `idle`, `busy`, `suggestedMax`,
   `suggestion`, `limited` [{`product`, `until`, `untilUnix`}];
 - `workers` [ ]: `id`, `state`, `task`, `since`, `product`, `branch`, `worktree`, `profile`,
-  `refused`, `allowed`, and (M2e) `usage` (null while idle: `tokens` {`input`, `output`,
+  `refused`, `allowed`, and `usage` (null while idle: `tokens` {`input`, `output`,
   `cacheRead`, `cacheWrite`, `total`}, `models` [{`model`, `tokens`}], `costUsd` or null,
   `requests`, `durationSecs`, `maxTokens`, `maxCostUsd`) and `totals` (that slot since it
   opened, as below);
-- (M2e) `totals`: `tokens` (as above), `costUsd` (tasks of known cost), `costUnknownTasks`,
+- `totals`: `tokens` (as above), `costUsd` (tasks of known cost), `costUnknownTasks`,
   `tasksDone`, `tasksReleased`, `tasksOther`;
-- (M5b) `clientVersion`: `state` (`ok` or `too_old`), `version` (the running runner's), and,
+- `clientVersion`: `state` (`ok` or `too_old`), `version` (the running runner's), and,
   null unless `too_old`, `minimum` (null also when the server named no readable version) and
   `since`.
 
-## Run as a service (stage M5e)
+## Run as a service
 
     cosmea runner service install [--server URL] [--config FILE] [--path-dir DIR]...
     cosmea runner service status [--server URL] [--config FILE] [--json]
@@ -683,7 +729,7 @@ installed: `binary`, `binaryExists`, `server`, `configDir`, `config`, `logFile`,
 On Linux a user service runs while you are signed in; `loginctl enable-linger` keeps it running
 after that (your choice, never done by cosmea).
 
-## Checking the setup (`cosmea status` and `cosmea doctor`, stage M5d)
+## Checking the setup (`cosmea status` and `cosmea doctor`)
 
 `cosmea status` prints this program's version, whether the running runner's server accepts it
 (`accepted` or `refused: …`), and then the same text as `cosmea runner status`; `--json` is the
@@ -731,7 +777,7 @@ like `whoami`.
 
 `tests/doctor.rs` checks these rules with fake products only.
 
-## When the server needs a newer cosmea (stage M5b)
+## When the server needs a newer cosmea
 
 A server can set a minimum client version (`min_client_version`). It refuses every request of
 an older `cosmea`, and the command prints
@@ -761,7 +807,8 @@ After updating cosmea, restart the runner: the running one is still the old vers
     BBARIT_TEST_PG_URL=postgres://postgres:change-me@127.0.0.1:5432/postgres \
     BBARIT_TEST_PG_REQUIRED=1 cargo test -p cosmea --locked
 
-`tests/login.rs` serves a real Barycenter on a loopback port against PostgreSQL (a fresh schema
+The `BBARIT_TEST_PG_*` names come from the shared board store crate (`store/`); these tests use
+the same names. `tests/login.rs` serves a real Barycenter on a loopback port against PostgreSQL (a fresh schema
 per test, left in the throwaway server), runs the real login with a stand-in for the person in
 the browser (it approves through the server's pages over HTTP), then `whoami` and `logout`, and
 checks the token is refused afterwards. `tests/runner.rs` runs the runner against a scripted

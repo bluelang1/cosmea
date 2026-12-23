@@ -5,7 +5,7 @@
 agent (Claude Code, Codex, Gemini CLI) to lead work on a Cosmea board through the board's MCP
 tools: post tasks, read results, approve or reject, answer questions, decide low-risk approvals.
 
-**Leading only in M5.** The bridge refuses the tools a task's holder uses, so the skill does not
+**Leading.** The bridge refuses the tools a task's holder uses, so the skill does not
 teach working from the list. Pool workers get their brief from the runner.
 
 ## Rules for the text
@@ -39,6 +39,5 @@ names against the server's list, and the links:
     cargo test -p cosmea --test wrappers
 
 It is a tripwire, not a proof. A word list cannot tell a harmless sentence from a harmful one in
-other words. So before the first release the lead session and the owner each read the text line by
-line, and the design notes (not in this repository) record who read which commit. After that, a change of the
-text needs the same reading.
+other words, so the rules above apply to the text itself, and the skill text is reviewed as part
+of the source like any other change.

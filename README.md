@@ -1,28 +1,154 @@
 # Cosmea
 
-A shared board for agent teams across computers. Many leads on many computers post work to
-one board; pooled worker agents (Claude Code, Codex, Gemini and others) anywhere take it,
-record results and usage, and others continue when a worker, a computer or a lead goes away.
+Cosmea is a self-hosted task board where your agents take and return work across your
+computers. You run the board server, **Barycenter**, yourself. A lead (you, or an agent you work
+with) posts tasks to the board; the `cosmea` client on each of your computers runs a runner that
+lets an agent worker there take a matching task, do it and submit the result for review. When a
+worker, a computer or a lead goes away, the task is released and another can continue it. The
+board also keeps a reputation score, **gravity**, for accounts and runners.
 
-여러 컴퓨터의 리드와 일꾼 에이전트가 하나의 일감 보드를 함께 쓰는 공유망입니다.
+**Workers: Claude Code only.** Today the runner can start only Claude Code (`claude`) as a
+worker (`cosmea init --help` says "only `claude` is available as a worker yet"; `init` refuses
+another product with "that product is not available as a worker yet (available: claude)"). The
+wrappers for Codex
+and Gemini CLI let those products **use** the board, as Claude Code can too: post tasks, read
+results, approve or reject them and answer questions, through `cosmea mcp`. They do not make
+Codex or Gemini CLI a worker.
 
-Status: design approved in direction, nothing released.
+**Who it is for:** a developer, or a small group, who already uses agent CLIs on more than one
+computer and is comfortable running a server and building Rust from source.
+
+**Status: pre-release.** No binaries, container images or packages are published; build from
+source. Commands, settings, the API and the database schema may change between versions.
+
+## Requirements
+
+- Rust 1.99.1, pinned in [`rust-toolchain.toml`](rust-toolchain.toml) (rustup picks it up).
+- PostgreSQL 14 or newer, or Docker (the compose file runs PostgreSQL for you).
+- macOS or Linux. The runner, `status`, `doctor` and `init` are macOS and Linux only; the compose
+  file builds the server as a Linux image.
+- Your own Barycenter server: there is no public hosted board. `cosmea login` is approved in the
+  browser, so the server needs a sign-in provider (GitHub or OpenID Connect; see
+  [server/README.md](server/README.md), "Sign-in providers (operator steps)").
+- On a computer that offers workers: Claude Code installed and signed in, and git 2.40 or newer
+  for tasks with a git workspace. A runner that relays your own write-only tasks checks and
+  lands their results only with git 2.46 or newer (client/README.md, "Relaying your own
+  write-only tasks").
+
+## Quick start (from source)
+
+The server, on one computer (PostgreSQL, a one-shot `migrate`, then the server on
+`127.0.0.1:8787`; see [server/README.md](server/README.md), "Run it with compose"):
+
+    cp .env.example .env          # set POSTGRES_PASSWORD (letters, digits, - and _)
+    docker compose up -d --build
+    curl -s http://127.0.0.1:8787/health
+
+That server admits nobody yet: `cosmea init` signs in through the browser, which needs a sign-in
+provider, `public_url` and a membership rule (with no `admin_emails`, `allowed_email_domains` or
+`invited_emails`, sign-in refuses everyone). `compose.yaml` passes the server only its database
+settings, but the server reads every setting from a `BARYCENTER_*` environment variable too
+(server/README.md, "Configuration"), and `docker compose` also reads a file named
+`compose.override.yaml` beside `compose.yaml` when there is one. The minimum for GitHub sign-in
+on this one computer:
+
+1. Register a GitHub OAuth App as [server/README.md](server/README.md), "Sign-in providers
+   (operator steps)" describes, with the homepage URL `http://127.0.0.1:8787` and the
+   authorization callback URL `http://127.0.0.1:8787/auth/github/callback`.
+2. Add the values to `.env` (git-ignored; never commit them):
+
+        BARYCENTER_GITHUB_CLIENT_ID=<client id from GitHub>
+        BARYCENTER_GITHUB_CLIENT_SECRET=<client secret from GitHub>
+        BARYCENTER_INVITED_EMAILS=<your verified GitHub email>
+
+3. Write `compose.override.yaml` beside `compose.yaml`; it holds no secret, only references to
+   `.env`:
+
+        services:
+          barycenter:
+            environment:
+              BARYCENTER_PUBLIC_URL: http://127.0.0.1:8787
+              BARYCENTER_GITHUB_CLIENT_ID: ${BARYCENTER_GITHUB_CLIENT_ID:?set it in .env}
+              BARYCENTER_GITHUB_CLIENT_SECRET: ${BARYCENTER_GITHUB_CLIENT_SECRET:?set it in .env}
+              BARYCENTER_INVITED_EMAILS: ${BARYCENTER_INVITED_EMAILS:?set it in .env}
+
+4. `docker compose up -d` again. `docker compose config` shows the merged settings first, and
+   `docker compose exec barycenter barycenter config check` prints the effective settings
+   (secrets redacted), notes such as an empty membership rule, and the redirect URIs to register.
+
+`public_url` may be plain http only for `127.0.0.1`, `::1` or `localhost`; a server other
+computers use needs an https `public_url` behind a TLS-terminating proxy, and a changed
+`BARYCENTER_PORT` must be reflected in it. An invited address becomes a member, not an admin
+(admins: `admin_emails` plus `trust_email_for`, or `barycenter account set-role`). OpenID Connect
+providers need the TOML file (`[[oidc]]`, `BARYCENTER_CONFIG`), which this compose file does not
+mount. These steps are put together from the code and the server's documentation; they have not
+been run end to end against a real GitHub OAuth App.
+
+The client, on each computer: build it and copy the binary to a folder on your `PATH`, then let
+`cosmea init` sign the computer in, write a first `runner.toml` and run `cosmea doctor`:
+
+    cargo build --release -p cosmea --locked
+    cp target/release/cosmea ~/.local/bin/    # or any other folder on your PATH
+    cosmea init --server http://127.0.0.1:8787
+
+`--server` must be https, except to this computer (`localhost`, `127.0.0.1`, `::1`). Every step
+of `init` and its options are in [client/README.md](client/README.md), "Setting a computer up".
+
+## Agent wrappers
+
+[`plugins/`](plugins/README.md) holds a Claude Code plugin, a Codex plugin and a Gemini CLI
+extension. Each one only starts `cosmea mcp` and gives the product the skill in
+[`skill/`](skill/README.md); the `cosmea` program is not included and must be built and on
+`PATH` as above. Installing any of the three wrappers into the real product is **not yet
+tested**: CI runs `claude plugin validate --strict` on the Claude Code plugin, and the tests run
+the commands `cosmea init` issues against stand-in programs only (which commands, per product:
+[plugins/README.md](plugins/README.md)).
+
+Your AI provider's terms apply to how you use their product with Cosmea. Nothing in Cosmea grants
+permission to share an account or subscription; your provider's terms decide.
+
+## Security model
+
+A worker is an agent running on your computer, on the host, as your user. The runner limits it
+through the settings it generates for each run: Claude Code's own permission rules and sandbox,
+and a pre-tool hook that asks the runner. These reduce risk; they are not a guarantee: they rely
+on those features of the agent CLI and its sandbox on your computer.
+
+Container isolation (a container per worker) exists in the code but is **not usable yet**: a
+container-mode runner takes work only with a released worker image, and the list of released
+images in the code is empty. The worker image (`client/worker-image/Dockerfile`) bundles a
+third-party agent CLI, so it is not distributed; you would build it yourself. Only a switch for
+tests and development (`allow_unreleased_image = true`) lets container mode take work.
+
+Details and limits:
+[client/README.md, "Security model and limits"](client/README.md#security-model-and-limits).
+The software comes with no warranty; see [`LICENSE.md`](LICENSE.md).
+
+## License, folders and links
+
+Source-available under FSL-1.1-ALv2; `plugins/` and `skill/` under the Apache License 2.0. See
+[`LICENSING.md`](LICENSING.md) and the [License](#license) section below.
 
 | Folder | What |
 |---|---|
-| `server/` | **Barycenter**, the board server (Rust) |
-| `client/` | `cosmea`, the client program: runner, CLI, MCP |
-| `store/` | board store library shared with BBARIT Terminal |
-| `skill/` | the skill that teaches agents to lead and to work from the list |
+| `server/` | **Barycenter**, the board server (Rust): [server/README.md](server/README.md) |
+| `client/` | `cosmea`, the client program: sign-in, setup, runner, MCP bridge: [client/README.md](client/README.md) |
+| `store/` | the board store library |
+| `skill/` | the skill that teaches a person's own agent to lead work on the board (not to work from the list) |
 | `plugins/` | wrappers for Claude Code, Codex and Gemini CLI |
 
-Names: service Cosmea, board server Barycenter, reputation score gravity.
+Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md). Security reports: [`SECURITY.md`](SECURITY.md).
+
+# Reference: runner settings and status
+
+The sections below are reference material for `cosmea runner`; the client's full documentation
+is [client/README.md](client/README.md).
 
 ## Runner settings
 
 `cosmea runner run` reads `runner.toml` beside the credentials (or `--config`). The full,
 commented example is at the top of `client/src/runner/settings.rs`; unknown keys are refused.
-The pool keys (stage M2d):
+The pool keys:
 
 | Key | Default | What |
 |---|---|---|
@@ -33,7 +159,7 @@ The pool keys (stage M2d):
 | `pool_idle_secs` | `600` | an idle slot above `pool_min` closes after this (10-86400) |
 | `limit_backoff_secs` | `900` | how long a product is not offered after it reports its usage limit without saying until when (60-86400) |
 
-Stage M3h keys (restart, self-stop and cleanup):
+Restart, self-stop and cleanup keys:
 
 | Key | Default | What |
 |---|---|---|
@@ -47,7 +173,7 @@ worktrees of finished tasks (done, cancelled, discarded). A branch is deleted on
 head is on another (non-`agent/…`) branch or a remote-tracking branch; otherwise it is kept
 as the only copy of the work and listed in `runner status` until a person deletes it.
 
-Stage M3i: tasks with a `git` workspace. The runner takes one only
+Tasks with a `git` workspace. The runner takes one only
 when its repository is **exactly** the `url` of a `[[remote]]` entry (the allowlist; another
 spelling of the same remote does not count), never from a local checkout of it:
 
@@ -68,8 +194,8 @@ commands = ["cargo test"]    # the same permission keys as a [[repositories]] en
 | `mirror_keep_days` | `30` | a mirror no task used (and no kept branch needs) for this long is removed (1-365) |
 | `mirror_wait_secs` | `600` | a task waiting longer for a mirror another task uses is released (`mirror busy for too long`; 10-7200) |
 | `checkout_max_mb` | `1024` | a base tree whose files add up to more is not checked out (`base tree refused …`); trees with submodules or links that leave them are refused too (1-1048576) |
-| `checkpoint_every_mins` | `10` | stage M3j: at most one pushed checkpoint per this many minutes; an earlier call is answered "too soon" (1-1440) |
-| `checkpoint_max` | `20` | stage M3j: most checkpoints one attempt may save (0-200; 0: none) |
+| `checkpoint_every_mins` | `10` | at most one pushed checkpoint per this many minutes; an earlier call is answered "too soon" (1-1440) |
+| `checkpoint_max` | `20` | most checkpoints one attempt may save (0-200; 0: none) |
 
 **What `push = true` means.** The agent's work leaves this computer by itself: when a task is
 done, the runner commits what the agent wrote and pushes that commit (as a new `agent/…`
@@ -82,7 +208,7 @@ the kind of pattern, never the text). This is a safety net, not a guarantee. Wit
 `push = false` the commits stay on this computer and a person decides what to push. Every
 `[[remote]]` must say one or the other.
 
-**Checkpoints and continuation (stage M3j).** With `push = true`,
+**Checkpoints and continuation.** With `push = true`,
 the agent's `checkpoint` tool makes the runner commit the worktree as it is (the same checked
 commit step as at the end), look through every commit it would send for secrets (a commit held back is taken off the branch), push it to the task's own `agent/…`
 branch (a fast-forward, never forced) and record the location on the attempt; the agent keeps
@@ -120,7 +246,7 @@ There are no `max_tasks` / `max_lifetime` keys: every task gets a fresh agent pr
 nothing is recycled. The runner logs a suggested `pool_max` at start (from cores and free
 memory) and never changes the setting itself.
 
-### Questions and answers (stage M3l)
+### Questions and answers
 
 A worker's `ask_question` posts a real question on the board (the task is blocked while it
 waits, its lease kept). The worker ends its turn and stays started; the answer is written to
@@ -131,14 +257,15 @@ it as its next message, quoted as board data.
 | `answer_wait_total_secs` | twice `answer_wait_secs` | all waits of one attempt together (questions and approval requests) (`answer_wait_secs` to 604800); past it the runner stops waiting and releases the task. This bounds how long a waiting worker holds a pool slot. |
 | `approval_requests_max` | `3` | approval requests the runner posts per attempt (0-5; the board allows 5). When the hook refuses a command under an askable rule (for example a command the repository does not list), the runner puts that exact command to the board and the worker waits, as for a question; an approval lets it run once. `0` turns this off. Never-approvable rules (`never.*`), whole tools, `none` workspaces, and commands that are too long or look secret are never asked. The request waits `answer_wait_secs`. The hash key is kept in the runner's folder (`*.approval-key`, 0600) and never sent. |
 
-### Tasks without a repository (stage M3k)
+### Tasks without a repository
 
 A task whose workspace is `none` (a `research` task, say) names no repository. The runner works
-it in an empty private directory (0700) under its own folder of `work_dir`: the file tools
-work only inside it, there is **no shell** (every shell tool is denied in the generated
-settings and by the hook; the program is started with only the file tools, `--tools
-Read,Edit,Write,Glob,Grep,TodoWrite`, no slash commands and no CLAUDE.md), no web tool, no
-checkpoint and no git. Refused calls are recorded without their input. The result is text: the
+it in an empty private directory (0700) under its own folder of `work_dir`. The runner starts
+Claude Code with only the file tools (`--tools Read,Edit,Write,Glob,Grep,TodoWrite`, no slash
+commands and no CLAUDE.md), and the settings it generates and its pre-tool hook allow those tools
+only inside that directory and deny every shell and web tool; the task gets no checkpoint and no
+git. These limits are enforced by Claude Code's permission settings and the hook, not by the
+operating system: see [client/README.md, "Security model and limits"](client/README.md#security-model-and-limits). Refused calls are recorded without their input. The result is text: the
 agent's `submit` summary becomes the result's line (499 characters) and, when longer, its body
 (8000 characters, 400 lines). Files the agent leaves in the directory are not uploaded; the
 directory is removed when the run ends. Questions work as for other tasks.
@@ -160,21 +287,21 @@ prints one JSON object (text fields without control characters):
 - `workers`: one object per open slot, by `id`: `state` (`idle`, `claiming`, `preparing`,
   `working`, `submitting`, `stopping`), `task` (`team#n` or `null`), `since`, `product`,
   `branch`, `worktree`, `profile` (`{shell, commands, domains}` or `null`), `refused`, `allowed`.
-- stage M3h: `handedBack` and `droppedAtStart` (`team#n` released at start with `runner
+- `handedBack` and `droppedAtStart` (`team#n` released at start with `runner
   restarted`, and dropped locally because this runner no longer held them), `cleanup`
   (`worktreesRemoved`, `branchesDeleted`, `branchesKept`, `tamperedRemoved`, `tampered`:
   `[{task, ageSecs}]` kept for inspection, `keptBranches`: `[{task, branch, ageSecs}]`, oldest
   first), `leaseFilesOtherTeams` (`team#n` of lease files of teams no longer watched).
-- stage M3i: `remotes` (`[{url, name, push, mirrorBytes, lastFetch, lastPush}]`, the last two
+- `remotes` (`[{url, name, push, mirrorBytes, lastFetch, lastPush}]`, the last two
   `{at, result}` with `result` one of `ok`, `ref missing`, `timed out`, `too large`, `failed`,
   or `null`), `mirrorsRemoved`. Worker states add `fetching` and `pushing`.
-- stage M3j: per worker `checkpoints` (`{count, lastAt, lastPushed}` or `null`) and
+- per worker `checkpoints` (`{count, lastAt, lastPushed}` or `null`) and
   `continuedFrom` (the attempt whose checkpoint the worktree started at, or `null`). Worker
   states add `checkpoint`.
-- stage M3l: per worker `question` (`{id, waitingSince, waitSecs}` while the worker waits for
+- per worker `question` (`{id, waitingSince, waitSecs}` while the worker waits for
   the answer to its question, else `null`). Worker states add `waiting_answer`; the text
   output prints "waiting for the answer to question N since …".
-- stage M3k: per worker `workspace` (`local`, `git`, `none` once the run prepared it; absent
+- per worker `workspace` (`local`, `git`, `none` once the run prepared it; absent
   before). For `none`, `branch` is `null`, `worktree` is the private directory and
   `profile.shell` is `false`; the text output prints "workspace none: empty private directory
   … (no repository, no shell)".

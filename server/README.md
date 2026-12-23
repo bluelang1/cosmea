@@ -1,14 +1,17 @@
 # server (`barycenter`)
 
-Barycenter, the Cosmea board server: one Rust binary for Linux in front of PostgreSQL. Stage
-M1b (the skeleton) has configuration, an explicit migration, the database clock, and the
-`/health`, `/ready` and `/version` endpoints. Stage M1c part 1 adds accounts, runners (one per
-computer), access tokens, token checking, the `/v1` account and admin API and the operator's
-`account` / `token` commands. Part 2 adds browser sign-in through GitHub and OpenID Connect,
-browser sessions, the membership rule and sign-up with a nickname. Part 3 adds device login for
-the `cosmea` CLI (RFC 8628) and the account pages (account, computers, sessions, admin); the
-board API comes in M1d (see the design document, "M1 sub-stages"; not in this repository).
-Choices are in the stage M1b and M1c design notes (not in this repository).
+Barycenter, the Cosmea board server: one Rust binary for Linux in front of PostgreSQL. It has:
+
+- configuration, an explicit migration, the database clock, and the `/health`, `/ready` and
+  `/version` endpoints;
+- accounts, runners (one per computer), access tokens, the `/v1` account and admin API and the
+  operator's `account` / `token` commands;
+- browser sign-in through GitHub and OpenID Connect, browser sessions, the membership rule,
+  sign-up with a nickname, device login for the `cosmea` CLI (RFC 8628) and the account pages
+  (account, computers, sessions, admin);
+- the board API (teams, tasks, attempts, decisions, approvals), the artifact store, gravity
+  scores, the change stream, the MCP endpoint (`POST /mcp`) and runner presence, all described
+  below.
 
 ## Run it locally
 
@@ -134,7 +137,7 @@ must send its request headers within `header_read_timeout_secs`, and a kept-aliv
 waiting for its next request is closed after the same time. At most `max_connections` are
 served at once; more wait in the listen backlog. No CORS headers are sent: same-origin only.
 
-**Minimum client version (stage M5b).** With `min_client_version` set, a request whose
+**Minimum client version.** With `min_client_version` set, a request whose
 `User-Agent` is `cosmea/<version>` with a lower version, or one that is not 1 to 4 numbers
 separated by dots, gets `426 {"error":"client_too_old","minimum":"0.2.0"}` on every path except
 `/health`, `/ready` and `/version`. Parts compare as numbers (`0.10.0` is above `0.9.0`), missing
@@ -146,38 +149,37 @@ minute, and its tasks return to the list once its lease lapses or `rescue_after_
 setting is read at start, so setting, raising or lowering it needs a restart; check
 `minClientVersion` in `GET /version` before telling anyone.
 
-## The board API (stages M1d, M1e)
+## The board API
 
-The board store's operations behind a token or a browser session (decisions:
-stage M1d design notes (not in this repository)). JSON, camelCase; times inside board objects are the store's epoch
+The board store's operations behind a token or a browser session. JSON, camelCase; times inside board objects are the store's epoch
 milliseconds. Cookie-authenticated writes need `X-CSRF-Token` and the origin check, as on the
 other `/v1` routes.
 
 | Method and path | Store operation |
 |---|---|
 | `GET /v1/teams` | `teams` (every team; teams are shared by all accounts) |
-| `POST /v1/teams/{team}/clear` | refused (403) for everybody in this stage |
+| `POST /v1/teams/{team}/clear` | refused (403) for everybody |
 | `POST /v1/teams/{team}/posts` | `post`: body `{kind, text, task?, teamName?}`; creates the team on first write |
 | `GET /v1/teams/{team}/posts` | `read`: `?since&limit&kind&author&search&excludeAuthor` |
-| `POST /v1/teams/{team}/tasks` | task `add`: `{title, body?, parent?, after?, priority?, review?, labels?, maxAttempts?, teamName?, type?, decider?, scope?, capability?}`; stage M4a: `scope` `own` (default) or `any` (`group:<name>` 422 until groups exist), `capability` `read`, `code` (default) or `secrets`; both shown on every task, changed by `edit` only while the task is not claimed or blocked (409): only the issuer widens (scope `own`→`any`, a less protected capability `secrets`→`code`→`read`), a decider who is not the issuer only narrows (403), a task with no issuer account is widened only from a person's browser session, and moving a task away from `secrets` needs a person's browser session even for the issuer; a legacy task with no issuer account is claimed by any member's runner as before M4a (never foreign, no hold limit); stage M4f: `minGravity` (points, or `"none"` on edit to clear; set by the issuer like the budget): another account's runner whose account scores below it may not claim the task (403 `below_min_gravity`), only while `[priority] enabled` |
+| `POST /v1/teams/{team}/tasks` | task `add`: `{title, body?, parent?, after?, priority?, review?, labels?, maxAttempts?, teamName?, type?, decider?, scope?, capability?}`; `scope` `own` (default) or `any` (`group:<name>` 422 until groups exist), `capability` `read`, `code` (default) or `secrets`; both shown on every task, changed by `edit` only while the task is not claimed or blocked (409): only the issuer widens (scope `own`→`any`, a less protected capability `secrets`→`code`→`read`), a decider who is not the issuer only narrows (403), a task with no issuer account is widened only from a person's browser session, and moving a task away from `secrets` needs a person's browser session even for the issuer; a legacy task with no issuer account is claimed by any member's runner as before accounts and scopes existed (never foreign, no hold limit); `minGravity` (points, or `"none"` on edit to clear; set by the issuer like the budget): another account's runner whose account scores below it may not claim the task (403 `below_min_gravity`), only while `[priority] enabled` |
 | `GET /v1/teams/{team}/tasks` | `task_list`: `?state=open,ready&all&mine&ready&search&limit&staleMs&type` |
 | `GET /v1/teams/{team}/tasks/{seq}` | `task_show`: `?history=true&staleMs` |
-| `POST /v1/teams/{team}/tasks/claim-next` | `claim --next`: `{labels?, type?, leaseMs?}`; answers `attemptId`, `leaseEpoch`; stage M4a: skips tasks this runner may not run (rule below) and answers no task while the runner holds `poolMax` open attempts |
-| `POST /v1/teams/{team}/tasks/{seq}/{op}` | `claim block unblock release done submit approve reject fail retry reopen cancel edit dep-add dep-remove`; worker operations need `leaseEpoch`; stage M4a: `claim` of another account's task the runner may not run is 403 `not_in_scope`, a claim beyond the runner's declared `poolMax` is 409 `pool_full`; after the hold limit ended an account's attempt on a task, that account's runners get 409 `hold_cooldown` (claim-next skips it) for `foreign_hold_cooldown_secs`; a claim of a task or team that does not exist is 404 before the store; `pool_full` and `hold_cooldown` are not kept for `Idempotency-Key` replay; stage M4b: a claim of a task whose issuer account used up its daily limit, or another account's task when this runner used up its declared daily cap, is 409 `budget_exhausted` (claim-next skips it; not kept for replay either); stage M4j (S-W1): another account's runner claiming a `bundle` task whose base artifact is not stored gets 409 `base_missing` (claim-next skips it; not kept for replay; the issuer's own runners are not affected; task views of bundle tasks carry `baseReady`); a claim granted through write-only mode answers `writeOnly: true` and marks the attempt; `submit`/`done` on another account's `bundle` attempt must name the stored result artifact of that attempt as `result.artifacts.result` and carry no `result.branch`/`result.commit`, else 422 `result_artifact` |
-| `POST /v1/teams/{team}/tasks/{seq}/attempt` | the runner's report on its attempt (M1e, no store call): `{leaseEpoch, workerName?, product?, model?, started?, checkpoint?, tokens?: {input, output, cacheRead, cacheWrite}, costUsdEstimate?, usageSource?, result?: {remote, branch, commit}}` |
-| `GET /v1/teams/{team}/tasks/{seq}/attempts` | every attempt of the task, token numbers included (any member); stage M4a: `foreign` (the attempt's account is not the task's issuer account) |
-| `POST /v1/teams/{team}/tasks/{seq}/attempt` (stage M4b) | the answer adds `budgetCheck`: `null`, `{code: "no_price"}` (the task has a cost budget the server cannot price), or `{code: "budget_exceeded", leaseEnded}` (the reported tokens or the server's cost are above the task's budget: the server ended the lease, a `task.expired` row with that reason; a later write with that epoch is 409 `lease_lost`); every attempt shows `costServerUsd` (null: unknown) beside the runner's own `costUsdEstimate` |
-| `POST /v1/admin/accounts/{uid}/budget` (stage M4b) | admin: `{dailyMaxTokens?, dailyMaxCostUsd?}` replaces the server's daily limits for that issuer account (absent or null: no limit of that kind), `{useDefault: true}` drops the override (a body naming neither is 400; a revoked account is 409); audited `account.budget`. `GET /v1/admin/accounts` shows each account's `dailyBudget {limits, today, failures}` |
-| `POST /v1/teams/{team}/tasks/{seq}/supervise` | stage M3c, no store call: `{action: take\|renew\|release, supervisorEpoch?}`; while a lease is held only its holder approves or rejects (409 `supervised_by_other`, `supervision_lost`); decisions: stage M3c design notes (not in this repository) |
-| `POST /v1/teams/{team}/tasks/{seq}/force-release` | stage M3c: `{reason?, supervisorEpoch?}`; the decider (or the supervision holder) ends the open attempt (`force_released`, not a failure) and opens the task |
-| `GET /v1/gravity/events` | `?account=<uid>&before=<id>&limit` (1-200, default 50): gravity events about an account, newest first, `next` for the following page (any member). Stage M4g: another member's account only when the `/scores` pages show it to the caller (at least `min_events` scored events, neither suspended nor revoked), else the same 404 as an unknown account; its events have no `team`, `taskUid`, `task`, `attemptId` or `detail`, and a suspended or revoked actor is null (the account itself gets every field) |
+| `POST /v1/teams/{team}/tasks/claim-next` | `claim --next`: `{labels?, type?, leaseMs?}`; answers `attemptId`, `leaseEpoch`; skips tasks this runner may not run (rule below) and answers no task while the runner holds `poolMax` open attempts |
+| `POST /v1/teams/{team}/tasks/{seq}/{op}` | `claim block unblock release done submit approve reject fail retry reopen cancel edit dep-add dep-remove`; worker operations need `leaseEpoch`; `claim` of another account's task the runner may not run is 403 `not_in_scope`, a claim beyond the runner's declared `poolMax` is 409 `pool_full`; after the hold limit ended an account's attempt on a task, that account's runners get 409 `hold_cooldown` (claim-next skips it) for `foreign_hold_cooldown_secs`; a claim of a task or team that does not exist is 404 before the store; `pool_full` and `hold_cooldown` are not kept for `Idempotency-Key` replay; a claim of a task whose issuer account used up its daily limit, or another account's task when this runner used up its declared daily cap, is 409 `budget_exhausted` (claim-next skips it; not kept for replay either); another account's runner claiming a `bundle` task whose base artifact is not stored gets 409 `base_missing` (claim-next skips it; not kept for replay; the issuer's own runners are not affected; task views of bundle tasks carry `baseReady`); a claim granted through write-only mode answers `writeOnly: true` and marks the attempt; `submit`/`done` on another account's `bundle` attempt must name the stored result artifact of that attempt as `result.artifacts.result` and carry no `result.branch`/`result.commit`, else 422 `result_artifact` |
+| `POST /v1/teams/{team}/tasks/{seq}/attempt` | the runner's report on its attempt (no store call): `{leaseEpoch, workerName?, product?, model?, started?, checkpoint?, tokens?: {input, output, cacheRead, cacheWrite}, costUsdEstimate?, usageSource?, result?: {remote, branch, commit}}` |
+| `GET /v1/teams/{team}/tasks/{seq}/attempts` | every attempt of the task, token numbers included (any member); `foreign` (the attempt's account is not the task's issuer account) |
+| `POST /v1/teams/{team}/tasks/{seq}/attempt` (budget check) | the answer adds `budgetCheck`: `null`, `{code: "no_price"}` (the task has a cost budget the server cannot price), or `{code: "budget_exceeded", leaseEnded}` (the reported tokens or the server's cost are above the task's budget: the server ended the lease, a `task.expired` row with that reason; a later write with that epoch is 409 `lease_lost`); every attempt shows `costServerUsd` (null: unknown) beside the runner's own `costUsdEstimate` |
+| `POST /v1/admin/accounts/{uid}/budget` | admin: `{dailyMaxTokens?, dailyMaxCostUsd?}` replaces the server's daily limits for that issuer account (absent or null: no limit of that kind), `{useDefault: true}` drops the override (a body naming neither is 400; a revoked account is 409); audited `account.budget`. `GET /v1/admin/accounts` shows each account's `dailyBudget {limits, today, failures}` |
+| `POST /v1/teams/{team}/tasks/{seq}/supervise` | no store call: `{action: take\|renew\|release, supervisorEpoch?}`; while a lease is held only its holder approves or rejects (409 `supervised_by_other`, `supervision_lost`) |
+| `POST /v1/teams/{team}/tasks/{seq}/force-release` | `{reason?, supervisorEpoch?}`; the decider (or the supervision holder) ends the open attempt (`force_released`, not a failure) and opens the task |
+| `GET /v1/gravity/events` | `?account=<uid>&before=<id>&limit` (1-200, default 50): gravity events about an account, newest first, `next` for the following page (any member). Another member's account only when the `/scores` pages show it to the caller (at least `min_events` scored events, neither suspended nor revoked), else the same 404 as an unknown account; its events have no `team`, `taskUid`, `task`, `attemptId` or `detail`, and a suspended or revoked actor is null (the account itself gets every field) |
 | `GET /v1/me/gravity/events` | the same for the caller's own account |
-| `GET /v1/gravity/scores` | stage M4e: `?kind=account\|runner\|profile&type=&product=&model=&limit=&offset=` (limit 1-200, default 50): gravity scores of the subjects the `/scores` pages list, ranked (`listed: true`, `rank`); a subject with fewer than `min_events` scored events, a suspended or revoked account, or a revoked runner is left out, and `total`/`next` count only the subjects shown (stage M4g; any member; nicknames only, never emails) |
-| `GET /v1/gravity/scores/{subject}` | stage M4e: one subject (`account:<uid>`, `runner:<uid>`, `profile:<uid>:<product>:<type>:<model>`) with every event behind its score and that event's weight; the weights add up to the score exactly, each with a `why`; events show the task type only (no task uid, no event id). Below `min_events`, a suspended or revoked account, a revoked runner, or no event of a scored kind: the same 404 as an unknown subject, except to the subject's own account (a runner's: its owner's), which gets the full answer with `listed: false` when below the minimum (stage M4g, as `/scores/{subject}`; any member) |
-| `GET /v1/me/blocks` | stage M4f: the caller's account's blocks `{blocks: [{account {uid, nickname}, direction, createdAt}]}`; nobody can list who blocked them |
-| `POST /v1/me/blocks` | stage M4f: `{account, direction?}` (`issuer`: my tasks never go to their runners; `executor`: my runners never take their tasks; `both`, the default). 422 for oneself, 404 for an unknown account. A blocked pair never matches: direct claim 403 `blocked`, claim-next skips it. Own tasks are never affected |
-| `DELETE /v1/me/blocks/{account}` | stage M4f: `?direction=issuer\|executor\|both` (default both): lift the caller's block |
-| `GET /v1/me/pauses` | stage M4f: the automatic pause of the caller's account and of each of its runners (`paused`, `until`, `reason`, `foreignStreak`, `threshold`) |
+| `GET /v1/gravity/scores` | `?kind=account\|runner\|profile&type=&product=&model=&limit=&offset=` (limit 1-200, default 50): gravity scores of the subjects the `/scores` pages list, ranked (`listed: true`, `rank`); a subject with fewer than `min_events` scored events, a suspended or revoked account, or a revoked runner is left out, and `total`/`next` count only the subjects shown (any member; nicknames only, never emails) |
+| `GET /v1/gravity/scores/{subject}` | one subject (`account:<uid>`, `runner:<uid>`, `profile:<uid>:<product>:<type>:<model>`) with every event behind its score and that event's weight; the weights add up to the score exactly, each with a `why`; events show the task type only (no task uid, no event id). Below `min_events`, a suspended or revoked account, a revoked runner, or no event of a scored kind: the same 404 as an unknown subject, except to the subject's own account (a runner's: its owner's), which gets the full answer with `listed: false` when below the minimum (as `/scores/{subject}`; any member) |
+| `GET /v1/me/blocks` | the caller's account's blocks `{blocks: [{account {uid, nickname}, direction, createdAt}]}`; nobody can list who blocked them |
+| `POST /v1/me/blocks` | `{account, direction?}` (`issuer`: my tasks never go to their runners; `executor`: my runners never take their tasks; `both`, the default). 422 for oneself, 404 for an unknown account. A blocked pair never matches: direct claim 403 `blocked`, claim-next skips it. Own tasks are never affected |
+| `DELETE /v1/me/blocks/{account}` | `?direction=issuer\|executor\|both` (default both): lift the caller's block |
+| `GET /v1/me/pauses` | the automatic pause of the caller's account and of each of its runners (`paused`, `until`, `reason`, `foreignStreak`, `threshold`) |
 | `GET /v1/teams/{team}/events` | `team_events`: `?limit&since` |
 | `POST /v1/leases/tick` | `lease_tick` for the token's runner: `{alive: [<own account uid>], leaseMs?, tasks?: [{team, seq, leaseEpoch}]}` |
 
@@ -185,7 +187,7 @@ other `/v1` routes.
   runner's name (host) and uid (lease instance). Bodies have no actor fields; an unknown field
   (`root`, `human`, `authorId`, …) is refused with 422. Nobody is the store's privileged
   "person"; the store's `root` flag is set by the server only for one call that passed the
-  decider check (M1e), never from the client.
+  decider check, never from the client.
 - **Optimistic concurrency:** `edit` takes `expectedVersion` in the body (409 `conflict` when the
   task changed); the other operations check the task's state instead and refuse the field.
 - **Errors:** `{"error": <code>, "message": <text>}`: `not_found` 404, `conflict` 409,
@@ -194,13 +196,13 @@ other `/v1` routes.
   `rate_limited` 429 with `Retry-After`, `outcome_unknown` 500 without `Retry-After` when the
   commit itself failed (the write may have been saved: read before trying again).
 - **A browser session** is an ordinary member: it never claims or works on tasks (403 "needs a
-  computer token"), and nobody (admins included) is a team's root in this stage.
+  computer token"), and nobody (admins included) is a team's root.
 - **This schema belongs to the server:** `migrate` and `/ready` refuse a schema with teams homed
   on another computer (a desktop app's board); such team names are refused on every route.
 - **One transaction per request**, with the audit row of every successful write (`board.post`,
   `board.task.<op>`, `board.lease.tick`; team, task number, account, runner and request id,
   never post or task text). A refusal leaves nothing behind.
-- **Stage M1e** (decisions and the full rights table: stage M1e design notes (not in this repository); schema v6):
+- **Task types, deciders and attempts** (schema v6):
   - **Type and decider.** `type` is one of `requirements research design implement test review
     question approval ops other` (default `other`); `decider` is `issuer` (default), `any_lead`
     or `lead:<account uid>` (an active account; `group:<name>` is refused: not yet). Approve,
@@ -227,34 +229,34 @@ other `/v1` routes.
     person | unknown}`.
   - **Gravity events** (`work_approved work_rejected attempt_failed lease_expired task_cancelled
     task_reopened review_done`) are written by the server only, in the write's transaction; no route writes or
-    deletes them and the table refuses changes and removal (row and statement triggers). No score is computed yet.
+    deletes them and the table refuses changes and removal (row and statement triggers). Scores are
+    computed from them on read (`GET /v1/gravity/scores`; see "Gravity scores" below).
   - **Board text:** control characters (except newline and tab), Unicode tag characters and
     bidirectional controls are refused (422) in every text field; emoji with the zero-width
     joiner pass the server's check (the store's own cleaning then drops format characters).
-- **Approval requests on foreign attempts** (stage M4d; approvals themselves: stage M3g,
-  stage M3g design notes (not in this repository)): `POST /v1/teams/{team}/tasks/{seq}/approvals` from an attempt
+- **Approval requests on foreign attempts:** `POST /v1/teams/{team}/tasks/{seq}/approvals` from an attempt
   whose runner's account is not the task's issuer account (`foreign` on the attempt) is 422
   `foreign_attempt` (after the `leaseEpoch` fencing; nothing is written, the task stays
   claimed). MCP has no tool that creates a request. A foreign request that exists anyway (made
-  before M4d) is never approved: `POST /v1/approvals/{id}/decide` with `approve` is 403
+  before this rule) is never approved: `POST /v1/approvals/{id}/decide` with `approve` is 403
   `foreign_attempt` for every caller and channel (token, MCP, session, the `/approvals` form);
   `deny` is allowed by the usual rights and also by the asking account (a person's session; for
   low risk also its other tokens, never the asking runner); it expires as any request.
   `GET /v1/approvals?waiting=me`, MCP `approval_list` and the `/approvals` page never list it.
   Questions on foreign attempts are unchanged: the issuer's side answers, the working account
-  cannot. Decisions: stage M4d design notes (not in this repository).
+  cannot.
 - **Limits:** `board_rate_per_minute` / `board_rate_burst` per runner token or per signed-in
   account (separate from the sign-in limiter), `board_account_writes_per_minute` per account over
   all its runners, `max_teams_created_per_account` new teams per account (409 beyond it); page
   sizes and text lengths are the store's.
 
-## Artifact store and the `bundle` workspace (stage M4c)
+## Artifact store and the `bundle` workspace
 
 A `bundle` task's code moves through the server as opaque files, so a runner of another account
 never holds a credential for the issuer's repository: the issuer's runner uploads the base (a
 git bundle), the executing runner downloads it and uploads checkpoints and its result, the
 issuer's runner fetches the result and lands it with its own access. The server runs no git and
-stores no credential. Decisions and the full access matrix: stage M4c design notes (not in this repository).
+stores no credential.
 
 | Method and path | Who | What |
 |---|---|---|
@@ -304,9 +306,9 @@ optional):
 - `barycenter cleanup` does not run the artifact cleanup (it needs the configured folder; the
   sweeper of a running server does it).
 
-## Checks on the issuer's side (step S-R1)
+## Checks on the issuer's side
 
-Decisions: step S-R1 design notes (not in this repository); schema v24 (`task_checks`).
+Schema v24 (`task_checks`).
 
 A runner working on another account's `bundle` task asks the issuer's side to run the task's
 checks on one of its stored checkpoints; a runner of the issuer's account runs them and posts
@@ -342,9 +344,9 @@ attempt), 422 `not_checkpoint`, 409 `check_open` (one open check per attempt), 4
 403 `forbidden` (claim or result by anyone else, a browser session on a write), 409 `conflict`
 (wrong state, or its time ran out, or its attempt ended).
 
-## No-changes answers, allowed paths and the landing record (step S-R2)
+## No-changes answers, allowed paths and the landing record
 
-Decisions: step S-R2 design notes (not in this repository); schema v25 (`task_attempts.no_changes`,
+Schema v25 (`task_attempts.no_changes`,
 `task_meta.allowed_paths`, `task_landings`).
 
 **No changes.** On another account's `bundle` task, `submit` with `result.noChanges: true`, a
@@ -381,7 +383,7 @@ no-changes result needs none); rejecting is never gated. Change rows
 `landing_artifact`, 422 `landing_rule`, 409 `landing_final`, `landing_held`, `landing_changed`,
 `review_required`, `not_landed`, 403 `forbidden`.
 
-### The landing page (step M4l)
+### The landing page
 
 `GET /teams/{team}/tasks/{seq}` (signed-in browsers; signed out it sends to the sign-in page)
 shows the task (team, number, title, state) and, when another account's bundle work came back
@@ -404,14 +406,13 @@ of the issuer's account gets two forms to
 the "I looked at these changes" checkbox (422 page otherwise). Both run the same
 `LandingDecide` job as `POST …/landing/{id}/confirm|reject`; success redirects to the task page
 (`?done=confirmed|rejected`), `landing_changed` re-renders the page with the new record (409),
-other refusals show the API's message. Design notes: landing page design notes (not in this repository).
+other refusals show the API's message.
 
-## Gravity scores (stage M4e)
+## Gravity scores
 
 Scores are computed on read from the append-only `gravity_events` ledger (the newest
 `max_events` events of the last `horizon_days`), with integer arithmetic only: the same ledger
-gives the same scores on any machine. Formula, kinds and decisions: stage M4e design notes (not in this repository).
-Nothing is enforced yet (no priority, no block lists, no pause; probation is a flag only).
+gives the same scores on any machine.
 
 - Raises: another account's approval at the first submission (`approve_points`); every earlier
   approval from the same approver to the same worker within `pair_window_days` halves it.
@@ -438,9 +439,9 @@ Nothing is enforced yet (no priority, no block lists, no pause; probation is a f
     horizon_days = 730
     max_events = 100000
 
-## Change stream and MCP (stage M1f)
+## Change stream and MCP
 
-Decisions: stage M1f design notes (not in this repository); schema v7.
+Schema v7.
 
 - Every board write (post, task operation, attempt report, a lease expiry a read revealed) adds
   rows to `change_log` in its own transaction: ids, seqs, kind, state, type, acting account,
@@ -471,9 +472,10 @@ Decisions: stage M1f design notes (not in this repository); schema v7.
   argument chooses which; the read only brings that end forward by up to about one sweep interval). Each tool runs the `/v1` route it names, so rights, fencing, limits and audit are the
   API's. Board text in results (text and structured content) comes only inside
   `<board-data part=… origin=… written-by=…>` envelopes with `<`, `>`, `&` escaped; structured
-  content adds server-decided `facts` (lease epoch, states, numbers). A stdio bridge (`cosmea mcp`) is stage M5, not built yet.
+  content adds server-decided `facts` (lease epoch, states, numbers). The stdio bridge for agent products is `cosmea mcp`
+  (see `client/README.md`, "The MCP bridge").
 
-## Runner presence (stage M2a)
+## Runner presence
 
 - `PUT /v1/runner/presence` (a runner token only; a browser session gets 403; always the
   token's own runner, the body cannot name another): `{products, types, repositories, poolMin,
@@ -486,27 +488,26 @@ Decisions: stage M1f design notes (not in this repository); schema v7.
   once (429 `rate_limited` + `Retry-After`). Answers `{runner, lastSeenAt, servesChanged,
   staleAfterSecs}`. An audit row `runner.presence` is written only for the first report and when
   products, types or repositories change, never for a plain heartbeat.
-- Stage M4a: `accepts?: {scope?: own|any, classes?: [read|code]}` and `isolation?: none|container`.
-  Stage M4j (S-W1): `accepts.writeOnly?: bool` (default false).
-  Stage M4j (S-W2): `accepts.companyOnly?: bool` (default false; 422 unless `scope` is `any`)
+- `accepts?: {scope?: own|any, classes?: [read|code]}` and `isolation?: none|container`.
+  `accepts.writeOnly?: bool` (default false).
+  `accepts.companyOnly?: bool` (default false; 422 unless `scope` is `any`)
   and `planKind?: api_key|cloud|company|consumer` (anything else 422; absent: not reported).
-- Stage M4b: `accepts.dailyMaxTokens?` and `accepts.dailyMaxCostUsd?`: the most this runner gives other accounts' tasks per UTC day (absent: none declared). When used up, its foreign claims get 409 `budget_exhausted` and claim-next takes only its own account's tasks; its own work is never limited by it. `GET /v1/runners` shows each runner's counted `failures {counted, foreign}` (read-only). A foreign account's repeated failures on one task still each count toward its `maxAttempts` (the once-per-account rule is not done; stage M4b design notes (not in this repository)).
+- `accepts.dailyMaxTokens?` and `accepts.dailyMaxCostUsd?`: the most this runner gives other accounts' tasks per UTC day (absent: none declared). When used up, its foreign claims get 409 `budget_exhausted` and claim-next takes only its own account's tasks; its own work is never limited by it. `GET /v1/runners` shows each runner's counted `failures {counted, foreign}` (read-only). A foreign account's repeated failures on one task still each count toward its `maxAttempts` (the once-per-account rule is not done).
   A client that sends neither is own-only with no isolation; `secrets` in `classes` is 422 (it
   never runs on another account's runner). The server enforces them at every claim: a runner
   whose account is not the task's issuer account gets the task only when the task's `scope` is
-  `any`, the runner accepts `any` and the task's class, and the class is not `secrets`. Stage
-  M4j (S-W1) replaced "a `code` task goes only to `isolation: container`": another account's
-  `code` task goes only when its workspace is `bundle` (`git`, `local` and unset are refused on
+  `any`, the runner accepts `any` and the task's class, and the class is not `secrets`. Another
+  account's `code` task goes only when its workspace is `bundle` (`git`, `local` and unset are refused on
   every claim path) and the runner declares `isolation: container` or `accepts.writeOnly: true`
   (write-only mode; 422 unless `classes` contains `code`). A change of `accepts` or `isolation`
   writes the audit row too. Open attempts per runner are capped at its declared `poolMax` (a runner that never
-  reported is not capped, and is own-only). Decisions: stage M4a design notes (not in this repository).
+  reported is not capped, and is own-only).
 - `GET /v1/runners` (token or session, the board read bucket): every live runner that has
   reported, `{uid, name, owner: {uid, nickname}, serves: {products, types, repositories}, pool:
   {min, max, idle, busy}, memory: {total, free}, limitedUntil, clientVersion, accepts: {scope,
   classes, writeOnly, companyOnly}, planKind, isolation, lastSeenAt, online}`; `online` is true when the latest report is younger than `staleAfterSecs` (90) by the
   database clock. No token, prefix or email.
-- Stage M4j (S-W2), **the same company.** Two accounts are the same company when the domains
+- **The same company.** Two accounts are the same company when the domains
   after `@` of their **verified** emails are exactly equal: the full domain, lower-cased; no
   sub-domain matching (`a.example.com` is not `example.com`), no look-alike matching (no IDNA
   conversion: an international domain is compared only in the `xn--` form it is stored in).
@@ -530,7 +531,7 @@ Decisions: stage M1f design notes (not in this repository); schema v7.
   tasks, never for a browser session). `planKind` is the runner's own word: stored, shown in
   `GET /v1/runners`, never used for a decision. **What it is not:** proof of employment. Anyone
   who can verify an address at a domain is "in" it; it is an honest-user aid and a matching
-  filter. Decisions: step M4j-SW2 design notes (not in this repository).
+  filter.
 - Tasks take optional `product` and `repository` on add and edit (edit with `""` clears; only
   the issuer or the decider may change them, never the holder), shown on every task in list and
   show answers (null when unset). MCP `task_add`/`task_edit` accept them too.
@@ -539,7 +540,6 @@ Decisions: stage M1f design notes (not in this repository); schema v7.
   `forbidden` naming the field (a value sent unchanged passes). All three are frozen while the
   task is claimed or blocked, and locked for everyone once a bundle base is being written or
   stored (409 `base_stored`). A task with no issuer account keeps the decider rule.
-  Decisions: step M4j base fields design notes (not in this repository).
 
 ## Configuration
 
@@ -568,7 +568,7 @@ defaults. Unknown keys in the file are refused.
 | `log_format` | `BARYCENTER_LOG_FORMAT` | `text` | `text` or `json` (the image sets `json`) |
 | `max_runners_per_account` | `BARYCENTER_MAX_RUNNERS_PER_ACCOUNT` | `20` | Most live runners (computers with a token) one account may have; one more is refused with 409 |
 | `admin_emails` | `BARYCENTER_ADMIN_EMAILS` | none | Accounts with these (verified) emails are admins when created or at sign-in. A TOML list; comma separated in the environment |
-| `allowed_email_domains` | `BARYCENTER_ALLOWED_EMAIL_DOMAINS` | none | Membership: addresses in exactly these domains are admitted (a subdomain only when listed). Enforced from web sign-in (M1c part 2) |
+| `allowed_email_domains` | `BARYCENTER_ALLOWED_EMAIL_DOMAINS` | none | Membership: addresses in exactly these domains are admitted (a subdomain only when listed). Enforced from web sign-in |
 | `invited_emails` | `BARYCENTER_INVITED_EMAILS` | none | Membership: these addresses are admitted whatever their domain. With all three empty nobody is admitted |
 | `public_url` | `BARYCENTER_PUBLIC_URL` | none | The server's external origin, like `https://board.example.com` (no path). Required when a provider is configured; https unless the host is `127.0.0.1`, `::1` or `localhost`. Redirect URIs are `{public_url}/auth/{provider}/callback`; with https the cookies are `Secure` and `__Host-` prefixed |
 | `session_idle_secs` | `BARYCENTER_SESSION_IDLE_SECS` | `43200` (12 h) | A browser session ends after this long without a request |
@@ -587,12 +587,12 @@ defaults. Unknown keys in the file are refused.
 | `rescue_after_secs` | `BARYCENTER_RESCUE_AFTER_SECS` | `90` | An open attempt whose heartbeat and whose runner's presence are both older than this is ended (`runner_gone`) and its task opened (60-86400) |
 | `supervise_lease_secs` | `BARYCENTER_SUPERVISE_LEASE_SECS` | `600` | Length of a supervision lease (take, renew) on a task (60-86400) |
 | `supervise_hold_max_secs` | `BARYCENTER_SUPERVISE_HOLD_MAX_SECS` | 4 × `supervise_lease_secs` | Longest one account holds a task's supervision from its take, renewals included; then it cannot renew, and cannot take that task again for one lease length while others may (`supervise_lease_secs`-604800) |
-| `foreign_hold_max_secs` | `BARYCENTER_FOREIGN_HOLD_MAX_SECS` | `7200` | Stage M4a: another account's attempt is ended by the sweeper this long after its claim (`hold_limit`, not a failure of the task), even while its runner ticks; own attempts never (300-604800) |
-| `foreign_hold_cooldown_secs` | `BARYCENTER_FOREIGN_HOLD_COOLDOWN_SECS` | `86400` | Stage M4a: after the hold limit ended an account's attempt on a task, that account's runners may not take that task again for this long (0-2592000) |
-| `issuer_daily_max_tokens` | `BARYCENTER_ISSUER_DAILY_MAX_TOKENS` | none | Stage M4b: an issuer account's tokens per UTC day across all its tasks; when used up, claims of its tasks get 409 `budget_exhausted` (claim-next skips them) until the next UTC day; an admin's per-account override replaces it |
-| `issuer_daily_max_cost_usd` | `BARYCENTER_ISSUER_DAILY_MAX_COST_USD` | none | Stage M4b: the same for the server-computed cost (dollars, whole micro-dollars); usage of a model without a price adds no cost |
-| `foreign_attempt_ledger_max_tokens` | `BARYCENTER_FOREIGN_ATTEMPT_LEDGER_MAX_TOKENS` | `2000000` | Stage M4b: the most one foreign attempt adds to its issuer's daily ledger on a task without a token budget (with a budget: the budget); its cost is capped to the cost of those tokens and the task's cost budget. The runner's own row takes everything it reports |
-| `prices_as_of`, `[prices."<model>"]` | (file only) | empty | Stage M4b: the operator's dated price table (`input`, `output`, `cache_read`, `cache_write`: dollars per million tokens). The server prices every attempt report itself (`costServerUsd`; with `usage.models`, the higher of that and the token columns); a model without a price has an unknown cost (null), never guessed. No price is built in; a warning is logged at startup when a cost limit is set and the table is empty |
+| `foreign_hold_max_secs` | `BARYCENTER_FOREIGN_HOLD_MAX_SECS` | `7200` | Another account's attempt is ended by the sweeper this long after its claim (`hold_limit`, not a failure of the task), even while its runner ticks; own attempts never (300-604800) |
+| `foreign_hold_cooldown_secs` | `BARYCENTER_FOREIGN_HOLD_COOLDOWN_SECS` | `86400` | After the hold limit ended an account's attempt on a task, that account's runners may not take that task again for this long (0-2592000) |
+| `issuer_daily_max_tokens` | `BARYCENTER_ISSUER_DAILY_MAX_TOKENS` | none | An issuer account's tokens per UTC day across all its tasks; when used up, claims of its tasks get 409 `budget_exhausted` (claim-next skips them) until the next UTC day; an admin's per-account override replaces it |
+| `issuer_daily_max_cost_usd` | `BARYCENTER_ISSUER_DAILY_MAX_COST_USD` | none | The same for the server-computed cost (dollars, whole micro-dollars); usage of a model without a price adds no cost |
+| `foreign_attempt_ledger_max_tokens` | `BARYCENTER_FOREIGN_ATTEMPT_LEDGER_MAX_TOKENS` | `2000000` | The most one foreign attempt adds to its issuer's daily ledger on a task without a token budget (with a budget: the budget); its cost is capped to the cost of those tokens and the task's cost budget. The runner's own row takes everything it reports |
+| `prices_as_of`, `[prices."<model>"]` | (file only) | empty | The operator's dated price table (`input`, `output`, `cache_read`, `cache_write`: dollars per million tokens). The server prices every attempt report itself (`costServerUsd`; with `usage.models`, the higher of that and the token columns); a model without a price has an unknown cost (null), never guessed. No price is built in; a warning is logged at startup when a cost limit is set and the table is empty |
 | `orphan_after_secs` | `BARYCENTER_ORPHAN_AFTER_SECS` | `86400` | A task decided by its issuer may be decided by any other lead once the issuer has shown no lead activity for this long (3600-2592000) |
 | `lock_timeout_secs` | `BARYCENTER_LOCK_TIMEOUT_SECS` | `10` | `lock_timeout` of serve sessions; a request that waited this long for a lock gets 503 `busy` |
 | `idle_in_transaction_timeout_secs` | `BARYCENTER_IDLE_IN_TRANSACTION_TIMEOUT_SECS` | `30` | `idle_in_transaction_session_timeout` of serve sessions: PostgreSQL ends a transaction left idle this long |
@@ -602,27 +602,27 @@ defaults. Unknown keys in the file are refused.
 | `max_device_requests` | `BARYCENTER_MAX_DEVICE_REQUESTS` | `10000` | Most device logins (`cosmea login`) waiting at once, all clients together; `/auth/device/code` answers 503 above it |
 | `max_device_requests_per_address` | `BARYCENTER_MAX_DEVICE_REQUESTS_PER_ADDRESS` | `10` | Most device logins waiting from one requester address (an IPv6 /64); more get 503 |
 | `session_rate_per_minute` | `BARYCENTER_SESSION_RATE_PER_MINUTE` | `300` | Requests per minute one signed-in browser session may make to the pages (counted per session; requests without a valid session use `auth_rate_per_minute` per address) |
-| `[artifacts]` `dir` | (file only) | none (off) | Stage M4c: the artifact store's folder (absolute; created 0700). Without it every artifact route answers 404 `artifacts_off` and `workspace bundle` is refused (422 `artifacts_off`). The server stores the requester's code here: state retention, deletion and access logging to your members |
-| `[artifacts]` `max_bytes`, `max_total_bytes` | (file only) | `268435456`, `1073741824` | Stage M4c: the largest artifact, and the most bytes stored for one task (all kinds and attempts, uploads in progress included) |
-| `[artifacts]` `keep_days` | (file only) | `14` | Stage M4c: days an artifact is kept after its task became done, failed or cancelled (0-3650) |
-| `[artifacts]` `max_checkpoints_per_attempt` | (file only) | `10` | Stage M4c: checkpoints kept per attempt; a newer one replaces the oldest |
-| `[artifacts]` `runner_daily_bytes`, `runner_daily_uploads` | (file only) | `8589934592`, `200` | Stage M4c: what one runner may upload per UTC day (refused and broken uploads count); 429 `upload_budget` beyond |
-| `[artifacts]` `init_if_empty` | (file only) | `false` | Stage M4c: let `serve` make the store (the folder and its marker `.cosmea-artifact-store`) at startup when `dir` is absent or empty. Without the marker the store is unavailable (503 `artifacts_unavailable`, the cleanup does nothing); a request never makes `dir` |
-| `[artifacts]` `account_max_bytes`, `idle_timeout_secs` | (file only) | `21474836480`, `60` | Stage M4c: bytes one uploading account may store over all tasks (413 `account_quota`); an upload body or a download reader idle this long is cut (408 `upload_stalled`). At most 2 uploads per runner at once (429 `too_many_uploads`) |
-| `[artifacts]` `request_timeout_secs`, `cleanup_every_secs` | (file only) | `1800`, `3600` | Stage M4c: request timeout of the artifact routes (the body limit and `request_timeout_secs` of the other routes do not apply to them), and the least time between two cleanups (run by the sweeper) |
-| `[checks]` `check_wait_secs`, `run_secs` | (file only) | `1800`, `1800` | Step S-R1: a requested check expires this long after its request, a claimed one this long after its claim (each 60-86400) |
-| `[checks]` `issuer_open_max` | (file only) | `50` | Step S-R1: the most open checks one issuer account may have over all its tasks (1-10000; 409 `check_queue_full` beyond) |
-| `[checks]` `pair_open_max`, `pair_daily_max` | (file only) | `5`, `100` | Step S-R1: per executor account and issuer account, the most open checks (1-10000; 409 `check_pair_open`) and the most requested in a rolling 24 hours, whatever became of them (1-1000000; 409 `check_pair_daily`) |
-| `[gravity]` `approve_points`, `reject_points`, `failure_points`, `expired_points`, `discard_points` | (file only) | `10`, `10`, `5`, `5`, `5` | Stage M4e: points of each scored outcome (0-1000) |
-| `[gravity]` `half_life_days`, `pair_window_days` | (file only) | `90`, `30` | Stage M4e: an event's weight halves every `half_life_days` (1-3650); repeats from the same approver to the same worker halve within `pair_window_days` (0-3650; 0: never) |
-| `[gravity]` `probation_tasks`, `min_events` | (file only) | `5`, `10` | Stage M4e: scored tasks before an account leaves probation (0-1000); scored events before a subject is listed and ranked (0-100000) |
-| `[gravity]` `horizon_days`, `max_events` | (file only) | `730`, `100000` | Stage M4e: how far back and how many events one score read takes (1-36500, 100-1000000); `truncated: true` when more existed |
-| `[pause]` `failures`, `pause_secs` | (file only) | `3`, `21600` | Stage M4f: after `failures` consecutive bad ends of **other accounts'** attempts (a counted failure, including `lease_ran_out`/`runner_gone`/`not_held` and the task's own `budget_exceeded`, or a `hold_limit` end) a runner, and separately its account (counted over all its runners), may not claim other accounts' tasks for `pause_secs` (0-100, 0: no pause; 60-2592000). A submitted or finished foreign attempt resets the streak. Own tasks are never affected. Direct claim 409 `paused`; claim-next skips foreign tasks. `GET /v1/me/pauses` shows it to the owner; `runner.paused`/`account.paused` audit rows for the operator |
-| `[accounts]` `public_mail_domains` | (file only) | `[]` | Stage M4j (S-W2): mail domains added to the built-in list of public mail domains (never replacing it); an address there is never a "same company". Each one a plain domain (lower-cased, a trailing dot dropped, international ones in `xn--` form), at most 1000 |
-| `[priority]` `enabled` | (file only) | `false` | Stage M4f: turns on the score-based rules below (`minGravity`, probation cap, priority window). **Keep it off** until the score-farming issues in the stage M4e design notes (not in this repository) are fixed |
-| `[priority]` `window_secs`, `window_min_points` | (file only) | `5`, `10` | Stage M4f: for `window_secs` (0-300) after a task became claimable (created, or its last attempt ended), only runners whose account scores at least `window_min_points` may take it as another account's task (409 `priority_window`, also on a direct claim) |
-| `[priority]` `probation_max_tokens` | (file only) | `50000` | Stage M4f: an account on probation (`[gravity] probation_tasks`) may take another account's task only when the task's token budget is set and at most this (1-1000000000; 403 `probation`) |
-| `[priority]` `cache_secs` | (file only) | `60` | Stage M4f: account scores used by the claim path are recomputed at most this often per process (1-3600) |
+| `[artifacts]` `dir` | (file only) | none (off) | The artifact store's folder (absolute; created 0700). Without it every artifact route answers 404 `artifacts_off` and `workspace bundle` is refused (422 `artifacts_off`). The server stores the requester's code here: state retention, deletion and access logging to your members |
+| `[artifacts]` `max_bytes`, `max_total_bytes` | (file only) | `268435456`, `1073741824` | The largest artifact, and the most bytes stored for one task (all kinds and attempts, uploads in progress included) |
+| `[artifacts]` `keep_days` | (file only) | `14` | Days an artifact is kept after its task became done, failed or cancelled (0-3650) |
+| `[artifacts]` `max_checkpoints_per_attempt` | (file only) | `10` | Checkpoints kept per attempt; a newer one replaces the oldest |
+| `[artifacts]` `runner_daily_bytes`, `runner_daily_uploads` | (file only) | `8589934592`, `200` | What one runner may upload per UTC day (refused and broken uploads count); 429 `upload_budget` beyond |
+| `[artifacts]` `init_if_empty` | (file only) | `false` | Let `serve` make the store (the folder and its marker `.cosmea-artifact-store`) at startup when `dir` is absent or empty. Without the marker the store is unavailable (503 `artifacts_unavailable`, the cleanup does nothing); a request never makes `dir` |
+| `[artifacts]` `account_max_bytes`, `idle_timeout_secs` | (file only) | `21474836480`, `60` | Bytes one uploading account may store over all tasks (413 `account_quota`); an upload body or a download reader idle this long is cut (408 `upload_stalled`). At most 2 uploads per runner at once (429 `too_many_uploads`) |
+| `[artifacts]` `request_timeout_secs`, `cleanup_every_secs` | (file only) | `1800`, `3600` | Request timeout of the artifact routes (the body limit and `request_timeout_secs` of the other routes do not apply to them), and the least time between two cleanups (run by the sweeper) |
+| `[checks]` `check_wait_secs`, `run_secs` | (file only) | `1800`, `1800` | A requested check expires this long after its request, a claimed one this long after its claim (each 60-86400) |
+| `[checks]` `issuer_open_max` | (file only) | `50` | The most open checks one issuer account may have over all its tasks (1-10000; 409 `check_queue_full` beyond) |
+| `[checks]` `pair_open_max`, `pair_daily_max` | (file only) | `5`, `100` | Per executor account and issuer account, the most open checks (1-10000; 409 `check_pair_open`) and the most requested in a rolling 24 hours, whatever became of them (1-1000000; 409 `check_pair_daily`) |
+| `[gravity]` `approve_points`, `reject_points`, `failure_points`, `expired_points`, `discard_points` | (file only) | `10`, `10`, `5`, `5`, `5` | Points of each scored outcome (0-1000) |
+| `[gravity]` `half_life_days`, `pair_window_days` | (file only) | `90`, `30` | An event's weight halves every `half_life_days` (1-3650); repeats from the same approver to the same worker halve within `pair_window_days` (0-3650; 0: never) |
+| `[gravity]` `probation_tasks`, `min_events` | (file only) | `5`, `10` | Scored tasks before an account leaves probation (0-1000); scored events before a subject is listed and ranked (0-100000) |
+| `[gravity]` `horizon_days`, `max_events` | (file only) | `730`, `100000` | How far back and how many events one score read takes (1-36500, 100-1000000); `truncated: true` when more existed |
+| `[pause]` `failures`, `pause_secs` | (file only) | `3`, `21600` | After `failures` consecutive bad ends of **other accounts'** attempts (a counted failure, including `lease_ran_out`/`runner_gone`/`not_held` and the task's own `budget_exceeded`, or a `hold_limit` end) a runner, and separately its account (counted over all its runners), may not claim other accounts' tasks for `pause_secs` (0-100, 0: no pause; 60-2592000). A submitted or finished foreign attempt resets the streak. Own tasks are never affected. Direct claim 409 `paused`; claim-next skips foreign tasks. `GET /v1/me/pauses` shows it to the owner; `runner.paused`/`account.paused` audit rows for the operator |
+| `[accounts]` `public_mail_domains` | (file only) | `[]` | Mail domains added to the built-in list of public mail domains (never replacing it); an address there is never a "same company". Each one a plain domain (lower-cased, a trailing dot dropped, international ones in `xn--` form), at most 1000 |
+| `[priority]` `enabled` | (file only) | `false` | Turns on the score-based rules below (`minGravity`, probation cap, priority window). **Keep it off**: the gravity score can currently be gamed, so rules that trust it are not safe yet |
+| `[priority]` `window_secs`, `window_min_points` | (file only) | `5`, `10` | For `window_secs` (0-300) after a task became claimable (created, or its last attempt ended), only runners whose account scores at least `window_min_points` may take it as another account's task (409 `priority_window`, also on a direct claim) |
+| `[priority]` `probation_max_tokens` | (file only) | `50000` | An account on probation (`[gravity] probation_tasks`) may take another account's task only when the task's token budget is set and at most this (1-1000000000; 403 `probation`) |
+| `[priority]` `cache_secs` | (file only) | `60` | Account scores used by the claim path are recomputed at most this often per process (1-3600) |
 | `[github]` `client_id`, `client_secret` | `BARYCENTER_GITHUB_CLIENT_ID`, `BARYCENTER_GITHUB_CLIENT_SECRET` | none | GitHub sign-in is on when both are set |
 | `[github]` `authorize_url`, `token_url`, `api_url` | — | github.com, api.github.com | For GitHub Enterprise Server (and tests); https only (http only to this computer) |
 | `[github]` / `[[oidc]]` `trust_email_for` | — | `[]` | What the provider's verified email is trusted for besides admission: `"link"` (a `local-cli` account with that email is linked automatically) and `"admin"` (an `admin_emails` address makes the account admin). For GitHub only the primary verified address counts. Without them the operator uses `account link` / `account set-role` |
@@ -704,8 +704,8 @@ does not send `Strict-Transport-Security`; set it on the proxy that terminates T
     BBARIT_TEST_PG_URL=postgres://postgres:change-me@127.0.0.1:5432/postgres \
     BBARIT_TEST_PG_REQUIRED=1 cargo test -p barycenter --locked
 
-The PostgreSQL tests use the same variables as the store's (names kept from BBARIT Terminal for
-now). They need a superuser URL; each test makes a fresh schema (one also a fresh role) and
+The PostgreSQL tests use the same variables as the store's (the `BBARIT_TEST_PG_*` names come
+from the shared board store crate, `store/`). They need a superuser URL; each test makes a fresh schema (one also a fresh role) and
 leaves it there, so point them at a throwaway server. `tests/pg.rs` covers migration and
 readiness, `tests/accounts.rs` accounts, tokens and the `/v1` API, `tests/signin.rs` browser
 sign-in against a fake GitHub and OpenID Connect provider it runs on loopback, `tests/device.rs`
