@@ -415,7 +415,7 @@ mod runner_cli {
         Ok(store.find(wanted.as_deref())?.0)
     }
 
-    /// `runner service …` (stage M5e): the real surroundings for `cosmea::runner::service`.
+    /// `runner service …`: the real surroundings for `cosmea::runner::service`.
     fn service(cmd: super::ServiceCommand, store: &Store) -> Result<(), String> {
         use super::ServiceCommand;
         use cosmea::runner::service::{self, Request, Surroundings};
