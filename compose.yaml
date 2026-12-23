@@ -8,7 +8,10 @@ name: cosmea
 
 x-barycenter: &barycenter
   build: .
+  # A local name for the image built from this checkout; `pull_policy: build` makes Compose
+  # always build it here and never pull an image of that name from a registry.
   image: cosmea/barycenter:dev
+  pull_policy: build
   environment:
     BARYCENTER_DATABASE_URL: postgres://barycenter:${POSTGRES_PASSWORD:?copy .env.example to .env and set POSTGRES_PASSWORD}@db:5432/barycenter
     BARYCENTER_SCHEMA: barycenter
