@@ -49,8 +49,7 @@ enum Command {
         local: bool,
     },
     /// The runner: watches the board for this computer and, with `workers = true` in its
-    /// settings, runs a pool of agent workers on matching tasks (stages M2b-M2d). macOS and
-    /// Linux only.
+    /// settings, runs a pool of agent workers on matching tasks. macOS and Linux only.
     Runner {
         #[command(subcommand)]
         command: RunnerCommand,
@@ -146,11 +145,11 @@ enum Command {
         /// the key is in no environment).
         #[arg(long)]
         key_file: Option<std::path::PathBuf>,
-        /// Stage M4k C-W4: the tool descriptions of a write-only job (no commit, no push).
+        /// The tool descriptions of a write-only job (no commit, no push).
         #[arg(long)]
         closed: bool,
     },
-    /// Stage M4l C-R4: the security review worker's MCP server (stdio): one tool,
+    /// The security review worker's MCP server (stdio): one tool,
     /// `review_verdict`, whose every call is appended to `--out` (started by the issuer's
     /// runner only; it holds no token and reaches nothing else).
     #[command(hide = true)]
@@ -158,7 +157,7 @@ enum Command {
         #[arg(long)]
         out: std::path::PathBuf,
     },
-    /// The agent program's pre-tool hook (stage M2c). Started by the runner's agent programs
+    /// The agent program's pre-tool hook. Started by the runner's agent programs
     /// only: it asks the runner over the worker socket and refuses when it cannot.
     #[command(hide = true)]
     WorkerHook {
