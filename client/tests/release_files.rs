@@ -2605,14 +2605,25 @@ const NEVER_BUILT: [(&str, &str, &str); 1] = [("zerocopy-derive", "zerocopy", "d
 /// android_system_properties, ...), and a fresh clone or CI runner has downloaded only its own
 /// platform's; cargo fetches what is missing (`--locked`: the versions of Cargo.lock only). Two
 /// tests running this at once wait on cargo's package cache lock; there is no timeout here.
+///
+/// Plain text whatever the caller's environment: CI sets `CARGO_TERM_COLOR: always`, which
+/// colours the ` (*)` marker and so defeats the trimming in `cargo_tree`. `--color never` wins
+/// over that variable and over `term.color` in a cargo config; the two colour variables are
+/// removed as well. The other settings that could change this output are already fixed by the
+/// arguments: `--target all` overrides `CARGO_BUILD_TARGET`, `--prefix none` makes
+/// `CARGO_TERM_UNICODE` moot, and `RUSTFLAGS` and `CARGO_TERM_VERBOSE`/`QUIET` change neither
+/// the graph nor stdout.
 fn tree_lines(selection: &[&str], more: &[&str], format: &str) -> Result<Vec<String>, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut command = std::process::Command::new(cargo);
     command
-        .args(["tree", "--locked", "--edges", "normal,build"])
+        .args(["tree", "--locked", "--color", "never"])
+        .args(["--edges", "normal,build"])
         .args(["--target", "all", "--prefix", "none", "--format", format])
         .args(selection)
         .args(more)
+        .env_remove("CARGO_TERM_COLOR")
+        .env_remove("CLICOLOR_FORCE")
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
     let out = command.output().expect("cargo tree did not start");
     if !out.status.success() {
@@ -2623,6 +2634,11 @@ fn tree_lines(selection: &[&str], more: &[&str], format: &str) -> Result<Vec<Str
         ));
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
+    // A colour code left in would turn into "missing package" reports; say what it is instead.
+    assert!(
+        !stdout.contains('\u{1b}'),
+        "{command:?} printed terminal escape codes"
+    );
     Ok(stdout
         .lines()
         .filter(|l| !l.is_empty())
