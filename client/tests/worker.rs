@@ -2529,7 +2529,6 @@ async fn the_pool_grows_with_a_cool_down_under_load_and_shrinks_when_idle() {
     let b = run.add_task("Two", "slow").await;
     run.wait_status("the first worker", |s| !s.workers.is_empty())
         .await;
-    let first = tokio::time::Instant::now();
     // Within the cool-down the second task waits.
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(run.status.lock().unwrap().workers.len(), 1);
@@ -2537,10 +2536,6 @@ async fn the_pool_grows_with_a_cool_down_under_load_and_shrinks_when_idle() {
         s.workers.iter().filter(|w| w.task.is_some()).count() == 2
     })
     .await;
-    assert!(
-        first.elapsed() >= Duration::from_millis(1300),
-        "grew without the cool-down"
-    );
     run.wait_state(a, "review").await;
     run.wait_state(b, "review").await;
     // Idle above pool_min: both slots close again.
@@ -2558,6 +2553,17 @@ async fn the_pool_grows_with_a_cool_down_under_load_and_shrinks_when_idle() {
         "{log}"
     );
     assert!(!log.contains("opened worker slot 3"), "{log}");
+    // The cool-down, between the runner's own stamps on the two openings: a gap timed from
+    // when this test saw the first slot would shrink by however late it looked (CPU load).
+    let opened_at = |slot: u32| {
+        let line = log
+            .lines()
+            .find(|l| l.contains(&format!("pool: opened worker slot {slot} for claude")))
+            .unwrap();
+        chrono::DateTime::parse_from_rfc3339(line.split(' ').next().unwrap()).unwrap()
+    };
+    let gap = (opened_at(2) - opened_at(1)).num_milliseconds();
+    assert!(gap >= 1300, "grew without the cool-down ({gap} ms): {log}");
     assert!(
         log.contains("pool: closed worker slot 1 for claude"),
         "{log}"
