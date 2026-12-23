@@ -22,9 +22,11 @@ computer up") can then register the wrappers for you.
 | `codex/` | Codex plugin |
 | `gemini/` | Gemini CLI extension |
 
-The wrappers live in this public repository. Installing them from a local checkout is the only
-method that has been exercised; adding this repository as a marketplace or extension source by
-its address is not yet tested.
+The wrappers live in this public repository. The Claude Code plugin's manifest and the
+marketplace file are validated in CI with `claude plugin validate --strict`, and the repository's
+tests run the install commands of all three wrappers against stand-in programs. Installing any
+wrapper into the real product has not been tested yet, and neither has adding this repository as a
+marketplace or extension source by its address.
 
 ## `claude/`: the Claude Code plugin
 

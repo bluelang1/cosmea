@@ -5,7 +5,7 @@
 agent (Claude Code, Codex, Gemini CLI) to lead work on a Cosmea board through the board's MCP
 tools: post tasks, read results, approve or reject, answer questions, decide low-risk approvals.
 
-**Leading only in M5.** The bridge refuses the tools a task's holder uses, so the skill does not
+**Leading.** The bridge refuses the tools a task's holder uses, so the skill does not
 teach working from the list. Pool workers get their brief from the runner.
 
 ## Rules for the text

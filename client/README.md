@@ -286,7 +286,7 @@ this runner's own account** (`own-tasks-only`), unless `[accept]` opts in (see "
 accounts' tasks" below); its type is
 served; its product (if it names one) is offered here and not at a usage limit; and its
 repository is one of `repositories` and is a git checkout here (a task without a repository is
-not taken in M2). Remotes compare without scheme, user, `.git` and case
+not taken). Remotes compare without scheme, user, `.git` and case
 (`git@host:org/repo.git` equals `https://host/org/repo`).
 
 One runner per credentials directory and server: a lock file `runner-<hash>.lock` and a control
@@ -605,7 +605,7 @@ releases nothing; the worktree is kept and its path logged.
 The worker talks to the board only through `cosmea worker-mcp` → the runner's worker socket
 (`runner-<hash>.workers.sock`, 0600, in the 0700 credentials directory) with its one-time key.
 Tools: `task_read` (its task through the server's `/mcp` envelopes, and its thread),
-`post_note`, `ask_question` (posted; answers are not delivered to a running worker yet),
+`post_note`, `ask_question` (posted; once the worker ends its turn the run waits, and the answer is written to the worker as its next message),
 `checkpoint`, `submit`. No tool takes a team or task: the runner fixes them from the key. Per
 run: at most 200 calls and 50 posts, about 1 call per second; the key ends with the run.
 ## Usage and budgets
@@ -617,7 +617,7 @@ ignored. A worker stopped before its result still has its numbers. Every attempt
 carries input, output, cache-read and cache-write tokens, the model with the most tokens and
 `costUsdEstimate`, which **the runner computes from its price table**: `[prices."<model>"]`
 entries in dollars per million tokens (a dated name, `<entry>-` and 8 digits like `-20260101`, takes its
-entry's price; nothing else does). The built-in table is empty (no price was recorded when M2e was built), so set the
+entry's price; nothing else does). The built-in table is empty (no price is built in), so set the
 prices you use; a model without a price makes the cost unknown (null), never a guess.
 
 **`max_tokens_per_task` counts every kind of token, cache reads included**, so set it to the
@@ -646,7 +646,7 @@ then (its lease runs out on the server).
 ## Status
 
 `cosmea runner status` prints the server, runner, following mode, the pool line, one block per
-worker (state, task, branch, worktree, permissions, refusals, and since M2e `used so far`:
+worker (state, task, branch, worktree, permissions, refusals, and `used so far`:
 tokens by kind, cost, model calls, seconds, models and the limits) and `since start` (the
 runner's totals). `--json` prints the status answer as one object with `running: true`; text
 is cleaned of control characters. Keys (camelCase; later stages only add keys):
@@ -656,13 +656,13 @@ is cleaned of control characters. Keys (camelCase; later stages only add keys):
 - `pool` (null while workers are off): `min`, `max`, `idle`, `busy`, `suggestedMax`,
   `suggestion`, `limited` [{`product`, `until`, `untilUnix`}];
 - `workers` [ ]: `id`, `state`, `task`, `since`, `product`, `branch`, `worktree`, `profile`,
-  `refused`, `allowed`, and (M2e) `usage` (null while idle: `tokens` {`input`, `output`,
+  `refused`, `allowed`, and `usage` (null while idle: `tokens` {`input`, `output`,
   `cacheRead`, `cacheWrite`, `total`}, `models` [{`model`, `tokens`}], `costUsd` or null,
   `requests`, `durationSecs`, `maxTokens`, `maxCostUsd`) and `totals` (that slot since it
   opened, as below);
-- (M2e) `totals`: `tokens` (as above), `costUsd` (tasks of known cost), `costUnknownTasks`,
+- `totals`: `tokens` (as above), `costUsd` (tasks of known cost), `costUnknownTasks`,
   `tasksDone`, `tasksReleased`, `tasksOther`;
-- (M5b) `clientVersion`: `state` (`ok` or `too_old`), `version` (the running runner's), and,
+- `clientVersion`: `state` (`ok` or `too_old`), `version` (the running runner's), and,
   null unless `too_old`, `minimum` (null also when the server named no readable version) and
   `since`.
 
