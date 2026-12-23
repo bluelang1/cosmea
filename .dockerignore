@@ -1,0 +1,13 @@
+target/
+.git/
+.github/
+.claude/
+.env
+.env.*
+docs/
+# The client's sources stay out; only its manifest goes in (a workspace member).
+client/*
+!client/Cargo.toml
+skill/
+plugins/
+**/*.log

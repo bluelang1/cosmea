@@ -1,0 +1,62 @@
+# The release run (stage M5k2): the owner pushes a `v*` tag, and this
+# builds the tagged commit. It is the only run whose artifacts may be released. The artifacts of
+# a pull-request run never may: they are built from a test merge nobody reviewed.
+#
+# It publishes nothing and holds no secret: a build needs neither, and a run that holds no key
+# cannot leak one. The owner downloads the artifacts and publishes them by hand.
+#
+# client/tests/release_files.rs reads this file and fails when anything not listed there appears.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # bash with `-e -o pipefail`; the runner's own default leaves pipefail out.
+    shell: bash
+
+jobs:
+  secret-scan:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The whole history of the tagged commit, not just its last commit.
+          fetch-depth: 0
+          persist-credentials: false
+      # The program ci.yml's scan runs, started directly: the action wants a token. It reads
+      # .gitleaks.toml and .gitleaksignore of the repository if they exist, as in ci.yml.
+      - name: Scan every commit
+        env:
+          GITLEAKS: zricethezav/gitleaks:v8.24.3@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055
+        run: |
+          docker run --rm --network none -v "$PWD:/repo:ro" -w /repo "$GITLEAKS" \
+            git --redact --verbose --no-banner --log-opts="--full-history HEAD" /repo
+
+  version:
+    name: The tag is the version in the files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the tag with the version
+        run: |
+          scripts/release/stamp-version.sh --check
+          version="$(scripts/release/stamp-version.sh --print)"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "the tag is '$GITHUB_REF_NAME', client/Cargo.toml says 'v$version'" >&2; exit 1
+          fi
+
+  build:
+    name: Build
+    needs: [secret-scan, version]
+    uses: ./.github/workflows/build-release.yml

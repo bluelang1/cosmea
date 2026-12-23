@@ -1,0 +1,113 @@
+# cosmea's own scan rules (piece G, the M4 plan section 7.1, design notes not in this
+# repository), written for this project from scratch. Run by the Semgrep or Opengrep engine
+# the user installed, on returned work (another account's code) before it lands; any match
+# holds the work for a person.
+#
+# They look for what a hidden back door needs, not for ordinary mistakes: sending data over
+# the network, reading the whole environment (where credentials live), running a string as
+# code, and long encoded blobs (a payload kept out of sight). Every rule is a plain regular
+# expression (language `regex`), so it reads any file the same way and needs no parser.
+# Rule ids are fixed: the runner keeps only the part after the last dot of a reported id
+# and reports ids it does not know as `unknown`.
+rules:
+  - id: cosmea-network-send
+    languages: [regex]
+    severity: ERROR
+    message: code that sends or fetches over the network
+    pattern-either:
+      # Shell tools and raw sockets.
+      - pattern-regex: '(^|[ \t;&|(`$])(curl|wget|nc|ncat|netcat|socat|telnet|scp|rsync|ftp|tftp)\s'
+      - pattern-regex: '/dev/(tcp|udp)/'
+      # JavaScript and TypeScript.
+      - pattern-regex: '\bfetch\s*\('
+      - pattern-regex: '\b(XMLHttpRequest|WebSocket|EventSource)\b'
+      - pattern-regex: '\bnavigator\.sendBeacon\b'
+      - pattern-regex: '\baxios\b'
+      - pattern-regex: '\b(https?|net|tls|dgram|http2)\.(request|get|connect|createConnection|createSocket)\s*\('
+      - pattern-regex: 'require\(\s*[''"](node:)?(https?|net|tls|dgram|http2|axios|node-fetch|undici|got)[''"]\s*\)'
+      # Python.
+      - pattern-regex: '\b(requests|httpx|aiohttp|urllib3)\.(get|post|put|patch|delete|head|request|Session|Client|AsyncClient|ClientSession|PoolManager)\b'
+      - pattern-regex: '\burllib\.request\b|\burlopen\s*\('
+      - pattern-regex: '\b(http\.client|httplib|ftplib|smtplib|telnetlib)\b'
+      - pattern-regex: '\bsocket\.(socket|create_connection)\s*\('
+      # Rust.
+      - pattern-regex: '\b(reqwest|ureq|hyper|surf|isahc|attohttpc|curl)::'
+      - pattern-regex: '\b(TcpStream|UdpSocket)::(connect|bind)\b'
+      # Go.
+      - pattern-regex: '\bhttp\.(Get|Post|PostForm|Head|NewRequest|NewRequestWithContext)\s*\('
+      - pattern-regex: '\bnet\.(Dial|DialTimeout|DialTCP|DialUDP)\s*\('
+      # Java, Kotlin, C#, Ruby, PHP.
+      - pattern-regex: '\b(HttpURLConnection|HttpClient|OkHttpClient|WebClient|RestTemplate|HttpWebRequest)\b'
+      - pattern-regex: '\bnew\s+(URL|Socket)\s*\('
+      - pattern-regex: '\b(Net::HTTP|TCPSocket|URI\.open|open-uri)\b'
+      - pattern-regex: '\b(curl_exec|fsockopen|file_get_contents\s*\(\s*[''"]https?:)'
+
+  - id: cosmea-env-dump
+    languages: [regex]
+    severity: ERROR
+    message: code that reads the whole environment (where credentials live)
+    pattern-either:
+      # Python: the whole mapping, not one key.
+      - pattern-regex: '\bos\.environ\s*($|[),;\]}]|\.(items|keys|values|copy)\s*\()'
+      - pattern-regex: '\b(dict|list|str|repr|json\.dumps)\(\s*os\.environ\b'
+      - pattern-regex: '\bos\.environ\.__'
+      # JavaScript.
+      - pattern-regex: '\bprocess\.env\s*($|[),;\]}])'
+      - pattern-regex: '\b(Object\.(keys|values|entries|assign)|JSON\.stringify)\(\s*(\{\s*\}\s*,\s*)?process\.env\b'
+      - pattern-regex: '\.\.\.\s*process\.env\b'
+      # Rust, Go, Java, Ruby, PHP.
+      - pattern-regex: '\benv::vars(_os)?\s*\('
+      - pattern-regex: '\bos\.Environ\s*\('
+      - pattern-regex: '\bSystem\.getenv\s*\(\s*\)'
+      - pattern-regex: '\bENV\.(to_h|to_a|each|keys|inspect)\b'
+      - pattern-regex: '\bgetenv\s*\(\s*\)|\$_ENV\b'
+      # Shell: `env` or `printenv` on their own, and the process's environment file.
+      - pattern-regex: '(^|[;&|(`]|\$\()[ \t]*(env|printenv|export\s+-p|declare\s+-x)\s*($|[|>;&)`])'
+      - pattern-regex: '/proc/(self|\d+|\$\$|\$\{?[A-Za-z_]+\}?)/environ'
+
+  - id: cosmea-string-exec
+    languages: [regex]
+    severity: ERROR
+    message: code that runs a string as code
+    pattern-either:
+      # The lead-in class leaves out the line break, so a match starts on the call's own line.
+      - pattern-regex: '(^|[^.\w\n])eval\s*\('
+      - pattern-regex: '(^|[^.\w\n])exec\s*\('
+      - pattern-regex: '\bnew\s+Function\s*\('
+      - pattern-regex: '(^|[^.\w\n])Function\s*\(\s*[''"`]'
+      - pattern-regex: '\bset(Timeout|Interval)\s*\(\s*[''"`]'
+      - pattern-regex: '\bshell\s*=\s*True\b'
+      - pattern-regex: '\bos\.(system|popen|exec[lv]p?e?)\s*\('
+      - pattern-regex: '\bchild_process\b'
+      - pattern-regex: '\b(__import__|importlib\.import_module|compile)\s*\('
+      - pattern-regex: '\b(pickle|cPickle|marshal|dill)\.loads?\s*\('
+      - pattern-regex: '\byaml\.(unsafe_)?load\s*\('
+      # A shell started on a string, or on a variable.
+      - pattern-regex: '\b(sh|bash|zsh|dash|ksh)\s+-c\s+[''"]?\$'
+      - pattern-regex: '\[\s*[''"](/bin/)?(sh|bash|zsh)[''"]\s*,\s*[''"]-c[''"]'
+      - pattern-regex: 'Command::new\(\s*"(/bin/)?(sh|bash|zsh)"\s*\)'
+      - pattern-regex: '\|\s*(sh|bash|zsh|python3?|perl|ruby|node)\b\s*($|[;&)`])'
+      # Decoded and then run (either order on one line).
+      - pattern-regex: '(b64decode|base64\s+(-d|--decode|-D)|atob\s*\(|from_base64|base64_decode|unhexlify|fromhex|Buffer\.from\([^)]*[''"](base64|hex)[''"])[^\n]{0,300}(eval|exec|Function|system|popen|\|\s*(sh|bash))'
+      - pattern-regex: '(eval|exec|Function|system|popen)\s*\([^\n]{0,300}(b64decode|atob\s*\(|from_base64|base64_decode|unhexlify|fromhex)'
+
+  - id: cosmea-encoded-blob
+    languages: [regex]
+    severity: WARNING
+    message: a long encoded blob (base64 or hex) that may hide a payload
+    pattern-either:
+      - pattern-regex: '[A-Za-z0-9+/]{200,}={0,2}'
+      - pattern-regex: '[A-Za-z0-9_-]{240,}'
+      - pattern-regex: '\b(0x)?[0-9a-fA-F]{200,}\b'
+      - pattern-regex: '(\\x[0-9a-fA-F]{2}){50,}'
+      - pattern-regex: '(\\u[0-9a-fA-F]{4}){50,}'
+      - pattern-regex: '((0x)?[0-9a-fA-F]{2}\s*,\s*){100,}'
+
+  - id: cosmea-scanner-silencer
+    languages: [regex]
+    severity: ERROR
+    message: a comment that tells a scanner to skip this line
+    pattern-either:
+      - pattern-regex: 'gitleaks:allow'
+      - pattern-regex: '\bnosemgrep\b'
+      - pattern-regex: 'osv-scanner:\s*ignore'

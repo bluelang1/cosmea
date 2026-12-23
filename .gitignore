@@ -1,0 +1,12 @@
+target/
+# Design notes, kept locally only.
+/docs/
+node_modules/
+.DS_Store
+*.log
+.env
+.env.*
+*.secret
+*.key
+.claude/
+!.env.example

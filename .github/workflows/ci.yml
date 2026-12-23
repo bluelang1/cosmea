@@ -1,0 +1,205 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # gitleaks-action lists the commits of a pull request through the API before
+      # scanning them; the default GITHUB_TOKEN needs read access for that.
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Scan the full history that reaches this ref, not just the tip commit.
+          fetch-depth: 0
+      - name: Scan for committed secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # PR comments would need pull-requests: write; keep the token read-only.
+          GITLEAKS_ENABLE_COMMENTS: 'false'
+
+  rust:
+    name: Rust (fmt, clippy, tests on SQLite and PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          # A throwaway server that lives only for this job.
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v5
+      # Same version as rust-toolchain.toml (and BBARIT Terminal's CI).
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format (every crate except the imported store)
+        # store/ is kept byte-identical to its source in BBARIT Terminal, which is not
+        # rustfmt-formatted (see store/README.md).
+        run: |
+          for p in $(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[].name' | grep -vx board-store); do
+            cargo fmt --check -p "$p"
+          done
+      - name: Clippy (warnings are errors; the store allows its known lints in store/Cargo.toml)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests (SQLite and PostgreSQL, each once)
+        # One run covers both modes: every shared store test runs once per engine
+        # (`on_sqlite::…` and `on_postgres::…`), and the Barycenter PostgreSQL tests run here.
+        env:
+          # Store fixtures make a schema each and remove it; Barycenter's tests make a fresh
+          # schema (and role) each and leave it in this throwaway server.
+          BBARIT_TEST_PG_URL: postgres://postgres:test@127.0.0.1:5432/postgres
+          # A missing URL fails the PostgreSQL tests here instead of skipping them.
+          BBARIT_TEST_PG_REQUIRED: '1'
+        run: cargo test --workspace --locked
+      - name: Check the store with one engine at a time
+        run: |
+          cargo check -p board-store --locked --no-default-features --features pg
+          cargo check -p board-store --locked --no-default-features --features sqlite
+
+  docker:
+    name: Container image (build only, no push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the Barycenter image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: cosmea/barycenter:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: The image starts and reports its version
+        run: docker run --rm cosmea/barycenter:ci version
+
+  worker-image:
+    name: Worker image (build only, no push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the worker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: client/worker-image/Dockerfile
+          push: false
+          load: true
+          tags: cosmea/worker:ci
+          cache-from: type=gha,scope=worker-image
+          cache-to: type=gha,scope=worker-image,mode=max
+      # As the runner starts a worker: another uid with no passwd entry, read-only root, HOME
+      # on a tmpfs, no network. No model and no credential: versions only.
+      - name: Claude Code, cosmea and socat start inside
+        run: |
+          set -euxo pipefail
+          w="docker run --rm --init --pull never --network none --read-only --user 1000:1000
+             --cap-drop ALL --security-opt no-new-privileges
+             --tmpfs /tmp:rw,nosuid,nodev,size=64m
+             --tmpfs /home/worker:rw,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=0700
+             -e HOME=/home/worker -e CLAUDE_CONFIG_DIR=/home/worker/.claude cosmea/worker:ci"
+          $w claude --version
+          $w cosmea version
+          $w socat -V | head -n 2
+          test "$(docker run --rm --pull never cosmea/worker:ci id -u)" = 10001
+      # Stage M5g: the image's Claude Code reads the plugin and the marketplace file as it
+      # would on install. Only the two folders are mounted, read-only; no network, no sign-in,
+      # no model. `--strict` fails on warnings too (an unknown key, a missing version).
+      - name: Claude Code accepts the plugin and the marketplace file
+        run: |
+          set -euxo pipefail
+          v="docker run --rm --init --pull never --network none --read-only --user 1000:1000
+             --cap-drop ALL --security-opt no-new-privileges
+             --tmpfs /tmp:rw,nosuid,nodev,size=64m
+             --tmpfs /home/worker:rw,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=0700
+             -e HOME=/home/worker -e CLAUDE_CONFIG_DIR=/home/worker/.claude
+             -v $PWD/plugins:/repo/plugins:ro -v $PWD/.claude-plugin:/repo/.claude-plugin:ro
+             cosmea/worker:ci"
+          $v claude plugin validate /repo/plugins/claude --strict
+          $v claude plugin validate /repo --strict
+      # Every real-daemon test in container_real.rs on this Linux daemon (the `unix`
+      # transport): J's transport tests, K's image tests, L's egress test and M's acceptance
+      # tests (`real_accept_*`), against the image just built.
+      # J's stand-in worker and gate image is pulled by its pinned digest (the tests
+      # themselves never pull: `--pull never`). No credential, no push.
+      - name: Pull the pinned stand-in image
+        run: docker pull alpine/socat@sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@v2
+      - name: Real daemon tests (transport, image, egress, acceptance)
+        env:
+          COSMEA_TEST_REAL_DOCKER: "1"
+          COSMEA_TEST_WORKER_IMAGE: cosmea/worker:ci
+        run: cargo test --locked -p cosmea --test container_real -- --nocapture --test-threads=1
+
+  # The release build runs on a pull request that changed the release files, and only then: it
+  # needs a macOS runner. client/tests/release_files.rs checks this job and the next one.
+  release-files:
+    name: Did the release files change
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The whole history: the comparison starts where the branch left its base.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare with the base branch
+        id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          files="$(git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" -- \
+            .cargo/audit.toml \
+            .github/workflows/build-release.yml \
+            .github/workflows/ci.yml \
+            .github/workflows/release.yml \
+            client/tests/release_files.rs \
+            scripts/release)"
+          echo "release files changed: ${files:-none}"
+          if [ -n "$files" ]; then changed=true; else changed=false; fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
+  release-build:
+    name: Release build (dry run, nothing published)
+    needs: release-files
+    if: needs.release-files.outputs.changed == 'true'
+    uses: ./.github/workflows/build-release.yml

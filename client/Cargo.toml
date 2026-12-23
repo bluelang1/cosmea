@@ -1,0 +1,45 @@
+[package]
+name = "cosmea"
+description = "cosmea: the Cosmea client (sign-in for now; the runner, CLI and MCP server grow here)"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "cosmea"
+path = "src/main.rs"
+
+[dependencies]
+# Every crate here is already in the workspace through the server (one Cargo.lock).
+clap = { version = "4", features = ["derive"] }
+# HTTPS with rustls (ring) and the system trust store, like the server; no OpenSSL, no default
+# features (no HTTP/2, no cookies). Proxies from the environment are honoured except to a
+# loopback server (`api.rs` turns them off there).
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "time", "sync", "net", "io-util", "signal", "process", "fs", "io-std"] }
+toml = "0.9"
+url = "2"
+# Stage M3i: paths of a base tree compared as a case-insensitive, normalising file system would.
+unicode-normalization = "0.1"
+# Stage M3m: the keyed hash (HMAC-SHA-256) of an action an approval request names.
+hmac = "0.12"
+sha2 = "0.10"
+# Stage M3m: the key file is opened with O_NOFOLLOW (the flag only; no unsafe code).
+libc = "0.2"
+
+[dev-dependencies]
+# The integration test runs a real Barycenter in-process against PostgreSQL.
+barycenter = { path = "../server" }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync"] }
+uuid = { version = "1", features = ["v4", "v7"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+# The scripted change stream of `tests/runner.rs` (already in the tree through the server).
+futures-util = { version = "0.3", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"

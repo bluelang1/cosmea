@@ -1,0 +1,15 @@
+{
+  "name": "cosmea",
+  "description": "The Cosmea plugin for Claude Code, read from this repository's own files.",
+  "owner": {
+    "name": "Cosmea"
+  },
+  "plugins": [
+    {
+      "name": "cosmea",
+      "source": "./plugins/claude",
+      "description": "Lead work on a Cosmea board from Claude Code.",
+      "license": "Apache-2.0"
+    }
+  ]
+}

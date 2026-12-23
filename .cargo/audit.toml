@@ -1,0 +1,16 @@
+# Exceptions for `cargo audit`. Only advisories for code that is not part of any
+# shipped build may be listed here, each with its reason.
+[advisories]
+ignore = [
+    # rsa (Marvin attack): pulled in only as a dev-dependency of the server's tests
+    # (the test sign-in provider signs its own tokens). Not in any shipped binary.
+    "RUSTSEC-2023-0071",
+    # libsqlite3-sys 0.30.1 (bundled SQLite, CVE-2026-119375): reached only through the imported
+    # store's rusqlite 0.32. store/ is kept byte-identical to its source, and the fix needs
+    # rusqlite >= 0.41 there. The server uses the store with `pg` only and the client does not
+    # use it, so it is in neither shipped binary:
+    #   cargo tree -p cosmea -e normal --target all -i libsqlite3-sys      (prints nothing)
+    #   cargo tree -p barycenter -e normal --target all -i libsqlite3-sys  (prints nothing)
+    # Used by tests and default-feature store builds only.
+    "RUSTSEC-2026-0459",
+]

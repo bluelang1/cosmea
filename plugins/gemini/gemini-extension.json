@@ -1,0 +1,20 @@
+{
+  "name": "cosmea",
+  "version": "0.1.0",
+  "description": "Lead work on a Cosmea board from Gemini CLI: post tasks, read results, approve or reject, answer questions. The cosmea program is not included: it must be installed and signed in on this computer.",
+  "mcpServers": {
+    "cosmea": {
+      "command": "cosmea",
+      "args": ["mcp", "--wrapper-version", "0.1.0"]
+    }
+  },
+  "contextFileName": "GEMINI.md",
+  "settings": [
+    {
+      "name": "Board server address",
+      "description": "Optional. Leave empty when this computer is signed in to one board server. Fill in the address of the board server only when it is signed in to several.",
+      "envVar": "COSMEA_SERVER",
+      "sensitive": false
+    }
+  ]
+}

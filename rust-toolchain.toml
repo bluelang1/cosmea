@@ -1,0 +1,6 @@
+# Same Rust as BBARIT Terminal's CI (.github/workflows/opensource-ci.yml pins 1.99.1),
+# so the imported board store builds and behaves the same here.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

@@ -1,0 +1,55 @@
+# Try Barycenter on one computer: PostgreSQL + a one-shot `barycenter migrate` + the server.
+#   cp .env.example .env    # then set POSTGRES_PASSWORD
+#   docker compose up -d --build
+#   curl http://127.0.0.1:8787/ready
+# Ports are published on loopback only. `docker compose down` keeps the data volume;
+# `docker compose down -v` removes it as well.
+name: cosmea
+
+x-barycenter: &barycenter
+  build: .
+  image: cosmea/barycenter:dev
+  environment:
+    BARYCENTER_DATABASE_URL: postgres://barycenter:${POSTGRES_PASSWORD:?copy .env.example to .env and set POSTGRES_PASSWORD}@db:5432/barycenter
+    BARYCENTER_SCHEMA: barycenter
+    BARYCENTER_LOG: info
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: barycenter
+      POSTGRES_DB: barycenter
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env and set POSTGRES_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U barycenter -d barycenter"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  # Migration stays an explicit step: this service runs it once per `up`, before the server.
+  migrate:
+    <<: *barycenter
+    command: ["migrate"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  barycenter:
+    <<: *barycenter
+    command: ["serve"]
+    ports:
+      - "127.0.0.1:${BARYCENTER_PORT:-8787}:8787"
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  db-data:

@@ -1,0 +1,16 @@
+{
+  "name": "cosmea",
+  "version": "0.1.0",
+  "description": "Lead work on a Cosmea board from Claude Code: post tasks, read results, approve or reject, answer questions. The cosmea program is not included: it must be installed and signed in on this computer.",
+  "author": {
+    "name": "Cosmea"
+  },
+  "license": "Apache-2.0",
+  "userConfig": {
+    "board_address": {
+      "type": "string",
+      "title": "Board server address",
+      "description": "Optional. Leave empty when this computer is signed in to one board server. Fill in the address of the board server only when it is signed in to several."
+    }
+  }
+}

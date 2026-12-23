@@ -1,0 +1,171 @@
+/* Barycenter's only stylesheet: served from /static/cosmea-<hash>.css (the hash changes with
+   the content, so it can be cached for a year). No inline styles anywhere; works without it. */
+:root {
+  color-scheme: light dark;
+  --bg: #f7f6f3;
+  --fg: #1d1c1a;
+  --muted: #5f5b55;
+  --card: #ffffff;
+  --line: #dcd8d0;
+  --accent: #8a3b72;
+  --accent-fg: #ffffff;
+  --warn-bg: #fff3d6;
+  --warn-line: #d9a520;
+  --danger: #b3261e;
+  --danger-fg: #ffffff;
+  --ok-bg: #e5f4e8;
+  --ok-line: #3f8f53;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141312;
+    --fg: #ece9e4;
+    --muted: #a9a39a;
+    --card: #1e1d1b;
+    --line: #3a3733;
+    --accent: #d48bbf;
+    --accent-fg: #141312;
+    --warn-bg: #3a2f12;
+    --warn-line: #b8891c;
+    --danger: #f0857c;
+    --danger-fg: #141312;
+    --ok-bg: #16301d;
+    --ok-line: #5fb374;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+a { color: var(--accent); }
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+.brand { font-weight: 700; font-size: 1.15rem; text-decoration: none; color: var(--fg); }
+.nav { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin: 0; padding: 0; list-style: none; }
+.nav a { text-decoration: none; }
+.nav a[aria-current="page"] { font-weight: 700; text-decoration: underline; }
+.nav form { margin: 0; }
+main { max-width: 760px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 1.5rem; margin: 8px 0 16px; }
+h2 { font-size: 1.15rem; margin: 0 0 8px; }
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  margin: 0 0 16px;
+}
+dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
+dl.facts dt { color: var(--muted); }
+dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  dl.facts { grid-template-columns: 1fr; gap: 0; }
+  dl.facts dd { margin-bottom: 8px; }
+}
+ul.items { list-style: none; margin: 0 0 16px; padding: 0; }
+ul.items > li {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-bottom: 10px;
+}
+.item-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.item-head strong { font-size: 1.05rem; overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 8px; }
+.muted { color: var(--muted); }
+.tag {
+  display: inline-block;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 0.85rem;
+}
+.tag.bad { color: var(--danger); border-color: var(--danger); }
+.notice, .warn, .error {
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin: 0 0 16px;
+  border: 1px solid;
+}
+.notice { background: var(--ok-bg); border-color: var(--ok-line); }
+.warn { background: var(--warn-bg); border-color: var(--warn-line); }
+.error { border-color: var(--danger); color: var(--danger); }
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+code.secret {
+  display: block;
+  padding: 12px;
+  border: 1px dashed var(--accent);
+  border-radius: 8px;
+  background: var(--bg);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: all;
+  font-size: 0.95rem;
+}
+form.stack { display: grid; gap: 10px; max-width: 420px; }
+label { display: grid; gap: 4px; }
+input[type="text"], select, textarea {
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  width: 100%;
+}
+input.code { text-transform: uppercase; letter-spacing: 0.15em; font-family: ui-monospace, Menlo, Consolas, monospace; }
+button {
+  font: inherit;
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg);
+  cursor: pointer;
+}
+button.plain { background: transparent; color: var(--accent); }
+/* Text on the danger colour: white on dark red (light), near-black on light red (dark); both
+   above 4.5:1. */
+button.danger { background: var(--danger); border-color: var(--danger); color: var(--danger-fg); }
+.buttons { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.buttons form { margin: 0; }
+ul.providers { list-style: none; padding: 0; display: grid; gap: 10px; max-width: 360px; }
+ul.providers a {
+  display: block;
+  padding: 10px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  text-decoration: none;
+  text-align: center;
+}
+
+/* Step M4l: text from another account's work (paths, findings, check output). Monospace,
+   dashed, long tokens wrap; control and bidirectional characters are shown as codes. */
+.hostile { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
+code.hostile { padding: 0 4px; border: 1px dashed var(--muted); border-radius: 4px; background: var(--bg); }
+pre.hostile { margin: 4px 0; padding: 0.5rem 0.75rem; border: 1px dashed var(--danger); border-radius: 4px; max-height: 30rem; overflow: auto; }
+.ctl { color: var(--danger); font-weight: bold; }
+ul.marks, ul.paths, ol.findings { padding-left: 1.25rem; }
+ul.marks > li { margin-bottom: 8px; }
+label.check { display: flex; gap: 8px; align-items: flex-start; }
+.decide { display: grid; gap: 16px; margin-top: 12px; }
+
+/* Stage M4g: the score dashboard's tables. */
+table.scores { border-collapse: collapse; width: 100%; margin: 8px 0 16px; }
+table.scores th, table.scores td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--muted); vertical-align: top; }
+table.scores td.num, table.scores th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Stage M3g: the exact action an approval request asks for (untrusted text, shown as is). */
+pre.action { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0.5rem 0.75rem; border: 1px solid var(--danger); border-radius: 4px; }

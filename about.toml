@@ -1,0 +1,21 @@
+# cargo-about settings for THIRD_PARTY_LICENSES.md (scripts/release/third-party-licenses.sh).
+# A package under any license not accepted here fails the generation: add a license only after
+# checking that its terms allow shipping it inside the binaries and the server image.
+accepted = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+]
+# Only what is built into the binaries: test-only packages are not shipped.
+ignore-dev-dependencies = true
+# No network lookups (clearlydefined.io included): the script runs `cargo about --offline`, so
+# licenses come from the packages in the local cargo registry alone.
+# The workspace's own crates (store, server, client: `publish = false`) are not third-party.
+private = { ignore = true }
+# ring's license file holds several texts; cargo-about's built-in clarification splits them.
+workarounds = ["ring"]

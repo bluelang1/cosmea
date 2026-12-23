@@ -1,0 +1,2536 @@
+//! Stages M5k1 and M5k2: checks on the workflow files that build a release. They are read as
+//! text: no YAML crate, no network, nothing is started. What each rule is for: the stage M5k1
+//! and M5k2 design notes (not in this repository).
+//!
+//! The build and release workflows may only hold what is listed here: keys, jobs, runners,
+//! actions, artifacts, expressions and shell lines. **A failure after an intended change is expected:
+//! read what the rule protects, then change the list here in the same commit.** Next to the
+//! lists are rules about properties (checksums, secrets, publishing), so a list that was only
+//! copied over is still caught by them.
+//!
+//! This is a **tripwire, not a proof**. Each checker returns a list of problems and is also fed
+//! changed copies of the real files (`the_checkers_bite`), so a broken one cannot pass.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+const BUILD: &str = ".github/workflows/build-release.yml";
+const CI: &str = ".github/workflows/ci.yml";
+const RELEASE: &str = ".github/workflows/release.yml";
+
+/// Every file of `.github/workflows/`: a job that publishes cannot hide in a fourth one.
+const WORKFLOWS: [&str; 3] = ["build-release.yml", "ci.yml", "release.yml"];
+
+const UPDATE: &str = "if this is intended, update the list in client/tests/release_files.rs";
+
+/// Every key the build workflow may use. Not here on purpose: `if`, `continue-on-error`,
+/// `secrets`, `environment`, `container`, `services`, `token`, `merge-multiple`.
+const KEYS: [&str; 40] = [
+    "name",
+    "on",
+    "workflow_call",
+    "permissions",
+    "contents",
+    "defaults",
+    "run",
+    "shell",
+    "env",
+    "CARGO_TERM_COLOR",
+    "CARGO_INCREMENTAL",
+    "RUSTUP_TOOLCHAIN",
+    "VERSION",
+    "SHA256",
+    "FILE",
+    "MACHINE",
+    "BUILDER",
+    "jobs",
+    "audit",
+    "macos",
+    "linux",
+    "wrappers",
+    "checksums",
+    "needs",
+    "runs-on",
+    "timeout-minutes",
+    "strategy",
+    "matrix",
+    "include",
+    "arch",
+    "runner",
+    "machine",
+    "steps",
+    "uses",
+    "with",
+    "persist-credentials",
+    "working-directory",
+    "path",
+    "if-no-files-found",
+    "retention-days",
+];
+
+/// Each job with its runner.
+const JOBS: [&str; 5] = [
+    "audit on ubuntu-24.04",
+    "macos on macos-15",
+    "linux on ${{ matrix.runner }}",
+    "wrappers on ubuntu-24.04",
+    "checksums on ubuntu-24.04",
+];
+
+const MATRIX: [&str; 6] = [
+    "arch: x64",
+    "runner: ubuntu-24.04",
+    "machine: Advanced Micro Devices X86-64",
+    "arch: arm64",
+    "runner: ubuntu-24.04-arm",
+    "machine: AArch64",
+];
+
+/// v7.0.1
+const CHECKOUT: &str = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
+
+/// The actions of the build, each with the commit that was looked at: another commit of the same
+/// action, or of a fork of it, is a change to review here.
+const ACTIONS: [&str; 3] = [
+    CHECKOUT,
+    "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+    "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+];
+
+/// The cargo-audit release file and its SHA-256: both change together, or neither.
+const CARGO_AUDIT: [&str; 2] = [
+    "VERSION: 0.23.0",
+    "SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811",
+];
+
+const EXPRESSIONS: [&str; 3] = ["matrix.arch", "matrix.machine", "matrix.runner"];
+
+/// What every artifact step sends or fetches: named files, never a whole folder.
+const ARTIFACTS: [&str; 8] = [
+    "macos: upload-artifact build-darwin: out/cosmea-darwin-arm64 out/cosmea-darwin-x64 out/SHA256SUMS.darwin",
+    "linux: upload-artifact build-linux-${{ matrix.arch }}: out/cosmea-linux-${{ matrix.arch }} out/SHA256SUMS.linux-${{ matrix.arch }}",
+    "wrappers: upload-artifact build-wrappers: out/cosmea-claude-plugin.tar.gz out/cosmea-codex-plugin.tar.gz out/cosmea-gemini-plugin.tar.gz out/cosmea-skill.tar.gz out/LICENSE.md out/THIRD_PARTY_LICENSES.md out/SHA256SUMS.wrappers",
+    "checksums: download-artifact build-darwin: in/darwin",
+    "checksums: download-artifact build-linux-arm64: in/linux-arm64",
+    "checksums: download-artifact build-linux-x64: in/linux-x64",
+    "checksums: download-artifact build-wrappers: in/wrappers",
+    "checksums: upload-artifact SHA256SUMS: out/SHA256SUMS",
+];
+
+/// Every shell line of every job, without comments, continued lines joined by one space.
+const SCRIPTS: [(&str, &str); 5] = [
+    (
+        "audit",
+        r##"name="cargo-audit-x86_64-unknown-linux-musl-v$VERSION"
+cd "$RUNNER_TEMP"
+curl -fsSL --proto '=https' --retry 3 -o cargo-audit.tgz "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$VERSION/$name.tgz"
+echo "$SHA256  cargo-audit.tgz" | sha256sum -c -
+mkdir audit-bin
+tar -xzf cargo-audit.tgz -C audit-bin --strip-components 1 "$name/cargo-audit"
+echo "$RUNNER_TEMP/audit-bin" >> "$GITHUB_PATH"
+rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+cargo audit
+cargo test -p cosmea --test release_files the_third_party_notices_match_the_dependency_graph --locked"##,
+    ),
+    (
+        "macos",
+        r##"rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update --target aarch64-apple-darwin --target x86_64-apple-darwin
+cargo build --release --locked -p cosmea --target aarch64-apple-darwin
+cargo build --release --locked -p cosmea --target x86_64-apple-darwin
+mkdir out
+cp target/aarch64-apple-darwin/release/cosmea out/cosmea-darwin-arm64
+cp target/x86_64-apple-darwin/release/cosmea out/cosmea-darwin-x64
+test "$(lipo -archs out/cosmea-darwin-arm64)" = arm64
+test "$(lipo -archs out/cosmea-darwin-x64)" = x86_64
+shasum -a 256 cosmea-darwin-arm64 cosmea-darwin-x64 | tee SHA256SUMS.darwin
+version="$(out/cosmea-darwin-arm64 version)"
+echo "$version"
+echo "- macOS files, commit $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+echo "- cosmea-darwin-arm64: built and run ($version)" >> "$GITHUB_STEP_SUMMARY"
+echo "- cosmea-darwin-x64: built, not run" >> "$GITHUB_STEP_SUMMARY""##,
+    ),
+    (
+        "linux",
+        r##"mkdir out
+docker run --rm -v "$PWD:/src:ro" -v "$PWD/out:/out" -w /src -e CARGO_TARGET_DIR=/tmp/target -e CARGO_INCREMENTAL -e RUSTUP_TOOLCHAIN -e FILE "$BUILDER" sh -euc '
+cargo build --release --locked -p cosmea
+cp /tmp/target/release/cosmea "/out/$FILE"
+'
+test "$(ls -A out)" = "$FILE"
+test -f "out/$FILE"
+test ! -L "out/$FILE"
+segments="$(readelf -lW "out/$FILE")"
+if grep -q INTERP <<< "$segments"; then
+echo "$FILE is not static" >&2; exit 1
+fi
+machine="$(readelf -h "out/$FILE" | sed -n 's/^ *Machine: *//p')"
+if [ "$machine" != "$MACHINE" ]; then
+echo "$FILE is built for '$machine', not '$MACHINE'" >&2; exit 1
+fi
+sha256sum "$FILE" | tee "SHA256SUMS.${FILE#cosmea-}"
+version="$("out/$FILE" version)"
+echo "$version"
+echo "- Linux file, commit $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+echo "- $FILE: built and run ($version)" >> "$GITHUB_STEP_SUMMARY""##,
+    ),
+    (
+        "wrappers",
+        r##"scripts/release/pack-wrappers.sh out
+sha256sum cosmea-claude-plugin.tar.gz cosmea-codex-plugin.tar.gz cosmea-gemini-plugin.tar.gz cosmea-skill.tar.gz LICENSE.md THIRD_PARTY_LICENSES.md | tee SHA256SUMS.wrappers
+echo "- Claude Code plugin, Codex plugin, Gemini CLI extension and skill: packed, commit $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY""##,
+    ),
+    (
+        "checksums",
+        r##"check() {
+part="$1"; shift
+present="$(find "in/$part" -mindepth 1 -printf '%y %P\n' | LC_ALL=C sort | xargs)"
+expected="$(printf 'f %s\n' "SHA256SUMS.$part" "$@" | LC_ALL=C sort | xargs)"
+echo "$part: $present"
+test "$present" = "$expected"
+test "$(sed 's/^[0-9a-f]\{64\}  //' "in/$part/SHA256SUMS.$part" | xargs)" = "$*"
+(cd "in/$part" && sha256sum --strict -c "SHA256SUMS.$part")
+}
+check darwin cosmea-darwin-arm64 cosmea-darwin-x64
+check linux-arm64 cosmea-linux-arm64
+check linux-x64 cosmea-linux-x64
+check wrappers cosmea-claude-plugin.tar.gz cosmea-codex-plugin.tar.gz cosmea-gemini-plugin.tar.gz cosmea-skill.tar.gz LICENSE.md THIRD_PARTY_LICENSES.md
+mkdir out
+cp in/darwin/cosmea-* in/linux-arm64/cosmea-* in/linux-x64/cosmea-* in/wrappers/cosmea-* out/
+cp in/wrappers/LICENSE.md in/wrappers/THIRD_PARTY_LICENSES.md out/
+cat in/*/SHA256SUMS.* > out/SHA256SUMS
+cd out
+sha256sum --strict -c SHA256SUMS
+darwin="cosmea-darwin-arm64 cosmea-darwin-x64"
+linux="cosmea-linux-arm64 cosmea-linux-x64"
+plugins="cosmea-claude-plugin.tar.gz cosmea-codex-plugin.tar.gz"
+gemini="cosmea-gemini-plugin.tar.gz"
+summed="$darwin $linux $plugins $gemini cosmea-skill.tar.gz LICENSE.md THIRD_PARTY_LICENSES.md"
+listed="LICENSE.md SHA256SUMS THIRD_PARTY_LICENSES.md $plugins $darwin $gemini $linux cosmea-skill.tar.gz"
+test "$(sed 's/^[0-9a-f]\{64\}  //' SHA256SUMS | xargs)" = "$summed"
+test "$(LC_ALL=C ls -A | xargs)" = "$listed"
+cat SHA256SUMS"##,
+    ),
+];
+
+/// Every key `release.yml` may use. Not here on purpose: what `KEYS` leaves out, and
+/// `workflow_dispatch`, `branches`, `id-token`, `outputs`.
+const RELEASE_KEYS: [&str; 23] = [
+    "name",
+    "on",
+    "push",
+    "tags",
+    "permissions",
+    "contents",
+    "defaults",
+    "run",
+    "shell",
+    "jobs",
+    "secret-scan",
+    "version",
+    "build",
+    "needs",
+    "runs-on",
+    "timeout-minutes",
+    "steps",
+    "uses",
+    "with",
+    "fetch-depth",
+    "persist-credentials",
+    "env",
+    "GITLEAKS",
+];
+
+/// Each job of `release.yml` with its runner; the last one is a call and has none.
+const RELEASE_JOBS: [&str; 3] = [
+    "secret-scan on ubuntu-24.04",
+    "version on ubuntu-24.04",
+    "build on ",
+];
+
+/// The whole job of `release.yml` that calls the build: no `secrets`, `with` or `permissions`.
+const RELEASE_BUILD: [&str; 3] = [
+    "name: Build",
+    "needs: [secret-scan, version]",
+    "uses: ./.github/workflows/build-release.yml",
+];
+
+/// The image index of v8.24.3, read with `docker buildx imagetools inspect` on 2026-12-22.
+const GITLEAKS: &str = "zricethezav/gitleaks:v8.24.3@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055";
+
+const RELEASE_SCRIPTS: [(&str, &str); 2] = [
+    (
+        "secret-scan",
+        r##"docker run --rm --network none -v "$PWD:/repo:ro" -w /repo "$GITLEAKS" git --redact --verbose --no-banner --log-opts="--full-history HEAD" /repo"##,
+    ),
+    (
+        "version",
+        r##"scripts/release/stamp-version.sh --check
+version="$(scripts/release/stamp-version.sh --print)"
+if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+echo "the tag is '$GITHUB_REF_NAME', client/Cargo.toml says 'v$version'" >&2; exit 1
+fi"##,
+    ),
+];
+
+/// Every line of `ci.yml` that names a secret or the token: the pull-request secret scan reads
+/// the run's own read-only token, and nothing else is read anywhere.
+const CI_SECRETS: [&str; 3] = [
+    "secrets:",
+    "- name: Scan for committed secrets",
+    "GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
+];
+
+/// What starts `ci.yml`. A tag or a manual start has no place there: that is `release.yml`.
+const CI_ON: [&str; 3] = ["pull_request:", "push:", "branches: [main]"];
+
+/// The jobs of `ci.yml`. A stage that adds a job adds it here, and its actions to `CI_USES`.
+const CI_JOBS: [&str; 6] = [
+    "secrets",
+    "rust",
+    "docker",
+    "worker-image",
+    "release-files",
+    "release-build",
+];
+
+/// Every `permissions:` of `ci.yml`, at any level, with everything below it.
+const CI_PERMISSIONS: [&str; 2] = [
+    "top: permissions: contents: read",
+    "secrets: permissions: contents: read, pull-requests: read",
+];
+
+/// Every action and called workflow of `ci.yml`, by job, in the order of the file.
+const CI_USES: [&str; 14] = [
+    "secrets: actions/checkout@v5",
+    "secrets: gitleaks/gitleaks-action@v2",
+    "rust: actions/checkout@v5",
+    "rust: dtolnay/rust-toolchain@1.99.1",
+    "rust: Swatinem/rust-cache@v2",
+    "docker: actions/checkout@v5",
+    "docker: docker/setup-buildx-action@v3",
+    "docker: docker/build-push-action@v6",
+    "worker-image: actions/checkout@v5",
+    "worker-image: docker/setup-buildx-action@v3",
+    "worker-image: docker/build-push-action@v6",
+    "worker-image: dtolnay/rust-toolchain@1.99.1",
+    "worker-image: Swatinem/rust-cache@v2",
+    "release-files: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+];
+
+/// The words of `NEVER` that `ci.yml` has a use for: its own build cache, and images that are
+/// built and not pushed (`push: true` is still refused).
+const CI_MAY_NAME: [&str; 2] = ["cache", "build-push-action"];
+
+/// Ways to publish something, or to restore something. The lists above leave no room for them;
+/// this is the second net, for whoever updates a list.
+const NEVER: [&str; 24] = [
+    "cache",
+    "self-hosted",
+    "pull_request_target",
+    "gh release",
+    "gh api",
+    "action-gh-release",
+    "softprops",
+    "create-release",
+    "upload-release",
+    "docker push",
+    "docker login",
+    "build-push-action",
+    "login-action",
+    "push: true",
+    "cargo publish",
+    "npm publish",
+    "git push",
+    "git tag",
+    "attest",
+    "id-token",
+    "gh workflow",
+    "api.github.com",
+    "uploads.github.com",
+    "imagetools",
+];
+
+/// Files whose change on a pull request starts the dry run.
+const RELEASE_FILES: [&str; 6] = [
+    ".cargo/audit.toml",
+    ".github/workflows/build-release.yml",
+    ".github/workflows/ci.yml",
+    ".github/workflows/release.yml",
+    "client/tests/release_files.rs",
+    "scripts/release",
+];
+
+/// The whole job of `ci.yml` that calls the build: no `secrets`, `with` or `permissions`.
+const CALLER: [&str; 4] = [
+    "name: Release build (dry run, nothing published)",
+    "needs: release-files",
+    "if: needs.release-files.outputs.changed == 'true'",
+    "uses: ./.github/workflows/build-release.yml",
+];
+
+/// Every key of the `ci.yml` job that compares the files. `permissions` is not one of them.
+const COMPARE_KEYS: [&str; 15] = [
+    "name",
+    "if",
+    "runs-on",
+    "timeout-minutes",
+    "outputs",
+    "changed",
+    "steps",
+    "uses",
+    "with",
+    "fetch-depth",
+    "persist-credentials",
+    "id",
+    "env",
+    "BASE_SHA",
+    "HEAD_SHA",
+];
+
+const COMPARE_EXPRESSIONS: [&str; 3] = [
+    "github.event.pull_request.base.sha",
+    "github.event.pull_request.head.sha",
+    "steps.diff.outputs.changed",
+];
+
+fn read(name: &str) -> String {
+    let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+// --- Reading a workflow as text ---
+
+/// One `key: value` line, with the lines of its block when the value starts one.
+#[derive(Debug)]
+struct Entry {
+    /// The column of the key (after a list dash).
+    depth: usize,
+    /// The line starts a list item.
+    item: bool,
+    /// Empty when the line is not a plain `key:` or `key: value`.
+    key: String,
+    /// Without a comment.
+    value: String,
+    /// The value with everything after it.
+    raw: String,
+    /// The line without its indent and comment.
+    line: String,
+    /// The lines of a `|` or `>` block, comments included.
+    block: Vec<String>,
+}
+
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+/// Up to a `#` that follows a space, as YAML reads a line outside a block.
+fn uncommented(line: &str) -> &str {
+    let end = [" #", "\t#"].iter().filter_map(|mark| line.find(mark));
+    line[..end.min().unwrap_or(line.len())].trim_end()
+}
+
+fn entries(text: &str) -> Vec<Entry> {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        let line = lines[at];
+        at += 1;
+        let start = line.trim_start();
+        if start.starts_with('#') {
+            continue;
+        }
+        let bare = start.strip_prefix("- ").unwrap_or(start).trim_start();
+        let depth = line.len() - bare.len();
+        let plain = |key: &str| {
+            !key.is_empty()
+                && !key.starts_with('-')
+                && key
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        };
+        let (key, raw) = match bare.split_once(':') {
+            Some((key, rest)) if plain(key) && (rest.is_empty() || rest.starts_with(' ')) => {
+                (key, rest)
+            }
+            _ => ("", bare),
+        };
+        let value = uncommented(raw).trim();
+        let mut block = Vec::new();
+        if value.starts_with(['|', '>']) {
+            while at < lines.len() && indent(lines[at]) > depth {
+                block.push(lines[at].to_string());
+                at += 1;
+            }
+        }
+        found.push(Entry {
+            depth,
+            item: start.starts_with("- "),
+            key: key.to_string(),
+            value: value.to_string(),
+            raw: raw.trim().to_string(),
+            line: uncommented(bare).to_string(),
+            block,
+        });
+    }
+    found
+}
+
+/// The entries below the entry at `at`.
+fn below(entries: &[Entry], at: usize) -> Vec<&Entry> {
+    entries[at + 1..]
+        .iter()
+        .take_while(|entry| entry.depth > entries[at].depth)
+        .collect()
+}
+
+/// The lines below every `key` at the top of the file.
+fn top(text: &str, key: &str) -> Vec<String> {
+    let entries = entries(text);
+    let mut lines = Vec::new();
+    for (at, entry) in entries.iter().enumerate() {
+        if entry.depth == 0 && entry.key == key {
+            lines.extend(below(&entries, at).iter().map(|entry| entry.line.clone()));
+            if !entry.value.is_empty() {
+                lines.push(entry.line.clone());
+            }
+        }
+    }
+    lines
+}
+
+/// Every job's name and text.
+fn jobs(text: &str) -> Vec<(String, String)> {
+    let mut jobs: Vec<(String, String)> = Vec::new();
+    let lines = text
+        .lines()
+        .skip_while(|line| line.trim_end() != "jobs:")
+        .skip(1);
+    for line in lines.filter(|line| !line.trim().is_empty()) {
+        match indent(line) {
+            0..=2 if line.trim_start().starts_with('#') => {}
+            0 => break,
+            2 => jobs.push((line.trim().trim_end_matches(':').to_string(), String::new())),
+            _ => {
+                let (_, body) = jobs.last_mut().expect("a job header first");
+                body.push_str(line);
+                body.push('\n');
+            }
+        }
+    }
+    jobs
+}
+
+fn job(text: &str, name: &str) -> String {
+    let found = jobs(text).into_iter().find(|(job, _)| job == name);
+    found.map_or_else(String::new, |(_, body)| body)
+}
+
+/// Every line of every `run:`, comments included: GitHub fills in `${{ … }}` there as well.
+fn raw_shell_lines(text: &str) -> Vec<String> {
+    let runs = entries(text).into_iter().filter(|entry| entry.key == "run");
+    runs.flat_map(|entry| {
+        if entry.block.is_empty() {
+            vec![entry.raw]
+        } else {
+            entry.block
+        }
+    })
+    .map(|line| line.trim().to_string())
+    .filter(|line| !line.is_empty())
+    .collect()
+}
+
+/// The commands: without comment lines, continued lines joined.
+fn shell_lines(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut open = false;
+    for line in raw_shell_lines(text) {
+        if !open && line.starts_with('#') {
+            continue;
+        }
+        let part = line.strip_suffix('\\').map_or(line.as_str(), str::trim_end);
+        match out.last_mut() {
+            Some(last) if open => {
+                last.push(' ');
+                last.push_str(part);
+            }
+            _ => out.push(part.to_string()),
+        }
+        open = line.ends_with('\\');
+    }
+    out
+}
+
+/// The first difference between two lists of lines.
+fn difference(what: &str, found: &[String], expected: &[String]) -> Vec<String> {
+    if found == expected {
+        return Vec::new();
+    }
+    let same = found.iter().zip(expected).take_while(|(a, b)| a == b);
+    let at = same.count();
+    vec![format!(
+        "{what}, line {}:\n  found    {:?}\n  expected {:?}\n  {UPDATE}",
+        at + 1,
+        found.get(at),
+        expected.get(at)
+    )]
+}
+
+fn strings(list: &[&str]) -> Vec<String> {
+    list.iter().map(|line| line.to_string()).collect()
+}
+
+// --- Checkers for any workflow text ---
+
+/// Only plain `key: value` lines, so that the other checkers see everything: no quoted key, no
+/// `key :`, no `{…}`, no anchor, no folded block.
+fn form_problems(text: &str) -> Vec<String> {
+    entries(text)
+        .iter()
+        .filter(|entry| {
+            entry.key.is_empty()
+                || entry.value.starts_with(['{', '&', '*', '!', '"', '>'])
+                || (entry.value.starts_with('|') && entry.value != "|")
+        })
+        .map(|entry| format!("a form this test does not read: {}", entry.line))
+        .collect()
+}
+
+fn key_problems(text: &str, allowed: &[&str]) -> Vec<String> {
+    entries(text)
+        .iter()
+        .filter(|entry| !allowed.contains(&entry.key.as_str()))
+        .map(|entry| format!("a key that is not listed: {}; {UPDATE}", entry.line))
+        .collect()
+}
+
+/// The actions are exactly `allowed` (`owner/repo@commit`), each written plainly.
+fn uses_problems(text: &str, allowed: &[&str]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut found = BTreeSet::new();
+    for entry in entries(text) {
+        if !entry.line.contains("uses") {
+            continue;
+        }
+        let (_, commit) = entry.value.split_once('@').unwrap_or_default();
+        let pinned =
+            commit.len() == 40 && commit.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
+        if entry.key != "uses" || !pinned {
+            problems.push(format!(
+                "not a plain `uses: owner/repo@<40-character commit>`: {}",
+                entry.line
+            ));
+        }
+        found.insert(entry.value);
+    }
+    if found != strings(allowed).into_iter().collect() {
+        problems.push(format!(
+            "the actions are {found:?}, not {allowed:?}; {UPDATE}"
+        ));
+    }
+    problems
+}
+
+/// `${{ … }}` anywhere, comments included, holds a listed name and nothing else.
+fn expression_problems(text: &str, allowed: &[&str]) -> Vec<String> {
+    text.split("${{")
+        .skip(1)
+        .map(|part| part.split("}}").next().unwrap_or(part).trim())
+        .filter(|inside| !allowed.contains(inside))
+        .map(|inside| format!("an expression that is not listed: {inside}; {UPDATE}"))
+        .collect()
+}
+
+fn secret_problems(text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    for line in text.lines() {
+        let lower = line.to_lowercase();
+        let tight: String = lower.split_whitespace().collect();
+        let named = [
+            "github.token",
+            "github_token",
+            "github[",
+            "tojson(github",
+            "tojson(secrets",
+        ];
+        if lower.contains("secrets") || named.iter().any(|word| tight.contains(word)) {
+            problems.push(format!("a secret or the token is named: {}", line.trim()));
+        }
+    }
+    problems
+}
+
+/// `${{ … }}` inside a script is pasted in before the shell reads it: a value from the event
+/// could be a command. Values go through `env:`.
+fn script_problems(text: &str) -> Vec<String> {
+    raw_shell_lines(text)
+        .into_iter()
+        .filter(|line| line.contains("${{"))
+        .map(|line| format!("an expression inside a script (use `env:`): {line}"))
+        .collect()
+}
+
+fn never_problems(text: &str) -> Vec<String> {
+    never_problems_but(text, &[])
+}
+
+/// `NEVER` without the words in `allowed`.
+fn never_problems_but(text: &str, allowed: &[&str]) -> Vec<String> {
+    let words: Vec<_> = NEVER.iter().filter(|w| !allowed.contains(*w)).collect();
+    let mut problems = Vec::new();
+    for line in text.to_lowercase().lines() {
+        for word in words.iter().filter(|word| line.contains(***word)) {
+            problems.push(format!("`{word}` has no place here: {}", line.trim()));
+        }
+    }
+    problems
+}
+
+/// A check that fails must stop the job.
+fn ignored_failure_problems(text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    if text.contains("continue-on-error") {
+        problems.push("continue-on-error hides a failed check".to_string());
+    }
+    for line in shell_lines(text) {
+        if line.contains("||") || line.contains("set +") {
+            problems.push(format!("this can hide a failed check: {line}"));
+        }
+    }
+    problems
+}
+
+/// The script of every listed job, line by line, in one shell that stops at a failure.
+fn listed_script_problems(text: &str, scripts: &[(&str, &str)]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (name, expected) in scripts {
+        problems.extend(difference(
+            &format!("the script of job {name}"),
+            &shell_lines(&job(text, name)),
+            &strings(&expected.lines().collect::<Vec<_>>()),
+        ));
+    }
+    if top(text, "defaults") != ["run:", "shell: bash"]
+        || entries(text).iter().filter(|e| e.key == "shell").count() != 1
+    {
+        problems.push("every script runs in `shell: bash` (`-e -o pipefail`)".to_string());
+    }
+    problems
+}
+
+/// `contents: read` at the top, no other `permissions:`, and no token left by a checkout.
+fn read_only_problems(text: &str) -> Vec<String> {
+    let all = entries(text);
+    let mut problems = difference(
+        "the top-level permissions are `contents: read`",
+        &top(text, "permissions"),
+        &strings(&["contents: read"]),
+    );
+    if all.iter().filter(|e| e.key == "permissions").count() != 1 {
+        problems.push("exactly one `permissions:`, at the top".to_string());
+    }
+    for entry in &all {
+        for word in ["write", "id-token", "packages:", "attestations"] {
+            if entry.line.contains(word) {
+                problems.push(format!("`{word}` is not allowed here: {}", entry.line));
+            }
+        }
+    }
+    // The checkout must not leave the token in the working copy for a build script to find.
+    let checkouts = all.iter().filter(|e| e.value.contains("actions/checkout"));
+    let without = all
+        .iter()
+        .filter(|e| e.line == "persist-credentials: false");
+    if checkouts.count() != without.count() {
+        problems.push("every checkout sets `persist-credentials: false`".to_string());
+    }
+    problems
+}
+
+/// An environment can hand a job secrets of its own. This repository uses none.
+fn environment_problems(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|line| line.to_lowercase().contains("environment"))
+        .map(|line| format!("no workflow names an environment: {}", line.trim()))
+        .collect()
+}
+
+fn workflow_files_problems(found: &[String]) -> Vec<String> {
+    difference(
+        "the files of .github/workflows",
+        found,
+        &strings(&WORKFLOWS),
+    )
+}
+
+// --- Checkers for build-release.yml ---
+
+/// The job makes files that are released: it compiles the program or packs the wrappers.
+fn makes_files(body: &str) -> bool {
+    body.contains("cargo build") || body.contains("pack-wrappers.sh")
+}
+
+fn build_form(text: &str) -> Vec<String> {
+    let mut problems = form_problems(text);
+    problems.extend(key_problems(text, &KEYS));
+    problems
+}
+
+fn build_trigger(text: &str) -> Vec<String> {
+    difference(
+        "`on:` holds `workflow_call:` and nothing else",
+        &top(text, "on"),
+        &strings(&["workflow_call:"]),
+    )
+}
+
+fn build_uses(text: &str) -> Vec<String> {
+    uses_problems(text, &ACTIONS)
+}
+
+fn build_expressions(text: &str) -> Vec<String> {
+    expression_problems(text, &EXPRESSIONS)
+}
+
+fn build_jobs(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut matrix = Vec::new();
+    let mut problems = Vec::new();
+    for (name, body) in jobs(text) {
+        let all = entries(&body);
+        let value = |key: &str| {
+            let values: Vec<_> = all.iter().filter(|e| e.key == key).collect();
+            values
+                .iter()
+                .map(|e| e.value.as_str())
+                .collect::<Vec<_>>()
+                .join(" and ")
+        };
+        found.push(format!("{name} on {}", value("runs-on")));
+        if value("timeout-minutes").is_empty() {
+            problems.push(format!("job {name} has no timeout"));
+        }
+        if makes_files(&body) && value("needs") != "audit" {
+            problems.push(format!("job {name} builds without waiting for the audit"));
+        }
+        if name == "checksums" && value("needs") != "[macos, linux, wrappers]" {
+            problems.push("job checksums waits for every job that makes files".to_string());
+        }
+        matrix.extend(
+            all.iter()
+                .filter(|e| ["arch", "runner", "machine"].contains(&e.key.as_str()))
+                .map(|e| e.line.clone()),
+        );
+    }
+    problems.extend(difference("the jobs", &found, &strings(&JOBS)));
+    problems.extend(difference("the Linux matrix", &matrix, &strings(&MATRIX)));
+    problems
+}
+
+fn build_scripts(text: &str) -> Vec<String> {
+    listed_script_problems(text, &SCRIPTS)
+}
+
+fn build_artifacts(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (name, body) in jobs(text) {
+        let all = entries(&body);
+        for (at, entry) in all.iter().enumerate() {
+            let action = entry.value.split('@').next().unwrap_or_default();
+            let Some(action) = action.strip_prefix("actions/") else {
+                continue;
+            };
+            if !action.ends_with("-artifact") {
+                continue;
+            }
+            let step: Vec<_> = all[at + 1..].iter().take_while(|e| !e.item).collect();
+            let value = |key: &str| {
+                let entry = step.iter().find(|e| e.key == key);
+                entry.map_or(String::new(), |e| {
+                    if e.block.is_empty() {
+                        return e.value.clone();
+                    }
+                    let lines: Vec<_> = e.block.iter().map(|line| line.trim()).collect();
+                    lines.join(" ")
+                })
+            };
+            found.push(format!(
+                "{name}: {action} {}: {}",
+                value("name"),
+                value("path")
+            ));
+        }
+    }
+    difference("the artifact steps", &found, &strings(&ARTIFACTS))
+}
+
+/// A job that builds or packs makes the checksums of its files, before it uploads. Every other
+/// job may only compare, with `sha256sum -c`.
+fn build_checksums(text: &str) -> Vec<String> {
+    const OTHER_TOOLS: [&str; 8] = [
+        "openssl",
+        "shasum",
+        "b2sum",
+        "md5",
+        "sha1sum",
+        "sha384sum",
+        "sha512sum",
+        "cksum",
+    ];
+    // Command by command: a `-c` counts only for the command it belongs to.
+    let hashes = |body: &str| -> Vec<String> {
+        let lines = shell_lines(body);
+        let commands = lines
+            .iter()
+            .flat_map(|l| l.split(['|', ';', '&', '(', ')']));
+        commands
+            .filter(|command| {
+                let words: Vec<_> = command.split_whitespace().collect();
+                let compares = words.contains(&"-c") || words.contains(&"--check");
+                (command.contains("sha256sum") && !compares)
+                    || OTHER_TOOLS.iter().any(|tool| command.contains(tool))
+            })
+            .map(|command| command.trim().to_string())
+            .collect()
+    };
+    let mut problems = Vec::new();
+    for (name, body) in jobs(text) {
+        let made = hashes(&body);
+        if !makes_files(&body) {
+            for command in made {
+                problems.push(format!(
+                    "job {name} built nothing and may only compare: {command}"
+                ));
+            }
+            continue;
+        }
+        let hash = made.first().and_then(|command| body.find(command));
+        let upload = body.find("actions/upload-artifact@");
+        if hash.is_none() || upload.is_none() || hash > upload {
+            problems.push(format!(
+                "job {name} builds: it makes the SHA-256, then uploads"
+            ));
+        }
+        for line in shell_lines(&body) {
+            if line.contains("cargo build") && !line.contains("--locked") {
+                problems.push(format!("job {name}: not --locked: {line}"));
+            }
+        }
+    }
+    problems
+}
+
+/// `cargo-audit` is checked against a SHA-256 kept in the workflow, and then runs plainly: the
+/// exceptions are in `.cargo/audit.toml`, with reasons, and nowhere else.
+fn build_audit(text: &str) -> Vec<String> {
+    let audit = job(text, "audit");
+    let pin: Vec<_> = entries(&audit)
+        .into_iter()
+        .filter(|e| e.key == "VERSION" || e.key == "SHA256")
+        .map(|e| e.line)
+        .collect();
+    let mut problems = difference(
+        "the pin of cargo-audit (the list CARGO_AUDIT)",
+        &pin,
+        &strings(&CARGO_AUDIT),
+    );
+    let shell = shell_lines(&audit);
+    let line = |wanted: &str| shell.iter().position(|line| line == wanted);
+    let compare = line("echo \"$SHA256  cargo-audit.tgz\" | sha256sum -c -");
+    let run = line("cargo audit");
+    if compare.is_none() || run.is_none() || compare > run {
+        problems.push("cargo-audit is compared with its SHA-256, then `cargo audit` runs".into());
+    }
+    problems
+}
+
+/// Both `readelf` checks stop the job, and the build runs in the worker image's Rust image.
+fn build_static(text: &str) -> Vec<String> {
+    let linux = job(text, "linux");
+    let shell = shell_lines(&linux);
+    let mut problems = Vec::new();
+    for lines in [
+        [
+            "segments=\"$(readelf -lW \"out/$FILE\")\"",
+            "if grep -q INTERP <<< \"$segments\"; then",
+            "echo \"$FILE is not static\" >&2; exit 1",
+        ],
+        [
+            "machine=\"$(readelf -h \"out/$FILE\" | sed -n 's/^ *Machine: *//p')\"",
+            "if [ \"$machine\" != \"$MACHINE\" ]; then",
+            "echo \"$FILE is built for '$machine', not '$MACHINE'\" >&2; exit 1",
+        ],
+    ] {
+        if !shell.windows(3).any(|window| window == lines) {
+            problems.push(format!("the Linux job lost a check that fails: {lines:?}"));
+        }
+    }
+    let builds = |line: &String| {
+        line.starts_with("docker run ")
+            && line.contains("-v \"$PWD:/src:ro\"")
+            && line.ends_with(" \"$BUILDER\" sh -euc '")
+    };
+    if shell.iter().filter(|line| line.contains("docker")).count() != 1 || !shell.iter().any(builds)
+    {
+        problems.push("one `docker run … \"$BUILDER\" sh -euc '`, the source read-only".into());
+    }
+    let worker = read("client/worker-image/Dockerfile");
+    let image = worker
+        .split_whitespace()
+        .find(|word| word.starts_with("rust:"))
+        .unwrap_or_default();
+    let digest = image
+        .split_once("@sha256:")
+        .map_or("", |(_, digest)| digest);
+    let builder: Vec<_> = entries(text)
+        .into_iter()
+        .filter(|e| e.key == "BUILDER")
+        .map(|e| e.value)
+        .collect();
+    if digest.len() != 64 || builder != [image] {
+        problems.push(format!(
+            "BUILDER is {builder:?}, client/worker-image/Dockerfile builds with {image}"
+        ));
+    }
+    problems
+}
+
+/// The job summary claims a start only for a file that was started.
+fn build_summary(text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    let macos = shell_lines(&job(text, "macos"));
+    let honest = "echo \"- cosmea-darwin-x64: built, not run\" >> \"$GITHUB_STEP_SUMMARY\"";
+    if !macos.iter().any(|line| line == honest) {
+        problems.push("the summary must say `cosmea-darwin-x64: built, not run`".to_string());
+    }
+    for (name, _) in SCRIPTS {
+        let shell = shell_lines(&job(text, name));
+        for line in &shell {
+            let claims = line.contains(" run") || line.contains("version");
+            if line.contains("darwin-x64") && claims && line != honest {
+                problems.push(format!("the x64 file is not started on arm64: {line}"));
+            }
+            if name == "macos"
+                && line.contains("built and run")
+                && !line.contains("- cosmea-darwin-arm64: built and run ($version)")
+            {
+                problems.push(format!("only the arm64 file is started: {line}"));
+            }
+        }
+        let summary = shell.iter().any(|l| l.contains("GITHUB_STEP_SUMMARY"));
+        let commit = shell.iter().any(|l| l.contains("commit $GITHUB_SHA"));
+        if summary && !commit {
+            problems.push(format!("job {name}: the summary names no commit"));
+        }
+    }
+    problems
+}
+
+fn build_toolchain(text: &str) -> Vec<String> {
+    let toolchain = read("rust-toolchain.toml");
+    let version = toolchain
+        .lines()
+        .find_map(|line| line.strip_prefix("channel = "))
+        .unwrap_or_default()
+        .trim_matches('"');
+    let used: Vec<_> = entries(text)
+        .into_iter()
+        .filter(|e| e.key == "RUSTUP_TOOLCHAIN")
+        .map(|e| e.value)
+        .collect();
+    if version.is_empty() || used != [version] {
+        return vec![format!(
+            "RUSTUP_TOOLCHAIN is {used:?}, rust-toolchain.toml says {version}"
+        )];
+    }
+    Vec::new()
+}
+
+// --- Checkers for ci.yml ---
+
+/// Exactly one job calls the build, only when the release files changed, and hands it nothing.
+fn ci_caller(text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    // By the file's name, so that a quoted or oddly written call counts too.
+    let calls: Vec<_> = entries(text)
+        .into_iter()
+        .filter(|e| e.line.contains("build-release.yml"))
+        .map(|e| e.line)
+        .collect();
+    problems.extend(difference(
+        "the calls of build-release.yml",
+        &calls,
+        &strings(&CALLER[3..]),
+    ));
+    let body = job(text, "release-build");
+    let lines: Vec<_> = entries(&body).into_iter().map(|e| e.line).collect();
+    problems.extend(difference(
+        "the job release-build",
+        &lines,
+        &strings(&CALLER),
+    ));
+    problems
+}
+
+fn ci_trigger(text: &str) -> Vec<String> {
+    difference(
+        "`on:` of ci.yml (the list CI_ON)",
+        &top(text, "on"),
+        &strings(&CI_ON),
+    )
+}
+
+fn ci_jobs(text: &str) -> Vec<String> {
+    let found: Vec<_> = jobs(text).into_iter().map(|(name, _)| name).collect();
+    difference(
+        "the jobs of ci.yml (the list CI_JOBS)",
+        &found,
+        &strings(&CI_JOBS),
+    )
+}
+
+/// By the word, so that a quoted key or a value on the same line counts too.
+fn ci_permissions(text: &str) -> Vec<String> {
+    let blocks = |place: &str, all: &[Entry]| -> Vec<String> {
+        let named = |entry: &Entry| entry.line.contains("permissions");
+        let at = (0..all.len()).filter(|at| named(&all[*at]));
+        at.map(|at| {
+            let lines: Vec<_> = below(all, at).iter().map(|e| e.line.as_str()).collect();
+            format!("{place}: {} {}", all[at].line, lines.join(", "))
+        })
+        .collect()
+    };
+    let head: Vec<&str> = text
+        .lines()
+        .take_while(|line| line.trim_end() != "jobs:")
+        .collect();
+    let mut found = blocks("top", &entries(&head.join("\n")));
+    for (name, body) in jobs(text) {
+        found.extend(blocks(&name, &entries(&body)));
+    }
+    difference(
+        "the permissions of ci.yml (the list CI_PERMISSIONS)",
+        &found,
+        &strings(&CI_PERMISSIONS),
+    )
+}
+
+/// The call of the build is not in this list: `ci_caller` pins its whole job.
+fn ci_uses(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (name, body) in jobs(text) {
+        for entry in entries(&body) {
+            if entry.line.contains("uses") && entry.line != CALLER[3] {
+                let value = entry.line.strip_prefix("uses: ").unwrap_or(&entry.line);
+                found.push(format!("{name}: {value}"));
+            }
+        }
+    }
+    difference(
+        "the actions of ci.yml (the list CI_USES)",
+        &found,
+        &strings(&CI_USES),
+    )
+}
+
+fn ci_never(text: &str) -> Vec<String> {
+    never_problems_but(text, &CI_MAY_NAME)
+        .into_iter()
+        .map(|problem| format!("ci.yml, {problem}\n  (the lists NEVER and CI_MAY_NAME); {UPDATE}"))
+        .collect()
+}
+
+fn ci_compare(text: &str) -> Vec<String> {
+    let body = job(text, "release-files");
+    let mut problems = form_problems(&body);
+    let keys: Vec<&str> = COMPARE_KEYS.iter().copied().chain(["run"]).collect();
+    problems.extend(key_problems(&body, &keys));
+    problems.extend(uses_problems(&body, &[CHECKOUT]));
+    problems.extend(expression_problems(&body, &COMPARE_EXPRESSIONS));
+    problems.extend(secret_problems(&body));
+    problems.extend(script_problems(&body));
+    problems.extend(ignored_failure_problems(&body));
+    let lines: Vec<_> = entries(&body).into_iter().map(|e| e.line).collect();
+    for wanted in [
+        "if: github.event_name == 'pull_request'",
+        "persist-credentials: false",
+        "changed: ${{ steps.diff.outputs.changed }}",
+    ] {
+        if !lines.iter().any(|line| line == wanted) {
+            problems.push(format!("the job release-files lost `{wanted}`"));
+        }
+    }
+    let shell = shell_lines(&body);
+    let diff = shell
+        .iter()
+        .find(|line| line.starts_with("files=\"$(git diff --name-only "))
+        .cloned()
+        .unwrap_or_default();
+    for file in RELEASE_FILES {
+        if !diff.split([' ', ')', '"']).any(|word| word == file) {
+            problems.push(format!("a change of {file} must start the dry run"));
+        }
+    }
+    problems
+}
+
+/// The lines that name a secret or the token are the listed ones. A comment counts only with a
+/// `${{ … }}`, which GitHub fills in inside a script.
+fn ci_secrets(text: &str) -> Vec<String> {
+    let found: Vec<_> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#') || line.contains("${{"))
+        .filter(|line| !secret_problems(line).is_empty())
+        .map(str::to_string)
+        .collect();
+    difference("the secrets of ci.yml", &found, &strings(&CI_SECRETS))
+}
+
+// --- Checkers for release.yml ---
+
+fn release_form(text: &str) -> Vec<String> {
+    let mut problems = form_problems(text);
+    problems.extend(key_problems(text, &RELEASE_KEYS));
+    problems
+}
+
+fn release_trigger(text: &str) -> Vec<String> {
+    difference(
+        "`on:` holds a push of a `v*` tag and nothing else",
+        &top(text, "on"),
+        &strings(&["push:", "tags: ['v*']"]),
+    )
+}
+
+fn release_expressions(text: &str) -> Vec<String> {
+    expression_problems(text, &[])
+}
+
+/// The checkout by commit, and the one call of the local build workflow.
+fn release_uses(text: &str) -> Vec<String> {
+    let call = RELEASE_BUILD[2];
+    let (calls, others): (Vec<&str>, Vec<&str>) =
+        text.lines().partition(|line| line.trim() == call);
+    let mut problems = uses_problems(&others.join("\n"), &[CHECKOUT]);
+    if calls.len() != 1 {
+        problems.push(format!("`{call}` is there {} times, not once", calls.len()));
+    }
+    problems
+}
+
+fn release_jobs(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut problems = Vec::new();
+    for (name, body) in jobs(text) {
+        let all = entries(&body);
+        let runner = all.iter().find(|e| e.key == "runs-on");
+        found.push(format!("{name} on {}", runner.map_or("", |e| &e.value)));
+        if name == "build" {
+            let lines: Vec<_> = all.into_iter().map(|e| e.line).collect();
+            problems.extend(difference(
+                "the job build of release.yml",
+                &lines,
+                &strings(&RELEASE_BUILD),
+            ));
+        } else if !all.iter().any(|e| e.key == "timeout-minutes") {
+            problems.push(format!("job {name} has no timeout"));
+        }
+    }
+    problems.extend(difference(
+        "the jobs of release.yml",
+        &found,
+        &strings(&RELEASE_JOBS),
+    ));
+    problems
+}
+
+fn release_scripts(text: &str) -> Vec<String> {
+    listed_script_problems(text, &RELEASE_SCRIPTS)
+}
+
+/// The scan reads every commit behind the tag, with the image named by its digest.
+fn release_scan(text: &str) -> Vec<String> {
+    let scan = job(text, "secret-scan");
+    let all = entries(&scan);
+    let mut problems = Vec::new();
+    if !all.iter().any(|e| e.line == "fetch-depth: 0") {
+        problems.push("the secret scan needs the whole history: `fetch-depth: 0`".to_string());
+    }
+    let images: Vec<_> = entries(text)
+        .into_iter()
+        .filter(|e| e.key == "GITLEAKS")
+        .map(|e| e.value)
+        .collect();
+    problems.extend(difference(
+        "the gitleaks image",
+        &images,
+        &strings(&[GITLEAKS]),
+    ));
+    let docker: Vec<_> = shell_lines(text)
+        .into_iter()
+        .filter(|line| line.contains("docker"))
+        .collect();
+    let pinned = |line: &String| {
+        line.starts_with("docker run ")
+            && line.contains(" -v \"$PWD:/repo:ro\" ")
+            && line.contains(" \"$GITLEAKS\" git ")
+    };
+    if docker.len() != 1 || !docker.iter().all(pinned) {
+        problems.push("one `docker run … \"$GITLEAKS\" git …`, the source read-only".to_string());
+    }
+    problems
+}
+
+// --- The files as they are ---
+
+#[track_caller]
+fn none(problems: Vec<String>) {
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
+#[test]
+fn the_build_holds_only_listed_keys_in_plain_form() {
+    none(build_form(&read(BUILD)));
+}
+
+#[test]
+fn the_build_is_only_called_by_other_workflows() {
+    none(build_trigger(&read(BUILD)));
+}
+
+#[test]
+fn the_build_reads_no_secret() {
+    none(secret_problems(&read(BUILD)));
+    none(build_expressions(&read(BUILD)));
+}
+
+#[test]
+fn the_build_can_only_read_the_source() {
+    none(read_only_problems(&read(BUILD)));
+}
+
+#[test]
+fn the_build_uses_only_listed_actions_by_commit() {
+    none(build_uses(&read(BUILD)));
+}
+
+#[test]
+fn the_build_has_only_the_listed_jobs_and_runners() {
+    none(build_jobs(&read(BUILD)));
+}
+
+#[test]
+fn the_build_runs_only_the_listed_scripts() {
+    none(build_scripts(&read(BUILD)));
+    none(script_problems(&read(BUILD)));
+}
+
+#[test]
+fn the_build_restores_and_publishes_nothing() {
+    none(never_problems(&read(BUILD)));
+}
+
+#[test]
+fn the_build_hides_no_failure() {
+    none(ignored_failure_problems(&read(BUILD)));
+}
+
+#[test]
+fn artifacts_hold_named_files() {
+    none(build_artifacts(&read(BUILD)));
+}
+
+#[test]
+fn checksums_are_made_where_the_files_are_built() {
+    none(build_checksums(&read(BUILD)));
+}
+
+#[test]
+fn every_build_waits_for_a_plain_audit() {
+    none(build_audit(&read(BUILD)));
+}
+
+#[test]
+fn the_linux_files_are_checked_to_be_static() {
+    none(build_static(&read(BUILD)));
+}
+
+#[test]
+fn the_summary_says_what_was_started() {
+    none(build_summary(&read(BUILD)));
+}
+
+#[test]
+fn the_build_uses_the_workspace_rust() {
+    none(build_toolchain(&read(BUILD)));
+}
+
+#[test]
+fn ci_calls_the_build_only_when_release_files_changed() {
+    none(ci_caller(&read(CI)));
+}
+
+#[test]
+fn ci_starts_on_pull_requests_and_main_only() {
+    none(ci_trigger(&read(CI)));
+}
+
+#[test]
+fn ci_has_only_the_listed_jobs_permissions_and_actions() {
+    none(ci_jobs(&read(CI)));
+    none(ci_permissions(&read(CI)));
+    none(ci_uses(&read(CI)));
+}
+
+#[test]
+fn ci_publishes_nothing() {
+    none(ci_never(&read(CI)));
+}
+
+#[test]
+fn ci_compares_the_release_files_without_foreign_code() {
+    none(ci_compare(&read(CI)));
+}
+
+#[test]
+fn the_release_holds_only_listed_keys_in_plain_form() {
+    none(release_form(&read(RELEASE)));
+}
+
+#[test]
+fn only_a_version_tag_starts_the_release() {
+    none(release_trigger(&read(RELEASE)));
+}
+
+#[test]
+fn the_release_reads_no_secret_and_no_expression() {
+    none(secret_problems(&read(RELEASE)));
+    none(release_expressions(&read(RELEASE)));
+}
+
+#[test]
+fn the_release_can_only_read_the_source() {
+    none(read_only_problems(&read(RELEASE)));
+}
+
+#[test]
+fn the_release_uses_only_the_pinned_checkout_and_the_local_build() {
+    none(release_uses(&read(RELEASE)));
+}
+
+#[test]
+fn the_release_builds_only_after_the_scan_and_the_version_check() {
+    none(release_jobs(&read(RELEASE)));
+}
+
+#[test]
+fn the_release_runs_only_the_listed_scripts() {
+    none(release_scripts(&read(RELEASE)));
+    none(script_problems(&read(RELEASE)));
+    none(ignored_failure_problems(&read(RELEASE)));
+}
+
+#[test]
+fn the_release_scans_the_whole_history_with_a_pinned_image() {
+    none(release_scan(&read(RELEASE)));
+}
+
+#[test]
+fn the_release_publishes_nothing() {
+    none(never_problems(&read(RELEASE)));
+}
+
+#[test]
+fn there_is_no_other_workflow_file() {
+    let folder = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.github/workflows"));
+    let mut found: Vec<String> = std::fs::read_dir(folder)
+        .expect("the workflows folder")
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    found.sort();
+    none(workflow_files_problems(&found));
+}
+
+#[test]
+fn no_workflow_has_an_environment_or_an_unlisted_secret() {
+    for name in WORKFLOWS {
+        none(environment_problems(&read(&format!(
+            ".github/workflows/{name}"
+        ))));
+    }
+    // The other two name none at all: see their own tests.
+    none(ci_secrets(&read(CI)));
+}
+
+// --- The checkers themselves ---
+
+type Checker = fn(&str) -> Vec<String>;
+
+/// Each line: the checker that must object, a text of the real file, what replaces it (once).
+/// More than one checker may object; the named one has to.
+#[track_caller]
+fn bites(file: &str, samples: &[(Checker, &str, &str)]) {
+    let good = read(file);
+    for (check, from, to) in samples {
+        assert!(good.contains(from), "{file} no longer has {from:?}");
+        let sample = good.replacen(from, to, 1);
+        assert!(
+            !check(&sample).is_empty(),
+            "accepted in {file}: {from:?} -> {to:?}"
+        );
+    }
+}
+
+const STEP: &str = "      - name: Audit Cargo.lock\n        run: cargo audit\n";
+const UPLOAD: &str = "uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9";
+
+#[test]
+fn the_checkers_bite_on_the_build() {
+    bites(
+        BUILD,
+        &[
+            // Triggers.
+            (
+                build_trigger,
+                "  workflow_call:\n",
+                "  workflow_call:\n  push:\n",
+            ),
+            (
+                build_trigger,
+                "  workflow_call:\n",
+                "  pull_request_target:\n",
+            ),
+            (
+                build_trigger,
+                "  workflow_call:\n",
+                "  workflow_call:\n    secrets:\n",
+            ),
+            (build_trigger, "on:\n  workflow_call:\n", "on: [push]\n"),
+            // Secrets and the token, in any spelling.
+            (secret_problems, STEP, "        K: ${{ secrets.X }}\n"),
+            (secret_problems, STEP, "        K: ${{ SECRETS['X'] }}\n"),
+            (secret_problems, STEP, "        # ${{ secrets.X }}\n"),
+            (secret_problems, STEP, "        K: ${{ GitHub.Token }}\n"),
+            (secret_problems, STEP, "        K: ${{ github['token'] }}\n"),
+            (secret_problems, STEP, "        K: ${{ github ['token'] }}\n"),
+            (secret_problems, STEP, "        K: ${{ toJSON( github ) }}\n"),
+            (build_expressions, STEP, "        K: ${{ github.actor }}\n"),
+            (build_expressions, "matrix.machine }}", "env.X }}"),
+            // Permissions.
+            (read_only_problems, "contents: read", "contents: write"),
+            (
+                read_only_problems,
+                "  contents: read\n",
+                "  contents: read\n  id-token: write\n",
+            ),
+            (
+                read_only_problems,
+                "  contents: read\n",
+                "  contents: read\n  actions: read\n",
+            ),
+            (
+                read_only_problems,
+                "permissions:\n  contents: read\n",
+                "permissions: write-all\n",
+            ),
+            (
+                read_only_problems,
+                "    needs: audit\n",
+                "    needs: audit\n    permissions:\n      contents: read\n",
+            ),
+            (
+                read_only_problems,
+                "persist-credentials: false",
+                "persist-credentials: true",
+            ),
+            // Actions.
+            (
+                build_uses,
+                "@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                "@v7",
+            ),
+            (
+                build_uses,
+                "@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                "@3D3C42E5AAC5BA805825DA76410C181273BA90B1",
+            ),
+            (
+                build_uses,
+                UPLOAD,
+                "uses: other/action@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+            ),
+            (build_uses, UPLOAD, "\"uses\": other/action@v1"),
+            (build_uses, UPLOAD, "uses : other/action@v1"),
+            (build_uses, UPLOAD, "{ uses: other/action@v1 }"),
+            (build_uses, UPLOAD, "uses: ./local"),
+            (
+                build_uses,
+                CHECKOUT,
+                "actions/checkout@0000000000000000000000000000000000000000",
+            ),
+            // Forms and keys.
+            (build_form, UPLOAD, "'uses': other/action@v1"),
+            (build_form, "        run: |\n", "        run: >\n"),
+            (build_form, "        run: |\n", "        run: |-\n"),
+            (build_form, "        run: |\n", "        \"run\": |\n"),
+            (
+                build_form,
+                "    needs: audit\n",
+                "    needs: audit\n    if: false\n",
+            ),
+            (
+                build_form,
+                "    needs: audit\n",
+                "    needs: audit\n    container: alpine\n",
+            ),
+            (
+                build_form,
+                "          path: in/darwin\n",
+                "          path: in\n          merge-multiple: true\n",
+            ),
+            // Jobs and runners.
+            (
+                build_jobs,
+                "  checksums:\n",
+                "  extra:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n  checksums:\n",
+            ),
+            (build_jobs, "runs-on: macos-15", "runs-on: self-hosted"),
+            (build_jobs, "runs-on: macos-15", "runs-on: macos-latest"),
+            (
+                build_jobs,
+                "runner: ubuntu-24.04-arm",
+                "runner: self-hosted",
+            ),
+            (build_jobs, "    needs: audit\n", ""),
+            (
+                build_jobs,
+                "    name: Pack the wrappers\n    needs: audit\n",
+                "    name: Pack the wrappers\n",
+            ),
+            (
+                build_jobs,
+                "needs: [macos, linux, wrappers]",
+                "needs: [macos, linux]",
+            ),
+            (build_jobs, "    timeout-minutes: 40\n", ""),
+            // Scripts: every line is listed.
+            (
+                build_scripts,
+                "          mkdir out\n",
+                "          mkdir out\n          curl -T out x\n",
+            ),
+            (build_scripts, "run: cargo audit", "run: cargo audit || true"),
+            (
+                build_scripts,
+                "          cat in/*/SHA256SUMS.* > out/SHA256SUMS\n",
+                "",
+            ),
+            (
+                build_scripts,
+                "          sha256sum --strict -c SHA256SUMS\n",
+                "",
+            ),
+            (
+                build_scripts,
+                "          test \"$(LC_ALL=C ls -A | xargs)\" = \"$listed\"\n",
+                "",
+            ),
+            (
+                build_scripts,
+                "          check wrappers cosmea-claude-plugin.tar.gz cosmea-codex-plugin.tar.gz cosmea-gemini-plugin.tar.gz cosmea-skill.tar.gz LICENSE.md THIRD_PARTY_LICENSES.md\n",
+                "",
+            ),
+            (
+                build_scripts,
+                "          gemini=\"cosmea-gemini-plugin.tar.gz\"\n",
+                "          gemini=\"\"\n",
+            ),
+            (
+                build_scripts,
+                "run: scripts/release/pack-wrappers.sh out",
+                "run: scripts/release/pack-wrappers.sh out extra",
+            ),
+            (
+                build_scripts,
+                "            test \"$present\" = \"$expected\"\n",
+                "",
+            ),
+            (build_scripts, "          test ! -L \"out/$FILE\"\n", ""),
+            (build_scripts, "    shell: bash\n", "    shell: sh\n"),
+            // Expressions inside scripts, in every kind of block and behind a `#`.
+            (
+                script_problems,
+                STEP,
+                "      - run: echo ${{ github.head_ref }}\n",
+            ),
+            (
+                script_problems,
+                STEP,
+                "      - run: |\n          echo ${{ github.head_ref }}\n",
+            ),
+            (
+                script_problems,
+                STEP,
+                "      - run: |-\n          echo ${{ github.head_ref }}\n",
+            ),
+            (
+                script_problems,
+                STEP,
+                "      - run: |+\n\n          echo ${{ github.head_ref }}\n",
+            ),
+            (
+                script_problems,
+                STEP,
+                "      - run: >\n          echo ${{ github.head_ref }}\n",
+            ),
+            (
+                script_problems,
+                STEP,
+                "      - run: >-\n          echo ${{ github.head_ref }}\n",
+            ),
+            (
+                script_problems,
+                STEP,
+                "      - run: |\n          echo \"a # ${{ github.head_ref }}\"\n",
+            ),
+            (
+                script_problems,
+                STEP,
+                "      - run: |\n          # ${{ github.head_ref }}\n",
+            ),
+            (
+                script_problems,
+                STEP,
+                "      - run: \"echo ' # ${{ github.head_ref }}'\"\n",
+            ),
+            // Restoring and publishing.
+            (never_problems, STEP, "      - uses: actions/cache@v4\n"),
+            (never_problems, STEP, "      - uses: Swatinem/rust-cache@v2\n"),
+            (never_problems, STEP, "          cache-from: type=gha\n"),
+            (never_problems, STEP, "      - run: gh release create v1\n"),
+            (
+                never_problems,
+                STEP,
+                "      - uses: softprops/action-gh-release@v2\n",
+            ),
+            (never_problems, STEP, "          push: true\n"),
+            // Failures that would not count.
+            (
+                ignored_failure_problems,
+                "run: cargo audit",
+                "run: cargo audit || true",
+            ),
+            (
+                ignored_failure_problems,
+                "sha256sum --strict -c SHA256SUMS\n",
+                "sha256sum --strict -c SHA256SUMS || true\n",
+            ),
+            (
+                ignored_failure_problems,
+                "run: cargo audit",
+                "continue-on-error: true\n        run: cargo audit",
+            ),
+            (
+                ignored_failure_problems,
+                "          mkdir out\n",
+                "          set +e\n          mkdir out\n",
+            ),
+            // Artifacts.
+            (
+                build_artifacts,
+                "            out/SHA256SUMS.darwin\n",
+                "            out/SHA256SUMS.darwin\n            target/\n",
+            ),
+            (build_artifacts, "path: out/SHA256SUMS\n", "path: out/\n"),
+            (build_artifacts, "path: in/linux-x64", "path: in/darwin"),
+            (build_artifacts, "            out/cosmea-skill.tar.gz\n", ""),
+            (
+                build_artifacts,
+                "            out/cosmea-codex-plugin.tar.gz\n",
+                "",
+            ),
+            (
+                build_artifacts,
+                "            out/cosmea-gemini-plugin.tar.gz\n",
+                "",
+            ),
+            (build_artifacts, "path: in/wrappers", "path: in/darwin"),
+            (
+                build_artifacts,
+                "name: build-linux-arm64\n",
+                "name: other\n",
+            ),
+            // Checksums.
+            (
+                build_checksums,
+                "run: shasum -a 256 cosmea-darwin-arm64 cosmea-darwin-x64 | tee SHA256SUMS.darwin",
+                "run: true",
+            ),
+            (
+                build_checksums,
+                "run: sha256sum \"$FILE\"",
+                "run: sha256sum -c \"$FILE\"",
+            ),
+            (
+                build_checksums,
+                "sha256sum cosmea-claude-plugin.tar.gz cosmea-codex-plugin.tar.gz cosmea-gemini-plugin.tar.gz cosmea-skill.tar.gz LICENSE.md THIRD_PARTY_LICENSES.md \\\n            | tee SHA256SUMS.wrappers\n",
+                "touch SHA256SUMS.wrappers\n",
+            ),
+            (
+                build_checksums,
+                "sha256sum --strict -c SHA256SUMS\n",
+                "sha256sum cosmea-* > SHA256SUMS\n",
+            ),
+            (
+                build_checksums,
+                "sha256sum --strict -c SHA256SUMS\n",
+                "sha256sum cosmea-* > S; sha256sum -c S\n",
+            ),
+            (
+                build_checksums,
+                "sha256sum --strict -c SHA256SUMS\n",
+                "openssl dgst -sha256 -r cosmea-* > SHA256SUMS\n",
+            ),
+            (
+                build_checksums,
+                "sha256sum --strict -c SHA256SUMS\n",
+                "shasum -a 256 -c SHA256SUMS\n",
+            ),
+            (
+                build_checksums,
+                "cargo build --release --locked",
+                "cargo build --release",
+            ),
+            // The pin of cargo-audit.
+            (build_audit, " | sha256sum -c -\n", " > /dev/null\n"),
+            (build_audit, "SHA256: 4f01c74e", "SHA256: "),
+            (build_audit, "SHA256: 4f01c74e", "SHA256: 00000000"),
+            (build_audit, "VERSION: 0.23.0", "VERSION: 0.22.0"),
+            (build_audit, "run: cargo audit", "run: cargo audit || true"),
+            (
+                build_audit,
+                "run: cargo audit",
+                "run: cargo audit --ignore RUSTSEC-2026-0001",
+            ),
+            // The static check and the build image.
+            (
+                build_static,
+                "echo \"$FILE is not static\" >&2; exit 1",
+                "echo \"$FILE is not static\" >&2",
+            ),
+            (
+                build_static,
+                "not '$MACHINE'\" >&2; exit 1",
+                "not '$MACHINE'\" >&2",
+            ),
+            (build_static, "\"$BUILDER\" sh -euc '", "alpine sh -euc '"),
+            (build_static, "$PWD:/src:ro", "$PWD:/src"),
+            (
+                build_static,
+                "BUILDER: rust:1.99.1-alpine@sha256:44819b27",
+                "BUILDER: rust:1.99.1-alpine@sha256:00000000",
+            ),
+            // What the summary claims.
+            (
+                build_summary,
+                "cosmea-darwin-x64: built, not run",
+                "cosmea-darwin-x64: built and run",
+            ),
+            (
+                build_summary,
+                "          echo \"- cosmea-darwin-x64: built, not run\"",
+                "          echo \"- cosmea-darwin-x64: built and run\" >> \"$GITHUB_STEP_SUMMARY\"\n          echo \"- cosmea-darwin-x64: built, not run\"",
+            ),
+            (build_summary, "macOS files, commit $GITHUB_SHA", "macOS files"),
+            (build_summary, "packed, commit $GITHUB_SHA", "packed"),
+            // The Rust version.
+            (
+                build_toolchain,
+                "RUSTUP_TOOLCHAIN: 1.99.1",
+                "RUSTUP_TOOLCHAIN: stable",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_checkers_bite_on_ci() {
+    let docker = "  docker:\n";
+    let last = "  release-build:\n";
+    let publish = "  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: softprops/action-gh-release@v2
+  release-build:
+";
+    let call = "    uses: ./.github/workflows/build-release.yml\n";
+    let compare = "    if: github.event_name == 'pull_request'\n";
+    let step = "      - name: Compare with the base branch\n";
+    bites(
+        CI,
+        &[
+            (
+                ci_caller,
+                call,
+                "    uses: ./.github/workflows/build-release.yml\n    secrets: inherit\n",
+            ),
+            (
+                ci_caller,
+                call,
+                "    uses: ./.github/workflows/build-release.yml\n    permissions:\n      contents: write\n",
+            ),
+            (
+                ci_caller,
+                call,
+                "    uses: ./.github/workflows/build-release.yml\n  second:\n    \"uses\": \"./.github/workflows/build-release.yml\"\n",
+            ),
+            (
+                ci_caller,
+                call,
+                "    uses: './.github/workflows/build-release.yml'\n",
+            ),
+            (
+                ci_caller,
+                "    if: needs.release-files.outputs.changed == 'true'\n",
+                "",
+            ),
+            (ci_caller, "    needs: release-files\n", ""),
+            // Triggers.
+            (
+                ci_trigger,
+                "  pull_request:\n",
+                "  pull_request:\n  workflow_dispatch:\n",
+            ),
+            (
+                ci_trigger,
+                "    branches: [main]\n",
+                "    branches: [main]\n    tags: ['v*']\n",
+            ),
+            (ci_trigger, "  pull_request:\n", "  pull_request_target:\n"),
+            (ci_never, "  pull_request:\n", "  pull_request_target:\n"),
+            // A publish job: each of the four objects by itself.
+            (ci_jobs, last, publish),
+            (ci_permissions, last, publish),
+            (ci_uses, last, publish),
+            (ci_never, last, publish),
+            // Permissions, at the top and in a job.
+            (
+                ci_permissions,
+                "permissions:\n  contents: read\n",
+                "permissions:\n  contents: write\n",
+            ),
+            (
+                ci_permissions,
+                "permissions:\n  contents: read\n",
+                "permissions:\n  contents: read\n  packages: write\n",
+            ),
+            (ci_permissions, "permissions:\n  contents: read\n", ""),
+            (
+                ci_permissions,
+                docker,
+                "  docker:\n    permissions:\n      contents: write\n",
+            ),
+            (
+                ci_permissions,
+                docker,
+                "  docker:\n    permissions: write-all\n",
+            ),
+            (
+                ci_permissions,
+                docker,
+                "  docker:\n    \"permissions\": { contents: write }\n",
+            ),
+            (
+                ci_permissions,
+                "      pull-requests: read\n",
+                "      pull-requests: write\n",
+            ),
+            // Actions.
+            (ci_uses, step, "      - uses: other/action@v1\n      - name: x\n"),
+            (
+                ci_uses,
+                step,
+                "      - { \"uses\": other/action@v1 }\n      - name: x\n",
+            ),
+            (ci_uses, "Swatinem/rust-cache@v2", "Swatinem/rust-cache@main"),
+            (
+                ci_compare,
+                CHECKOUT,
+                "actions/checkout@0000000000000000000000000000000000000000",
+            ),
+            // Publishing from a job that is there.
+            (ci_never, "          push: false\n", "          push: true\n"),
+            (
+                ci_never,
+                step,
+                "      - run: gh release create v1\n      - name: x\n",
+            ),
+            (ci_compare, compare, ""),
+            (
+                ci_compare,
+                compare,
+                "    if: github.event_name == 'pull_request'\n    permissions:\n      contents: write\n",
+            ),
+            (ci_compare, step, "      - uses: other/changed-files@v1\n      - name: x\n"),
+            (
+                ci_compare,
+                "git diff --name-only --no-renames \"$BASE_SHA...",
+                "git diff --name-only --no-renames \"${{ github.event.pull_request.base.sha }}...",
+            ),
+            (ci_compare, "            .cargo/audit.toml \\\n", ""),
+            (ci_compare, "            scripts/release)\"", "            x)\""),
+            (
+                ci_secrets,
+                step,
+                "      - env:\n          K: ${{ secrets.OTHER }}\n      - name: x\n",
+            ),
+            (
+                ci_secrets,
+                step,
+                "      - run: |\n          # ${{ secrets.OTHER }}\n      - name: x\n",
+            ),
+            (
+                ci_secrets,
+                "${{ secrets.GITHUB_TOKEN }}",
+                "${{ secrets.OTHER }}",
+            ),
+            (
+                ci_secrets,
+                call,
+                "    uses: ./.github/workflows/build-release.yml\n    secrets: inherit\n",
+            ),
+            (
+                environment_problems,
+                compare,
+                "    environment: release\n",
+            ),
+            (
+                environment_problems,
+                compare,
+                "    \"environment\":\n      name: release\n",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_checkers_bite_on_the_release() {
+    let call = "    uses: ./.github/workflows/build-release.yml\n";
+    let tags = "    tags: ['v*']\n";
+    let checkout = "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
+    let step = "      - name: Compare the tag with the version\n";
+    let build = "  build:\n";
+    bites(
+        RELEASE,
+        &[
+            // Triggers.
+            (release_trigger, tags, "    tags: ['*']\n"),
+            (release_trigger, tags, "    tags: ['v*', 'x*']\n"),
+            (release_trigger, tags, "    branches: [main]\n"),
+            (
+                release_trigger,
+                tags,
+                "    tags: ['v*']\n    branches: [main]\n",
+            ),
+            (
+                release_trigger,
+                tags,
+                "    tags: ['v*']\n  pull_request:\n",
+            ),
+            (
+                release_trigger,
+                tags,
+                "    tags: ['v*']\n  pull_request_target:\n",
+            ),
+            (
+                release_trigger,
+                tags,
+                "    tags: ['v*']\n  workflow_dispatch:\n",
+            ),
+            (
+                release_trigger,
+                tags,
+                "    tags: ['v*']\n  workflow_run:\n    workflows: [CI]\n",
+            ),
+            (
+                release_trigger,
+                tags,
+                "    tags: ['v*']\n  schedule:\n    - cron: '0 0 * * *'\n",
+            ),
+            (
+                release_trigger,
+                "on:\n  push:\n    tags: ['v*']\n",
+                "on: push\n",
+            ),
+            // Permissions.
+            (read_only_problems, "contents: read", "contents: write"),
+            (
+                read_only_problems,
+                "  contents: read\n",
+                "  contents: read\n  id-token: write\n",
+            ),
+            (
+                read_only_problems,
+                "  contents: read\n",
+                "  contents: read\n  actions: read\n",
+            ),
+            (
+                read_only_problems,
+                "permissions:\n  contents: read\n",
+                "",
+            ),
+            (
+                read_only_problems,
+                call,
+                "    uses: ./.github/workflows/build-release.yml\n    permissions:\n      contents: read\n",
+            ),
+            (
+                read_only_problems,
+                "          persist-credentials: false\n",
+                "",
+            ),
+            // Secrets, the token, an environment, any expression.
+            (secret_problems, step, "        K: ${{ secrets.X }}\n"),
+            (secret_problems, step, "        K: ${{ github.token }}\n"),
+            (secret_problems, step, "      - run: echo \"$GITHUB_TOKEN\"\n"),
+            (
+                secret_problems,
+                call,
+                "    uses: ./.github/workflows/build-release.yml\n    secrets: inherit\n",
+            ),
+            (
+                release_expressions,
+                step,
+                "        K: ${{ github.ref_name }}\n",
+            ),
+            (
+                environment_problems,
+                "    timeout-minutes: 5\n",
+                "    environment: release\n",
+            ),
+            (
+                release_form,
+                "    timeout-minutes: 5\n",
+                "    environment: release\n",
+            ),
+            (
+                release_form,
+                "    timeout-minutes: 5\n",
+                "    if: always()\n",
+            ),
+            (
+                release_form,
+                "    timeout-minutes: 5\n",
+                "    container: alpine\n",
+            ),
+            (release_form, step, "      - \"uses\": other/action@v1\n"),
+            // Actions and the one call.
+            (release_uses, checkout, "uses: actions/checkout@v7"),
+            (
+                release_uses,
+                CHECKOUT,
+                "actions/checkout@0000000000000000000000000000000000000000",
+            ),
+            (
+                release_uses,
+                checkout,
+                "uses: other/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            ),
+            (release_uses, step, "      - uses: gitleaks/gitleaks-action@v2\n"),
+            (release_uses, step, "      - uses: ./local\n"),
+            (
+                release_uses,
+                call,
+                "    uses: other/repo/.github/workflows/build-release.yml@main\n",
+            ),
+            (
+                release_uses,
+                build,
+                "  again:\n    uses: ./.github/workflows/build-release.yml\n  build:\n",
+            ),
+            // Jobs.
+            (
+                release_jobs,
+                build,
+                "  publish:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n  build:\n",
+            ),
+            (release_jobs, "runs-on: ubuntu-24.04", "runs-on: self-hosted"),
+            (release_jobs, "    timeout-minutes: 5\n", ""),
+            (
+                release_jobs,
+                "needs: [secret-scan, version]",
+                "needs: version",
+            ),
+            (
+                release_jobs,
+                "needs: [secret-scan, version]",
+                "needs: secret-scan",
+            ),
+            (release_jobs, "    needs: [secret-scan, version]\n", ""),
+            (
+                release_jobs,
+                call,
+                "    uses: ./.github/workflows/build-release.yml\n    with:\n      publish: true\n",
+            ),
+            (
+                release_jobs,
+                call,
+                "    uses: ./.github/workflows/build-release.yml\n    secrets: inherit\n",
+            ),
+            // Scripts.
+            (
+                release_scripts,
+                "          scripts/release/stamp-version.sh --check\n",
+                "",
+            ),
+            (release_scripts, ">&2; exit 1\n", ">&2\n"),
+            (release_scripts, "\"v$version\" ]", "\"v$version\" -a x ]"),
+            (release_scripts, step, "      - run: curl -T out x\n"),
+            (release_scripts, "    shell: bash\n", "    shell: sh\n"),
+            (
+                script_problems,
+                "\"$GITHUB_REF_NAME\" !=",
+                "\"${{ github.ref_name }}\" !=",
+            ),
+            (
+                ignored_failure_problems,
+                "stamp-version.sh --check\n",
+                "stamp-version.sh --check || true\n",
+            ),
+            (
+                ignored_failure_problems,
+                step,
+                "      - continue-on-error: true\n",
+            ),
+            // The scan.
+            (release_scan, "          fetch-depth: 0\n", ""),
+            (release_scan, "fetch-depth: 0", "fetch-depth: 1"),
+            (release_scan, "v8.24.3@sha256:e1b35e12", "v8.24.3@sha256:00000000"),
+            (
+                release_scan,
+                "@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055",
+                "",
+            ),
+            (
+                release_scan,
+                "\"$GITLEAKS\" \\\n",
+                "zricethezav/gitleaks:latest \\\n",
+            ),
+            (release_scan, "$PWD:/repo:ro", "$PWD:/repo"),
+            (release_scan, step, "      - run: docker run alpine\n"),
+            (release_scripts, "--full-history HEAD", "-1 HEAD"),
+            // Publishing and restoring.
+            (never_problems, step, "      - run: gh release create v1\n"),
+            (
+                never_problems,
+                step,
+                "      - uses: softprops/action-gh-release@v2\n",
+            ),
+            (
+                never_problems,
+                step,
+                "      - uses: actions/upload-release-asset@v1\n",
+            ),
+            (never_problems, step, "      - run: git push origin x\n"),
+            (never_problems, step, "      - run: docker push x\n"),
+            (never_problems, step, "      - run: cargo publish\n"),
+            (never_problems, step, "      - run: npm publish\n"),
+            (
+                never_problems,
+                step,
+                "      - run: curl -T x https://uploads.github.com/x\n",
+            ),
+            (never_problems, step, "      - uses: actions/attest@v4\n"),
+            (never_problems, step, "      - uses: actions/cache@v4\n"),
+        ],
+    );
+}
+
+// --- THIRD_PARTY_LICENSES.md against the dependency graph ---
+
+const REGENERATE: &str = "run sh scripts/release/third-party-licenses.sh";
+
+/// The test that the release build's audit job runs; the wrappers job, which uploads
+/// THIRD_PARTY_LICENSES.md, needs that job. `cargo test` with a name that matches no test
+/// passes, so the name must stay that of a test in this file.
+const NOTICES_TEST: &str = "the_third_party_notices_match_the_dependency_graph";
+
+fn notices_step_problems(build: &str, this_file: &str) -> Vec<String> {
+    let step = format!(
+        "      - name: THIRD_PARTY_LICENSES.md matches the dependency graph\n        run: cargo test -p cosmea --test release_files {NOTICES_TEST} --locked\n"
+    );
+    let mut problems = Vec::new();
+    if !job(build, "audit").contains(&step) {
+        problems.push(format!(
+            "the audit job does not run {NOTICES_TEST}: {UPDATE}"
+        ));
+    }
+    if !job(build, "wrappers").contains("\n    needs: audit\n") {
+        problems.push("the wrappers job does not need the audit job".to_string());
+    }
+    if !this_file.contains(&format!("\nfn {NOTICES_TEST}() {{\n")) {
+        problems.push(format!("{NOTICES_TEST} is not a test in release_files.rs"));
+    }
+    problems
+}
+
+/// The server image ships the binary's license and the notices beside it: in its last stage
+/// (the one that is the image), and the build context does not leave them out.
+fn image_notices_problems(dockerfile: &str, dockerignore: &str) -> Vec<String> {
+    let copy = "COPY LICENSE.md THIRD_PARTY_LICENSES.md /usr/share/doc/barycenter/";
+    let last_stage = dockerfile.rsplit("\nFROM ").next().unwrap_or_default();
+    let mut problems = Vec::new();
+    if !last_stage.lines().any(|line| line == copy) {
+        problems.push(format!("the last stage of Dockerfile lacks `{copy}`"));
+    }
+    for name in ["LICENSE.md", "THIRD_PARTY_LICENSES.md"] {
+        if dockerignore
+            .lines()
+            .any(|line| line.trim() == name || line.trim() == "*.md")
+        {
+            problems.push(format!(".dockerignore leaves out {name}"));
+        }
+    }
+    problems
+}
+
+#[test]
+fn the_server_image_ships_the_notices() {
+    let dockerfile = read("Dockerfile");
+    let dockerignore = read(".dockerignore");
+    none(image_notices_problems(&dockerfile, &dockerignore));
+    let copy = "COPY LICENSE.md THIRD_PARTY_LICENSES.md /usr/share/doc/barycenter/\n";
+    let builder = "FROM debian:trixie-slim\n";
+    let changed = [
+        dockerfile.replace(copy, ""),
+        dockerfile.replace(copy, "COPY LICENSE.md /usr/share/doc/barycenter/\n"),
+        // Copied into the builder stage only: not in the image.
+        dockerfile
+            .replace(copy, "")
+            .replace(builder, &format!("{copy}{builder}")),
+    ];
+    for text in changed {
+        assert!(!image_notices_problems(&text, &dockerignore).is_empty());
+    }
+    let ignored = format!("{dockerignore}THIRD_PARTY_LICENSES.md\n");
+    assert!(!image_notices_problems(&dockerfile, &ignored).is_empty());
+}
+
+#[test]
+fn the_release_build_checks_the_notices_before_shipping_them() {
+    let build = read(BUILD);
+    let this_file = read("client/tests/release_files.rs");
+    none(notices_step_problems(&build, &this_file));
+    let step = format!(" release_files {NOTICES_TEST} --locked");
+    let renamed = this_file.replace(&format!("fn {NOTICES_TEST}()"), "fn renamed()");
+    for (build, this_file) in [
+        (
+            build.replace(&step, " release_files --locked"),
+            this_file.clone(),
+        ),
+        (
+            build.replace(&step, " release_files other --locked"),
+            this_file.clone(),
+        ),
+        (build.replace("    needs: audit\n", ""), this_file.clone()),
+        (build.clone(), renamed),
+    ] {
+        assert!(!notices_step_problems(&build, &this_file).is_empty());
+    }
+}
+
+/// `name version` of every registry package in the dependency graph that cargo itself resolves
+/// for `selection` (`-p cosmea -p barycenter`, or `--workspace`): `cargo tree --edges
+/// normal,build --target all`, so normal dependencies and build-dependencies, for every platform
+/// (no edge is dropped for the host's `cfg`), dev-dependencies left out.
+///
+/// Why `cargo tree` and not a walk of `cargo metadata`: the features in `cargo metadata`'s
+/// resolve are unified with what dev-dependencies turn on, so a walk of its non-dev edges still
+/// reaches 36 packages that no shipped build has (sqlx-mysql, quinn, rsa, ...). `cargo tree`
+/// without dev edges runs cargo's own feature resolver as a build does, so a feature turned on in
+/// a manifest, or a dev-dependency moved to a normal one, shows up here although Cargo.lock does
+/// not change.
+///
+/// Build-dependencies (and the proc-macros, which are normal edges) count because the generator
+/// counts them: cargo-about drops only dev-dependencies (`ignore-dev-dependencies` in
+/// about.toml; `ignore-build-dependencies` is left off) and sets no `targets`.
+fn cargo_tree(selection: &[&str]) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    // One tree per selected package, with a blank line between them.
+    for line in tree_lines(selection, &[], "{p}").expect("cargo tree failed") {
+        let line = line
+            .trim_end_matches(" (*)")
+            .trim_end_matches(" (proc-macro)");
+        // A workspace (path) or git package names its source in brackets: not from a registry.
+        if line.contains(" (") {
+            continue;
+        }
+        let (name, version) = line.split_once(" v").expect("cargo tree line");
+        found.insert(format!("{name} {version}"));
+    }
+    for (package, parent, feature) in NEVER_BUILT {
+        // `-i parent` prints `parent` first, with the features the graph turns on for it.
+        let lines = tree_lines(selection, &["--invert", parent], "{p} [{f}]");
+        let first = lines.as_ref().and_then(|lines| lines.first());
+        let features = first
+            .and_then(|line| line.rsplit_once(" ["))
+            .map(|(_, f)| f);
+        let on = features.is_some_and(|f| f.trim_end_matches(']').split(',').any(|f| f == feature));
+        if !on {
+            found.retain(|p| !p.starts_with(&format!("{package} ")));
+        }
+    }
+    found
+}
+
+/// `(package, parent, feature)`: `--target all` takes every `cfg` as true, also `cfg(any())`,
+/// which no platform has. zerocopy pins zerocopy-derive's version with a
+/// `[target.'cfg(any())'.dependencies]` entry, so zerocopy-derive is built only when zerocopy's
+/// `derive` feature is on; `cargo_tree` leaves it out only while that feature is off (cargo-about
+/// leaves it out as well).
+const NEVER_BUILT: [(&str, &str, &str); 1] = [("zerocopy-derive", "zerocopy", "derive")];
+
+/// The non-blank lines of `cargo tree --edges normal,build --target all --prefix none` for
+/// `selection`, or `None` when cargo tree fails (for `--invert`: the package is not in the graph).
+fn tree_lines(selection: &[&str], more: &[&str], format: &str) -> Option<Vec<String>> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let out = std::process::Command::new(cargo)
+        .args(["tree", "--locked", "--offline", "--edges", "normal,build"])
+        .args(["--target", "all", "--prefix", "none", "--format", format])
+        .args(selection)
+        .args(more)
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+        .output()
+        .expect("cargo tree did not start");
+    if !out.status.success() {
+        eprintln!("cargo tree: {}", String::from_utf8_lossy(&out.stderr));
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    Some(
+        stdout
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
+/// `name version` of every row of the package table in THIRD_PARTY_LICENSES.md.
+fn noticed_packages(notices: &str) -> Vec<String> {
+    let table = notices
+        .lines()
+        .skip_while(|line| *line != "## Packages")
+        .take_while(|line| !line.starts_with("## License texts"))
+        .filter(|line| line.starts_with("| ") && !line.starts_with("| Package |"))
+        .filter(|line| !line.starts_with("| ---"));
+    table
+        .map(|line| {
+            let cells: Vec<_> = line.split(" | ").collect();
+            format!("{} {}", cells[0].trim_start_matches("| "), cells[1])
+        })
+        .collect()
+}
+
+/// `shipped` is what the two binaries are built with (`cargo_tree` of `-p cosmea -p barycenter`),
+/// `workspace` what the generator lists (`cargo_tree` of `--workspace`, as `cargo about
+/// generate --workspace` reads it). The workspace graph is a superset of each binary's: it adds
+/// the store's default `sqlite` feature (rusqlite, libsqlite3-sys and their dependencies), which
+/// `barycenter` turns off (`board-store` with `default-features = false, features = ["pg"]`).
+/// So the file must hold every shipped package (the check that matters: no built-in package
+/// without its notice) and otherwise equal the workspace graph (no stale row, nothing the
+/// generator would add).
+fn notices_problems(
+    shipped: &BTreeSet<String>,
+    workspace: &BTreeSet<String>,
+    notices: &str,
+) -> Vec<String> {
+    let rows = noticed_packages(notices);
+    let noticed: BTreeSet<_> = rows.iter().cloned().collect();
+    let mut problems = Vec::new();
+    if noticed.len() != rows.len() {
+        problems.push("THIRD_PARTY_LICENSES.md lists a package twice".to_string());
+    }
+    let mut report = |what: &str, packages: Vec<&String>| {
+        if !packages.is_empty() {
+            let names: Vec<_> = packages.iter().map(|p| p.as_str()).collect();
+            problems.push(format!("{what}: {}: {REGENERATE}", names.join(", ")));
+        }
+    };
+    report(
+        "built into cosmea or barycenter but not in THIRD_PARTY_LICENSES.md",
+        shipped.difference(&noticed).collect(),
+    );
+    report(
+        "in the workspace dependency graph but not in THIRD_PARTY_LICENSES.md",
+        workspace
+            .difference(&noticed)
+            .filter(|p| !shipped.contains(*p))
+            .collect(),
+    );
+    report(
+        "in THIRD_PARTY_LICENSES.md but not in the workspace dependency graph",
+        noticed.difference(workspace).collect(),
+    );
+    problems
+}
+
+#[test]
+fn the_third_party_notices_match_the_dependency_graph() {
+    let notices = read("THIRD_PARTY_LICENSES.md");
+    assert!(
+        noticed_packages(&notices).len() > 200,
+        "the package table was not found"
+    );
+    let shipped = cargo_tree(&["-p", "cosmea", "-p", "barycenter"]);
+    let workspace = cargo_tree(&["--workspace"]);
+    assert!(shipped.len() > 200 && shipped.is_subset(&workspace));
+    none(notices_problems(&shipped, &workspace, &notices));
+}
+
+#[test]
+fn the_notices_check_bites() {
+    let shipped = cargo_tree(&["-p", "cosmea", "-p", "barycenter"]);
+    let workspace = cargo_tree(&["--workspace"]);
+    let notices = read("THIRD_PARTY_LICENSES.md");
+    let first = noticed_packages(&notices).remove(0);
+    let (name, version) = first.split_once(' ').unwrap();
+    let row = format!("| {name} | {version} |");
+    let changed = [
+        // A bumped package, a dropped row, a row left over from an older Cargo.lock.
+        notices.replacen(&row, &format!("| {name} | 0.0.0-old |"), 1),
+        notices.replacen(&row, "| gone |", 1),
+        notices.replacen(
+            "## License texts",
+            "| stale | 9.9.9 | MIT |\n\n## License texts",
+            1,
+        ),
+    ];
+    for text in changed {
+        assert!(!notices_problems(&shipped, &workspace, &text).is_empty());
+    }
+    // A package that a feature or a moved dev-dependency newly builds in.
+    let mut more = shipped.clone();
+    more.insert("new 1.0.0".to_string());
+    let problems = notices_problems(&more, &workspace, &notices);
+    assert!(problems
+        .iter()
+        .any(|p| p.contains("new 1.0.0") && p.contains(REGENERATE)));
+}
+
+#[test]
+fn the_file_list_bites() {
+    let names = strings(&WORKFLOWS);
+    none(workflow_files_problems(&names));
+    assert!(!workflow_files_problems(&names[..2]).is_empty());
+    let more = [names, strings(&["publish.yml"])].concat();
+    assert!(!workflow_files_problems(&more).is_empty());
+}

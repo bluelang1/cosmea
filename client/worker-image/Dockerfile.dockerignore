@@ -1,0 +1,12 @@
+# The worker image's build context (BuildKit reads this file instead of the root .dockerignore
+# when building client/worker-image/Dockerfile). Allow-list: only what the `cosmea` build stage
+# copies.
+*
+!Cargo.toml
+!Cargo.lock
+!store/Cargo.toml
+!server/Cargo.toml
+!client/Cargo.toml
+!client/src
+!client/rules
+!skill/cosmea

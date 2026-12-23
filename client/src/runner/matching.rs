@@ -1,0 +1,1441 @@
+//! Which open tasks this runner would take: one pure function, [`decide`], over a task as the
+//! board shows it ([`TaskView`]) and what this computer serves ([`Serves`]).
+//!
+//! Conditions, checked in this order (the first that fails is the reason):
+//! 1. the task is `open`;
+//! 2. it waits on no dependency;
+//! 3. **[`OWN_TASKS_ONLY`]**: it was issued by this runner's own account, unless the runner
+//!    accepts other accounts' tasks (stage M4j C-W1, [`Foreign`] from `[accept]`, the plan
+//!    kind and the platform). The default accepts none. A task with no issuer is never
+//!    another account's to take. Another account's task is then checked by
+//!    [`decide_foreign`] after the type and product: its scope is `any`; `secrets` never;
+//!    `read` only with workspace `none`; `code` only in write-only mode (workspace `bundle`,
+//!    `baseReady`), and only once [`BUNDLE_JOBS_BUILT`]; a company-only runner only when the
+//!    board says `sameCompany`;
+//! 4. its type is one this runner takes;
+//! 5. its product (when it names one) is offered here and not at a usage limit; a task without
+//!    a product takes any offered product;
+//! 6. its workspace (stage M3i): `local` (or none given): its repository is on this computer (a
+//!    task that names no repository is not taken). `git`: its repository is **exactly** the URL
+//!    of a `[[remote]]` entry of the settings after the runner's own check of the value
+//!    ([`super::remote::check_git_remote`]), its base ref (if any) is well formed, and git here
+//!    is new enough; a local checkout of the same repository is never used for it. `none`
+//!    (stage M3k): taken unless the settings turn it off (`none_workspace = false`); it names
+//!    no repository (one that does is refused) and is worked in an empty private directory
+//!    with no shell. Anything else: not taken.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use serde_json::Value;
+
+use super::settings::Repo;
+
+/// The safety rule's name, as it appears in reasons.
+pub const OWN_TASKS_ONLY: &str = "own-tasks-only";
+
+/// Stage M4j C-W1: whether the runner can execute a `bundle` (write-only) job. Flipped to
+/// true by step C-W4 (`job.rs` runs the job: `prepare_bundle`, `finish_bundle`). While false,
+/// another account's `code` task is skipped ("write-only jobs are not built yet") and presence
+/// declares neither `writeOnly` nor the class `code`.
+pub const BUNDLE_JOBS_BUILT: bool = true;
+
+/// A task as the board answers it (only what matching reads).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskView {
+    pub team: String,
+    pub seq: i64,
+    pub state: String,
+    /// Open but waiting on dependencies (`waiting`, `waitingOn`).
+    pub waiting_on: Vec<i64>,
+    pub waiting: bool,
+    pub kind: String,
+    pub product: Option<String>,
+    pub repository: Option<String>,
+    /// The issuing account's uid.
+    pub issuer: Option<String>,
+    /// Stage M3i: `local`, `git`, `none` or anything the board sent (None: absent, `local`).
+    pub workspace: Option<String>,
+    pub base_ref: Option<String>,
+    /// Stage M4a: `own` or `any` (None: absent, `own`).
+    pub scope: Option<String>,
+    /// Stage M4a: `read`, `code` or `secrets` (None: absent, `code`).
+    pub capability: Option<String>,
+    /// Stage M4j S-W1: a `bundle` task's base is stored (false when absent).
+    pub base_ready: bool,
+    /// Stage M4j S-W2: another account's task is of the same company (None: not said).
+    pub same_company: Option<bool>,
+    /// Stage M4l C-R3 part A: the task's `needsReview` (None: not said). Another account's
+    /// bundle task without review is refused at the claim (`review_required`).
+    pub needs_review: Option<bool>,
+}
+
+/// Stage M4l C-R3 part A: why another account's bundle task without review is skipped (the
+/// server refuses its claim with `review_required`).
+pub const NO_REVIEW_SKIP: &str =
+    "a bundle task without review (the server refuses other accounts' claims until its issuer sets review)";
+
+impl TaskView {
+    /// From a task object of the board API (`tasks[]` or `task`). None when it has no number.
+    pub fn from_json(team: &str, t: &Value) -> Option<TaskView> {
+        let s = |k: &str| t.get(k).and_then(Value::as_str).map(String::from);
+        Some(TaskView {
+            team: team.to_string(),
+            seq: t.get("seq")?.as_i64()?,
+            state: s("state").unwrap_or_default(),
+            waiting_on: t
+                .get("waitingOn")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_i64).take(64).collect())
+                .unwrap_or_default(),
+            waiting: t.get("waiting").and_then(Value::as_bool).unwrap_or(false),
+            kind: s("type").unwrap_or_else(|| "other".into()),
+            product: s("product").filter(|p| !p.is_empty()),
+            repository: s("repository").filter(|r| !r.is_empty()),
+            issuer: s("issuer"),
+            workspace: s("workspace").filter(|w| !w.is_empty()),
+            base_ref: s("baseRef").filter(|b| !b.is_empty()),
+            scope: s("scope").filter(|v| !v.is_empty()),
+            capability: s("capability").filter(|v| !v.is_empty()),
+            base_ready: t.get("baseReady").and_then(Value::as_bool).unwrap_or(false),
+            same_company: t.get("sameCompany").and_then(Value::as_bool),
+            needs_review: t.get("needsReview").and_then(Value::as_bool),
+        })
+    }
+}
+
+/// What this runner serves now.
+#[derive(Debug, Clone)]
+pub struct Serves {
+    /// This runner's account uid.
+    pub account: String,
+    pub types: BTreeSet<String>,
+    pub products: BTreeSet<String>,
+    /// Products at a usage limit now.
+    pub limited: BTreeSet<String>,
+    pub repositories: Vec<Repo>,
+    /// Stage M3i: the remotes `git` tasks may name, and whether git here serves them at all
+    /// (new enough: [`super::remote::MIN_GIT`]).
+    pub remotes: Vec<super::remote::RemoteEntry>,
+    pub git_ok: bool,
+    /// Stage M3k: tasks whose workspace is `none` are taken (`none_workspace`).
+    pub none_ok: bool,
+}
+
+/// Why a task is not taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Skip {
+    NotOpen(String),
+    WaitingOn(Vec<i64>),
+    /// [`OWN_TASKS_ONLY`].
+    NotOwnTask,
+    TypeNotServed(String),
+    ProductNotServed(String),
+    ProductLimited(String),
+    NoProductAvailable,
+    NoRepositoryNamed,
+    RepositoryNotHere(String),
+    /// Stage M3i: a `git` task whose repository fails the runner's own check.
+    RemoteRefused(String),
+    /// A `git` task whose remote is not in the settings' allowlist (exact URL).
+    RemoteNotAllowed(String),
+    /// The remote's entry names products and none of them is available.
+    ProductNotForRemote(String),
+    BadBaseRef(String),
+    /// git on this computer is older than [`super::remote::MIN_GIT`].
+    GitTooOld,
+    /// A workspace kind this runner does not know, or `none` turned off (stage M3k).
+    WorkspaceNotServed(String),
+    /// Stage M3k: a `none` task that names a repository (the board refuses that; checked
+    /// again here).
+    NoneWithRepository,
+    /// Stage M4j C-W1: another account's task, and this runner takes none now for a reason
+    /// other than its settings (plan kind, platform, server): the reason.
+    ForeignRefused(String),
+    /// Stage M4j C-W1: another account's task that this runner's rules do not take: why.
+    Foreign(String),
+}
+
+/// A value from the board for a local log line: at most 80 characters, escaped.
+fn shown(v: &str) -> String {
+    let s: String = v.chars().take(80).collect();
+    format!("{:?}{}", s, if v.chars().count() > 80 { "…" } else { "" })
+}
+
+impl std::fmt::Display for Skip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Skip::NotOpen(s) => write!(f, "it is {s}, not open"),
+            Skip::WaitingOn(n) => write!(
+                f,
+                "it waits on {}",
+                n.iter()
+                    .map(|n| format!("#{n}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Skip::NotOwnTask => write!(
+                f,
+                "{OWN_TASKS_ONLY}: another account issued it and this runner takes no other account's tasks ([accept] scope = \"own\")"
+            ),
+            Skip::ForeignRefused(why) => {
+                write!(f, "{OWN_TASKS_ONLY}: another account issued it: {why}")
+            }
+            Skip::Foreign(why) => write!(f, "another account issued it: {why}"),
+            Skip::TypeNotServed(t) => write!(f, "type {t} is not served here"),
+            Skip::ProductNotServed(p) => write!(f, "product {p} is not offered here"),
+            Skip::ProductLimited(p) => write!(f, "product {p} is at its usage limit"),
+            Skip::NoProductAvailable => write!(f, "no product is available here"),
+            Skip::NoRepositoryNamed => write!(
+                f,
+                "it names no repository (M2 works only in a repository on this computer)"
+            ),
+            Skip::RepositoryNotHere(r) => write!(f, "repository {r} is not on this computer"),
+            Skip::RemoteRefused(r) => write!(f, "a git workspace whose remote is refused here: {r}"),
+            Skip::RemoteNotAllowed(r) => write!(
+                f,
+                "a git workspace for {r}, which is not a [[remote]] of this runner's settings (exact URL)"
+            ),
+            Skip::ProductNotForRemote(r) => {
+                write!(f, "no product the [[remote]] entry {r} allows is available")
+            }
+            Skip::BadBaseRef(e) => write!(f, "its base ref is refused: {e}"),
+            Skip::GitTooOld => write!(
+                f,
+                "git on this computer is older than {}.{} (needed for git workspaces)",
+                super::remote::MIN_GIT.0,
+                super::remote::MIN_GIT.1
+            ),
+            Skip::WorkspaceNotServed(w) => write!(f, "workspace {w} is not served here"),
+            Skip::NoneWithRepository => {
+                write!(f, "a none workspace that names a repository is refused")
+            }
+        }
+    }
+}
+
+/// A task this runner would take, and with what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Take {
+    pub product: String,
+    pub repository: String,
+    pub path: PathBuf,
+    /// The repository's permission entry from the settings (stage M2c).
+    pub policy: super::profile::Policy,
+    /// Stage M3i: a `git` workspace (the allowlist entry and the checked base ref); None: a
+    /// worktree of the local checkout at `path`. With a remote, `path` is empty until the run
+    /// sets it to the mirror.
+    pub remote: Option<GitTake>,
+    /// Stage M3k: the task's workspace kind (`none`: no repository, `path` and `repository`
+    /// are empty, `policy` is the empty one: no shell).
+    pub workspace: Workspace,
+    /// Stage M4j C-W1: another account issued it (never a `[[remote]]`, never an approval).
+    pub foreign: bool,
+}
+
+/// The workspace a taken task is worked in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Workspace {
+    /// A worktree of a repository checkout on this computer (`local` or absent).
+    Local,
+    /// A worktree of the runner's mirror of an allowlisted remote (stage M3i).
+    Git,
+    /// Stage M3k: an empty private directory; no repository, no shell, the result is text.
+    None,
+    /// Stage M4j C-W1: another account's code task in write-only mode: its base comes as a
+    /// bundle from the board, the result goes back as one. Run by step C-W4; never taken
+    /// while [`BUNDLE_JOBS_BUILT`] is false.
+    Bundle,
+}
+
+impl Workspace {
+    /// The board's word for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Workspace::Local => "local",
+            Workspace::Git => "git",
+            Workspace::None => "none",
+            Workspace::Bundle => "bundle",
+        }
+    }
+}
+
+/// What a `git` task is worked from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitTake {
+    pub entry: super::remote::RemoteEntry,
+    pub base_ref: Option<String>,
+}
+
+impl Take {
+    /// The one-line reason (no board text: product and repository are checked names).
+    pub fn reason(&self, kind: &str) -> String {
+        let by = if self.foreign {
+            "issued by another account"
+        } else {
+            "issued by this account"
+        };
+        match self.workspace {
+            Workspace::None => format!(
+                "{kind} task, product {}, workspace none: an empty private directory, no shell ({by})",
+                self.product
+            ),
+            Workspace::Bundle => format!(
+                "{kind} task, product {}, workspace bundle: write-only, no shell ({by})",
+                self.product
+            ),
+            _ => format!(
+                "{kind} task, product {}, repository {} ({by})",
+                self.product, self.repository
+            ),
+        }
+    }
+}
+
+pub type Decision = Result<Take, Skip>;
+
+/// A repository name or remote reduced for comparison: no scheme, no user, no `.git`, no
+/// trailing slash, scp-like `host:path` as `host/path`, lower case.
+/// `https://Git.Example.com/Org/Repo.git` and `git@git.example.com:org/repo` are the same.
+pub fn normalize_repository(r: &str) -> String {
+    let r = r.trim();
+    let (rest, had_scheme) = match r.split_once("://") {
+        Some((_, after)) => (after, true),
+        None => (r, false),
+    };
+    // Drop a user part before the host.
+    let rest = match rest.split_once('/') {
+        Some((head, tail)) => {
+            let head = head.rsplit_once('@').map(|(_, h)| h).unwrap_or(head);
+            format!("{head}/{tail}")
+        }
+        None => rest
+            .rsplit_once('@')
+            .map(|(_, h)| h)
+            .unwrap_or(rest)
+            .to_string(),
+    };
+    // scp-like `host:org/repo` (no scheme, a colon before the first slash).
+    let rest = if !had_scheme {
+        match rest.split_once(':') {
+            Some((host, path)) if !host.contains('/') => format!("{host}/{path}"),
+            _ => rest,
+        }
+    } else {
+        rest
+    };
+    let rest = rest.trim_end_matches('/');
+    let rest = rest.strip_suffix(".git").unwrap_or(rest);
+    rest.trim_end_matches('/').to_ascii_lowercase()
+}
+
+/// Whether `task` is one this runner would take, accepting no other account's tasks (see the
+/// module notes for the order).
+pub fn decide(task: &TaskView, s: &Serves) -> Decision {
+    decide_with(task, s, &Foreign::default(), BUNDLE_JOBS_BUILT)
+}
+
+/// Whether `task` is one this runner would take with `foreign` accepted (stage M4j C-W1);
+/// `bundle_jobs_built` is [`BUNDLE_JOBS_BUILT`] (a parameter so tests try both values).
+pub fn decide_with(
+    task: &TaskView,
+    s: &Serves,
+    foreign: &Foreign,
+    bundle_jobs_built: bool,
+) -> Decision {
+    if task.state != "open" {
+        return Err(Skip::NotOpen(task.state.clone()));
+    }
+    if task.waiting || !task.waiting_on.is_empty() {
+        return Err(Skip::WaitingOn(task.waiting_on.clone()));
+    }
+    let own = task.issuer.as_deref() == Some(s.account.as_str());
+    if !own {
+        // A task with no issuer is nobody's to take but its own account's runners.
+        if task.issuer.is_none() || !foreign.any() {
+            return Err(match &foreign.refused {
+                Some(why) if task.issuer.is_some() => Skip::ForeignRefused(why.clone()),
+                _ => Skip::NotOwnTask,
+            });
+        }
+    }
+    if !s.types.contains(&task.kind) {
+        return Err(Skip::TypeNotServed(task.kind.clone()));
+    }
+    let product = match &task.product {
+        Some(p) if !s.products.contains(p) => return Err(Skip::ProductNotServed(p.clone())),
+        Some(p) if s.limited.contains(p) => return Err(Skip::ProductLimited(p.clone())),
+        Some(p) => p.clone(),
+        None => s
+            .products
+            .iter()
+            .find(|p| !s.limited.contains(*p))
+            .cloned()
+            .ok_or(Skip::NoProductAvailable)?,
+    };
+    if !own {
+        return decide_foreign(task, product, foreign, bundle_jobs_built);
+    }
+    match task.workspace.as_deref() {
+        None | Some("local") => {}
+        Some("git") => return decide_git(task, s, product),
+        Some("none") if s.none_ok => return decide_none(task, product),
+        Some("none") => {
+            return Err(Skip::WorkspaceNotServed(format!(
+                "{} (turned off: none_workspace = false)",
+                shown("none")
+            )))
+        }
+        Some(w) => return Err(Skip::WorkspaceNotServed(shown(w))),
+    }
+    let Some(wanted) = &task.repository else {
+        return Err(Skip::NoRepositoryNamed);
+    };
+    let key = normalize_repository(wanted);
+    let repo = s
+        .repositories
+        .iter()
+        .filter(|r| r.available)
+        .find(|r| r.names.iter().any(|n| normalize_repository(n) == key))
+        .ok_or_else(|| Skip::RepositoryNotHere(wanted.clone()))?;
+    Ok(Take {
+        product,
+        repository: wanted.clone(),
+        path: repo.path.clone(),
+        policy: repo.policy.clone(),
+        remote: None,
+        workspace: Workspace::Local,
+        foreign: false,
+    })
+}
+
+/// Stage M4j C-W1: what this runner takes from other accounts now. The default takes nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Foreign {
+    /// Another account's `read` task with workspace `none`.
+    pub read: bool,
+    /// Another account's `code` task in write-only mode (workspace `bundle`).
+    pub code: bool,
+    /// Only tasks the board marks `sameCompany` (presence `accepts.companyOnly`).
+    pub company_only: bool,
+    /// Why nothing is taken although the settings opt in (plan kind, platform, server).
+    pub refused: Option<String>,
+    /// What the settings ask for and is not taken, with why (status only).
+    pub notes: Vec<String>,
+    /// The caps sent with `accepts` (the server enforces them).
+    pub daily_max_tokens: Option<i64>,
+    pub daily_max_cost_micros: Option<i64>,
+}
+
+impl Foreign {
+    /// Takes any other account's task at all.
+    pub fn any(&self) -> bool {
+        self.read || self.code
+    }
+}
+
+/// Stage M4j C-W1: what is taken from other accounts, from `[accept]`, the plan kind (None:
+/// not read), whether the server knows the company fields
+/// ([`super::presence::SERVER_HAS_COMPANY_FIELDS`]), [`BUNDLE_JOBS_BUILT`] and the platform.
+/// Pure.
+pub fn foreign_policy(
+    a: &super::settings::Accept,
+    plan: Option<super::plan::PlanKind>,
+    server_has_company: bool,
+    bundle_jobs_built: bool,
+    windows: bool,
+) -> Foreign {
+    use super::plan::PlanKind;
+    if !a.any {
+        return Foreign::default();
+    }
+    let refused = |why: &str| Foreign {
+        refused: Some(why.to_string()),
+        ..Foreign::default()
+    };
+    if windows {
+        return refused("other accounts' tasks are not taken on Windows (not verified there)");
+    }
+    let consumer = plan.unwrap_or(PlanKind::Consumer) == PlanKind::Consumer;
+    if consumer && !a.same_company {
+        return refused(
+            "consumer plan: other accounts' tasks refused (an API key, cloud credentials or a Team/Enterprise plan may take them; see [accept] same_company)",
+        );
+    }
+    if a.same_company && !server_has_company {
+        return refused(
+            "same_company: the server cannot offer same-company tasks only yet, so other accounts' tasks are refused",
+        );
+    }
+    let mut notes = Vec::new();
+    if a.code && !bundle_jobs_built {
+        notes.push("class code: write-only jobs are not built yet".to_string());
+    } else if a.code && a.container {
+        // Stage M4k C-W4 review item 3: neither taken nor declared (a claim would only be
+        // released again).
+        notes.push(CONTAINER_NO_CODE.to_string());
+    }
+    let f = Foreign {
+        read: a.read,
+        code: a.code && bundle_jobs_built && !a.container,
+        company_only: a.same_company,
+        refused: None,
+        notes,
+        daily_max_tokens: a.daily_max_tokens,
+        daily_max_cost_micros: a.daily_max_cost_micros,
+    };
+    if !f.any() {
+        let why = if bundle_jobs_built && a.container {
+            CONTAINER_NO_CODE
+        } else {
+            "write-only jobs are not built yet (class code)"
+        };
+        return Foreign {
+            refused: Some(why.into()),
+            ..f
+        };
+    }
+    f
+}
+
+/// Stage M4k C-W4 review item 3: why a container runner takes no other account's code task.
+pub const CONTAINER_NO_CODE: &str =
+    "class code: write-only jobs do not run in a container ([isolation] mode = \"container\")";
+
+/// Stage M4j C-W1: another account's task, after its type and product matched: its scope,
+/// class, workspace and (company-only) the board's `sameCompany` mark. The result is never
+/// pushed to a `[[remote]]` (`remote` is None) and the issuer is marked as another account.
+pub fn decide_foreign(
+    task: &TaskView,
+    product: String,
+    foreign: &Foreign,
+    bundle_jobs_built: bool,
+) -> Decision {
+    let skip = |why: String| Err(Skip::Foreign(why));
+    if task.scope.as_deref().unwrap_or("own") != "any" {
+        return skip(format!(
+            "its scope is {} (only its issuer's runners take it)",
+            shown(task.scope.as_deref().unwrap_or("own"))
+        ));
+    }
+    if foreign.company_only && task.same_company != Some(true) {
+        return skip(match task.same_company {
+            Some(false) => "not the same company (this runner takes same-company tasks only)".into(),
+            _ => "the board did not mark it as the same company (this runner takes same-company tasks only)".into(),
+        });
+    }
+    let workspace = task.workspace.as_deref().unwrap_or("local");
+    match task.capability.as_deref().unwrap_or("code") {
+        "secrets" => skip("class secrets is never taken for another account".into()),
+        "read" if !foreign.read => {
+            skip("class read is not accepted here ([accept] classes)".into())
+        }
+        "read" if workspace == "none" => {
+            decide_none(task, product).map(|t| Take { foreign: true, ..t })
+        }
+        "read" => skip(format!(
+            "its class is read: taken only with workspace none, not {}",
+            shown(workspace)
+        )),
+        "code" if !bundle_jobs_built => skip("write-only jobs are not built yet".into()),
+        "code" if !foreign.code => {
+            skip("class code is not accepted here ([accept] classes)".into())
+        }
+        "code" if workspace != "bundle" => skip(format!(
+            "its class is code: taken only in write-only mode (workspace bundle), not {}",
+            shown(workspace)
+        )),
+        "code" if !task.base_ready => {
+            skip("its base is not stored on the board yet (baseReady false)".into())
+        }
+        "code" if task.needs_review == Some(false) => skip(NO_REVIEW_SKIP.into()),
+        "code" => Ok(Take {
+            product,
+            repository: String::new(),
+            path: PathBuf::new(),
+            policy: super::profile::Policy::default(),
+            remote: None,
+            workspace: Workspace::Bundle,
+            foreign: true,
+        }),
+        c => skip(format!("class {} is not known here", shown(c))),
+    }
+}
+
+/// Stage M3k: a `none` task: no repository, no path, the empty permission entry (no commands,
+/// no network, nothing more readable): the profile has no shell.
+fn decide_none(task: &TaskView, product: String) -> Decision {
+    if task.repository.is_some() || task.base_ref.is_some() {
+        return Err(Skip::NoneWithRepository);
+    }
+    Ok(Take {
+        product,
+        repository: String::new(),
+        path: PathBuf::new(),
+        policy: super::profile::Policy::default(),
+        remote: None,
+        workspace: Workspace::None,
+        foreign: false,
+    })
+}
+
+/// A `git` task: the remote checked again here (the board's check is a first line only), then
+/// matched with the allowlist by exact string; never a local checkout.
+fn decide_git(task: &TaskView, s: &Serves, product: String) -> Decision {
+    let Some(wanted) = &task.repository else {
+        return Err(Skip::NoRepositoryNamed);
+    };
+    if !s.git_ok {
+        return Err(Skip::GitTooOld);
+    }
+    let url = super::remote::check_git_remote(wanted)
+        .map_err(|e| Skip::RemoteRefused(format!("{}: {e}", shown(wanted))))?;
+    let entry = s
+        .remotes
+        .iter()
+        .find(|e| e.url == url)
+        .ok_or_else(|| Skip::RemoteNotAllowed(shown(wanted)))?;
+    // The entry's own rule again (internal hosts need `allow_internal`).
+    super::remote::check_entry_url(&entry.url, entry.allow_internal)
+        .map_err(|e| Skip::RemoteRefused(format!("{}: {e}", shown(wanted))))?;
+    let product = if entry.products.is_empty() || entry.products.contains(&product) {
+        product
+    } else if task.product.is_some() {
+        return Err(Skip::ProductNotForRemote(entry.url.clone()));
+    } else {
+        entry
+            .products
+            .iter()
+            .find(|p| s.products.contains(*p) && !s.limited.contains(*p))
+            .cloned()
+            .ok_or_else(|| Skip::ProductNotForRemote(entry.url.clone()))?
+    };
+    let base_ref = match &task.base_ref {
+        None => None,
+        Some(b) => {
+            super::remote::base_refspec(Some(b))
+                .map_err(|e| Skip::BadBaseRef(format!("{}: {e}", shown(b))))?;
+            Some(b.clone())
+        }
+    };
+    Ok(Take {
+        product,
+        repository: entry.url.clone(),
+        path: PathBuf::new(),
+        policy: entry.policy.clone(),
+        remote: Some(GitTake {
+            entry: entry.clone(),
+            base_ref,
+        }),
+        workspace: Workspace::Git,
+        foreign: false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ME: &str = "0190aaaa-0000-7000-8000-000000000001";
+    const OTHER: &str = "0190bbbb-0000-7000-8000-000000000002";
+
+    fn serves() -> Serves {
+        Serves {
+            account: ME.into(),
+            types: ["implement".to_string(), "test".to_string()].into(),
+            products: ["claude".to_string(), "codex".to_string()].into(),
+            limited: BTreeSet::new(),
+            repositories: vec![
+                Repo {
+                    names: vec![
+                        "example-repo".into(),
+                        "https://git.example.com/example-org/example-repo.git".into(),
+                    ],
+                    path: "/src/example-repo".into(),
+                    available: true,
+                    policy: Default::default(),
+                },
+                Repo {
+                    names: vec!["gone".into()],
+                    path: "/src/gone".into(),
+                    available: false,
+                    policy: Default::default(),
+                },
+            ],
+            remotes: vec![super::super::remote::RemoteEntry {
+                url: REMOTE.into(),
+                name: None,
+                push: true,
+                products: BTreeSet::new(),
+                allow_internal: false,
+                policy: Default::default(),
+                bundle: false,
+                bundle_refs: None,
+                check: None,
+                scans: true,
+                test_path: None,
+            }],
+            git_ok: true,
+            // Stage M3k: off here, so the M3i table's `none` stays refused; the M3k test
+            // turns it on.
+            none_ok: false,
+        }
+    }
+
+    const REMOTE: &str = "https://git.example.com/example-org/example-repo.git";
+
+    fn git_task(repo: &str) -> TaskView {
+        TaskView {
+            workspace: Some("git".into()),
+            repository: Some(repo.into()),
+            ..task()
+        }
+    }
+
+    #[test]
+    fn a_git_task_is_taken_only_for_an_allowlisted_remote_never_from_a_local_checkout() {
+        let s = serves();
+        // The same repository is a local checkout here too: the git task still gets the mirror.
+        let t = decide(&git_task(REMOTE), &s).unwrap();
+        assert_eq!(t.path, PathBuf::new());
+        let g = t.remote.unwrap();
+        assert_eq!(g.entry.url, REMOTE);
+        assert_eq!(g.base_ref, None);
+        assert_eq!(t.repository, REMOTE);
+        let mut bt = git_task(REMOTE);
+        bt.base_ref = Some("release/1.0".into());
+        assert_eq!(
+            decide(&bt, &s).unwrap().remote.unwrap().base_ref.as_deref(),
+            Some("release/1.0")
+        );
+        // Other spellings of the same remote, short names and local paths: not allowlisted.
+        for r in [
+            "https://Git.Example.com/example-org/example-repo.git",
+            "https://git.example.com/example-org/example-repo",
+            "git@git.example.com:example-org/example-repo.git",
+            "example-repo",
+        ] {
+            let d = decide(&git_task(r), &s);
+            assert!(
+                matches!(
+                    d,
+                    Err(Skip::RemoteNotAllowed(_)) | Err(Skip::RemoteRefused(_))
+                ),
+                "{r}: {d:?}"
+            );
+        }
+        // Local and absent workspaces keep matching the checkout.
+        let mut lt = task();
+        lt.workspace = Some("local".into());
+        assert_eq!(decide(&lt, &s).unwrap().remote, None);
+        // `none` and unknown kinds are not taken; git too old: none taken.
+        for w in ["none", "GIT", "s3"] {
+            let mut t = git_task(REMOTE);
+            t.workspace = Some(w.into());
+            assert!(
+                matches!(decide(&t, &s), Err(Skip::WorkspaceNotServed(_))),
+                "{w}"
+            );
+        }
+        let mut old = serves();
+        old.git_ok = false;
+        assert_eq!(decide(&git_task(REMOTE), &old), Err(Skip::GitTooOld));
+        let mut nr = git_task(REMOTE);
+        nr.repository = None;
+        assert_eq!(decide(&nr, &s), Err(Skip::NoRepositoryNamed));
+    }
+
+    #[test]
+    fn a_none_task_is_taken_without_a_repository_unless_turned_off() {
+        let mut s = serves();
+        s.none_ok = true;
+        s.types.insert("research".into());
+        let mut t = task();
+        t.kind = "research".into();
+        t.repository = None;
+        t.workspace = Some("none".into());
+        let take = decide(&t, &s).unwrap();
+        assert_eq!(take.workspace, Workspace::None);
+        assert_eq!(take.remote, None);
+        assert!(take.repository.is_empty() && take.path.as_os_str().is_empty());
+        assert_eq!(take.policy, Default::default(), "no commands: no shell");
+        assert!(take.reason("research").contains("workspace none"));
+        // Nothing else of the order changes: own tasks only, types, products.
+        let mut other = t.clone();
+        other.issuer = Some(OTHER.into());
+        assert_eq!(decide(&other, &s), Err(Skip::NotOwnTask));
+        let mut ty = t.clone();
+        ty.kind = "ops".into();
+        assert!(matches!(decide(&ty, &s), Err(Skip::TypeNotServed(_))));
+        // A `none` task naming a repository or a base ref is refused (the board does too).
+        let mut r = t.clone();
+        r.repository = Some("example-repo".into());
+        assert_eq!(decide(&r, &s), Err(Skip::NoneWithRepository));
+        let mut b = t.clone();
+        b.base_ref = Some("main".into());
+        assert_eq!(decide(&b, &s), Err(Skip::NoneWithRepository));
+        // Not git: a computer whose git is too old still takes it.
+        s.git_ok = false;
+        assert!(decide(&t, &s).is_ok());
+        // Turned off: not taken, and the reason says so.
+        s.none_ok = false;
+        let d = decide(&t, &s);
+        assert!(matches!(d, Err(Skip::WorkspaceNotServed(_))), "{d:?}");
+        assert!(d
+            .unwrap_err()
+            .to_string()
+            .contains("none_workspace = false"));
+        // The other kinds are unchanged.
+        let mut lt = task();
+        lt.workspace = None;
+        assert_eq!(decide(&lt, &s).unwrap().workspace, Workspace::Local);
+    }
+
+    #[test]
+    fn hostile_board_values_are_refused_before_any_lookup() {
+        let mut s = serves();
+        // Even an allowlist that (wrongly) held these never lets them reach git.
+        let hostile = [
+            "--upload-pack=touch /tmp/x",
+            "-oProxyCommand=x",
+            "ext::sh -c x",
+            "fd::3",
+            "file:///etc",
+            "/etc/passwd",
+            "../other",
+            "https://h.example/r?x=1",
+            "ssh://-oProxyCommand=x/repo",
+        ];
+        for h in hostile {
+            s.remotes.push(super::super::remote::RemoteEntry {
+                url: h.into(),
+                ..s.remotes[0].clone()
+            });
+        }
+        for h in hostile {
+            assert!(
+                matches!(decide(&git_task(h), &s), Err(Skip::RemoteRefused(_))),
+                "{h}"
+            );
+        }
+        // Internal hosts in an entry without allow_internal: refused at the match as well.
+        for h in [
+            "https://localhost/o/r.git",
+            "https://127.0.0.1/o/r.git",
+            "https://0x7f.1/o/r.git",
+            "https://2130706433/o/r.git",
+            "https://[::1]/o/r.git",
+            "https://169.254.169.254/o/r.git",
+            "https://metadata.google.internal/o/r.git",
+        ] {
+            s.remotes.push(super::super::remote::RemoteEntry {
+                url: h.into(),
+                ..s.remotes[0].clone()
+            });
+            assert!(
+                matches!(decide(&git_task(h), &s), Err(Skip::RemoteRefused(_))),
+                "{h}"
+            );
+        }
+        for b in [
+            "-x",
+            "--output=/tmp/x",
+            "a..b",
+            "HEAD",
+            "main^{tree}",
+            "refs/remotes/o/x",
+            "a b",
+        ] {
+            let mut t = git_task(REMOTE);
+            t.base_ref = Some(b.into());
+            assert!(matches!(decide(&t, &s), Err(Skip::BadBaseRef(_))), "{b}");
+        }
+    }
+
+    #[test]
+    fn a_remotes_products_limit_the_choice() {
+        let mut s = serves();
+        s.remotes[0].products = ["codex".to_string()].into();
+        assert_eq!(decide(&git_task(REMOTE), &s).unwrap().product, "codex");
+        let mut t = git_task(REMOTE);
+        t.product = Some("claude".into());
+        assert!(matches!(decide(&t, &s), Err(Skip::ProductNotForRemote(_))));
+        s.limited.insert("codex".into());
+        assert!(matches!(
+            decide(&git_task(REMOTE), &s),
+            Err(Skip::ProductNotForRemote(_))
+        ));
+    }
+
+    fn task() -> TaskView {
+        TaskView {
+            team: "example-team".into(),
+            seq: 3,
+            state: "open".into(),
+            waiting_on: vec![],
+            waiting: false,
+            kind: "implement".into(),
+            product: None,
+            repository: Some("example-repo".into()),
+            issuer: Some(ME.into()),
+            workspace: None,
+            base_ref: None,
+            scope: None,
+            capability: None,
+            base_ready: false,
+            same_company: None,
+            needs_review: None,
+        }
+    }
+
+    /// Stage M4l C-R3 part A: another account's bundle task whose view says it has no review
+    /// is skipped with a fixed reason (the server would refuse the claim with
+    /// `review_required`); with review, or not said, it is taken.
+    #[test]
+    fn a_foreign_bundle_task_without_review_is_skipped() {
+        let s = serves();
+        let mut t = foreign_task("code", Some("bundle"));
+        t.base_ready = true;
+        t.needs_review = Some(false);
+        assert_eq!(
+            decide_with(&t, &s, &open_policy(true), true),
+            Err(Skip::Foreign(NO_REVIEW_SKIP.into()))
+        );
+        for r in [Some(true), None] {
+            t.needs_review = r;
+            assert!(
+                decide_with(&t, &s, &open_policy(true), true).is_ok(),
+                "{r:?}"
+            );
+        }
+        let v = serde_json::json!({ "seq": 4, "needsReview": false });
+        assert_eq!(
+            TaskView::from_json("t", &v).unwrap().needs_review,
+            Some(false)
+        );
+        // Own and `read`/none tasks do not look at it.
+        let mut own = task();
+        own.needs_review = Some(false);
+        assert!(decide(&own, &s).is_ok());
+    }
+
+    #[test]
+    fn an_open_own_task_of_a_served_type_in_a_local_repository_is_taken() {
+        let t = decide(&task(), &serves()).unwrap();
+        assert_eq!(t.product, "claude");
+        assert_eq!(t.path, PathBuf::from("/src/example-repo"));
+        assert_eq!(
+            t.reason("implement"),
+            "implement task, product claude, repository example-repo (issued by this account)"
+        );
+    }
+
+    #[test]
+    fn each_condition_refuses_on_its_own() {
+        let s = serves();
+        type Change = Box<dyn Fn(&mut TaskView)>;
+        let cases: Vec<(Change, Skip)> = vec![
+            (
+                Box::new(|t| t.state = "claimed".into()),
+                Skip::NotOpen("claimed".into()),
+            ),
+            (
+                Box::new(|t| {
+                    t.waiting = true;
+                    t.waiting_on = vec![1, 2]
+                }),
+                Skip::WaitingOn(vec![1, 2]),
+            ),
+            (
+                Box::new(|t| t.issuer = Some(OTHER.into())),
+                Skip::NotOwnTask,
+            ),
+            (Box::new(|t| t.issuer = None), Skip::NotOwnTask),
+            (
+                Box::new(|t| t.kind = "review".into()),
+                Skip::TypeNotServed("review".into()),
+            ),
+            (
+                Box::new(|t| t.product = Some("gemini".into())),
+                Skip::ProductNotServed("gemini".into()),
+            ),
+            (Box::new(|t| t.repository = None), Skip::NoRepositoryNamed),
+            (
+                Box::new(|t| t.repository = Some("other-repo".into())),
+                Skip::RepositoryNotHere("other-repo".into()),
+            ),
+            (
+                Box::new(|t| t.repository = Some("gone".into())),
+                Skip::RepositoryNotHere("gone".into()),
+            ),
+        ];
+        for (change, want) in cases {
+            let mut t = task();
+            change(&mut t);
+            assert_eq!(decide(&t, &s), Err(want));
+        }
+    }
+
+    #[test]
+    fn the_own_tasks_only_rule_comes_before_everything_but_state() {
+        let mut t = task();
+        t.issuer = Some(OTHER.into());
+        t.kind = "review".into();
+        t.repository = None;
+        assert_eq!(decide(&t, &serves()), Err(Skip::NotOwnTask));
+        assert!(Skip::NotOwnTask.to_string().contains(OWN_TASKS_ONLY));
+    }
+
+    #[test]
+    fn usage_limits_move_to_another_product_or_refuse() {
+        let mut s = serves();
+        s.limited.insert("claude".into());
+        assert_eq!(decide(&task(), &s).unwrap().product, "codex");
+        let mut t = task();
+        t.product = Some("claude".into());
+        assert_eq!(decide(&t, &s), Err(Skip::ProductLimited("claude".into())));
+        s.limited.insert("codex".into());
+        assert_eq!(decide(&task(), &s), Err(Skip::NoProductAvailable));
+    }
+
+    #[test]
+    fn repositories_match_by_name_or_any_spelling_of_the_remote() {
+        let s = serves();
+        for r in [
+            "example-repo",
+            "https://git.example.com/example-org/example-repo.git",
+            "https://Git.Example.com/example-org/example-repo/",
+            "git@git.example.com:example-org/example-repo.git",
+            "ssh://git@git.example.com/example-org/example-repo",
+        ] {
+            let mut t = task();
+            t.repository = Some(r.into());
+            assert!(decide(&t, &s).is_ok(), "{r}");
+        }
+        assert_eq!(
+            normalize_repository("git@git.example.com:org/repo.git"),
+            "git.example.com/org/repo"
+        );
+    }
+
+    #[test]
+    fn a_task_from_the_api_reads_its_fields() {
+        let v = serde_json::json!({
+            "seq": 7, "state": "open", "waiting": true, "waitingOn": [2],
+            "type": "test", "product": null, "repository": "example-repo", "issuer": ME,
+            "workspace": "git", "baseRef": "main",
+        });
+        let t = TaskView::from_json("example-team", &v).unwrap();
+        assert_eq!(t.seq, 7);
+        assert!(t.waiting);
+        assert_eq!(t.waiting_on, vec![2]);
+        assert_eq!(t.product, None);
+        assert_eq!(t.workspace.as_deref(), Some("git"));
+        assert_eq!(t.base_ref.as_deref(), Some("main"));
+        assert!(TaskView::from_json("x", &serde_json::json!({})).is_none());
+    }
+
+    // ── Stage M4j C-W1: other accounts' tasks ──────────────
+
+    use super::super::plan::PlanKind;
+    use super::super::settings::Accept;
+
+    fn opt_in(read: bool, code: bool, same_company: bool) -> Accept {
+        Accept {
+            any: true,
+            read,
+            code,
+            same_company,
+            ..Accept::default()
+        }
+    }
+
+    fn foreign_task(capability: &str, workspace: Option<&str>) -> TaskView {
+        TaskView {
+            issuer: Some(OTHER.into()),
+            scope: Some("any".into()),
+            capability: Some(capability.into()),
+            workspace: workspace.map(String::from),
+            repository: None,
+            ..task()
+        }
+    }
+
+    fn open_policy(built: bool) -> Foreign {
+        foreign_policy(
+            &opt_in(true, true, false),
+            Some(PlanKind::ApiKey),
+            false,
+            built,
+            false,
+        )
+    }
+
+    #[test]
+    fn the_default_refuses_every_foreign_task() {
+        let s = serves();
+        let none = Foreign::default();
+        for built in [false, true] {
+            for (c, w) in [
+                ("read", Some("none")),
+                ("read", None),
+                ("code", Some("bundle")),
+                ("code", Some("git")),
+                ("secrets", Some("none")),
+            ] {
+                let mut t = foreign_task(c, w);
+                t.base_ready = true;
+                assert_eq!(
+                    decide_with(&t, &s, &none, built),
+                    Err(Skip::NotOwnTask),
+                    "{c} {w:?}"
+                );
+                assert_eq!(decide(&t, &s), Err(Skip::NotOwnTask));
+            }
+        }
+        // `[accept]` absent or `scope = "own"`: the default, whatever the plan.
+        for plan in [None, Some(PlanKind::ApiKey), Some(PlanKind::Company)] {
+            for co in [false, true] {
+                assert_eq!(
+                    foreign_policy(&Accept::default(), plan, co, true, false),
+                    none
+                );
+            }
+        }
+        // A task without an issuer is never another account's to take.
+        let mut t = foreign_task("read", Some("none"));
+        t.issuer = None;
+        assert_eq!(
+            decide_with(&t, &s, &open_policy(true), true),
+            Err(Skip::NotOwnTask)
+        );
+    }
+
+    /// Stage M4k C-W4 review item 3: a container runner neither takes nor declares other
+    /// accounts' code tasks (it would claim and release them in a loop); `read` stays.
+    #[test]
+    fn a_container_runner_takes_and_declares_no_foreign_code_task() {
+        let mut a = opt_in(true, true, false);
+        a.container = true;
+        let f = foreign_policy(&a, Some(PlanKind::ApiKey), true, true, false);
+        assert!(f.read && !f.code, "{f:?}");
+        assert_eq!(f.notes, vec![CONTAINER_NO_CODE.to_string()]);
+        let (acc, _) = super::super::presence::accepts_of(&f, Some(PlanKind::ApiKey), true);
+        let acc = acc.unwrap();
+        assert_eq!(acc["classes"], serde_json::json!(["read"]), "{acc}");
+        assert_ne!(acc["writeOnly"], serde_json::json!(true), "{acc}");
+        let mut t = foreign_task("code", Some("bundle"));
+        t.base_ready = true;
+        assert!(decide_with(&t, &serves(), &f, true).is_err());
+        // Code only: nothing is taken, and the reason says why.
+        let mut a = opt_in(false, true, false);
+        a.container = true;
+        let f = foreign_policy(&a, Some(PlanKind::ApiKey), true, true, false);
+        assert!(!f.any());
+        assert_eq!(f.refused.as_deref(), Some(CONTAINER_NO_CODE));
+        // On the host the same settings take code.
+        a.container = false;
+        assert!(foreign_policy(&a, Some(PlanKind::ApiKey), true, true, false).code);
+    }
+
+    #[test]
+    fn the_plan_kind_and_the_switch_decide_what_is_offered() {
+        let both = opt_in(true, false, false);
+        let company = opt_in(true, false, true);
+        for kind in [PlanKind::ApiKey, PlanKind::Cloud, PlanKind::Company] {
+            let f = foreign_policy(&both, Some(kind), false, false, false);
+            assert!(f.read && !f.company_only && f.refused.is_none(), "{kind:?}");
+        }
+        // Consumer (or not read) without the switch: nothing, whatever the server knows.
+        for plan in [Some(PlanKind::Consumer), None] {
+            for co in [false, true] {
+                let f = foreign_policy(&both, plan, co, true, false);
+                assert!(!f.any(), "{plan:?}");
+                assert!(f
+                    .refused
+                    .unwrap()
+                    .starts_with("consumer plan: other accounts' tasks refused"));
+            }
+        }
+        // Consumer with the switch: refused while the server cannot filter by company...
+        let f = foreign_policy(&company, Some(PlanKind::Consumer), false, true, false);
+        assert!(!f.any());
+        assert!(f
+            .refused
+            .unwrap()
+            .contains("cannot offer same-company tasks only yet"));
+        // ...company-only once it can.
+        let f = foreign_policy(&company, Some(PlanKind::Consumer), true, true, false);
+        assert!(f.read && f.company_only && f.refused.is_none());
+        // The switch on another plan also narrows to the same company.
+        let f = foreign_policy(&company, Some(PlanKind::ApiKey), true, true, false);
+        assert!(f.company_only);
+        assert!(!foreign_policy(&company, Some(PlanKind::ApiKey), false, true, false).any());
+        // Windows: refused with a fixed reason.
+        let f = foreign_policy(&both, Some(PlanKind::ApiKey), true, true, true);
+        assert_eq!(
+            f.refused.as_deref(),
+            Some("other accounts' tasks are not taken on Windows (not verified there)")
+        );
+        // Code only while write-only jobs are not built: nothing, with the reason.
+        let code = opt_in(false, true, false);
+        let f = foreign_policy(&code, Some(PlanKind::ApiKey), false, false, false);
+        assert!(!f.any());
+        assert!(f
+            .refused
+            .unwrap()
+            .contains("write-only jobs are not built yet"));
+        let f = foreign_policy(
+            &opt_in(true, true, false),
+            Some(PlanKind::ApiKey),
+            false,
+            false,
+            false,
+        );
+        assert!(f.read && !f.code);
+        assert_eq!(
+            f.notes,
+            vec!["class code: write-only jobs are not built yet".to_string()]
+        );
+        assert!(foreign_policy(&code, Some(PlanKind::ApiKey), false, true, false).code);
+    }
+
+    #[test]
+    fn a_foreign_read_task_is_taken_only_with_workspace_none() {
+        let mut s = serves();
+        s.types.insert("research".into());
+        // Own `none` tasks are turned off here: the foreign opt-in is its own.
+        assert!(!s.none_ok);
+        for built in [false, true] {
+            let f = open_policy(built);
+            let mut t = foreign_task("read", Some("none"));
+            t.kind = "research".into();
+            let take = decide_with(&t, &s, &f, built).unwrap();
+            assert_eq!(take.workspace, Workspace::None);
+            assert!(take.foreign);
+            assert_eq!(take.remote, None, "never a [[remote]]");
+            assert_eq!(take.policy, Default::default());
+            assert!(take
+                .reason("research")
+                .contains("(issued by another account)"));
+            for w in [None, Some("local"), Some("git"), Some("bundle")] {
+                let mut t2 = t.clone();
+                t2.workspace = w.map(String::from);
+                t2.repository = Some("example-repo".into());
+                let d = decide_with(&t2, &s, &f, built);
+                assert!(
+                    matches!(&d, Err(Skip::Foreign(why)) if why.contains("taken only with workspace none")),
+                    "{w:?}: {d:?}"
+                );
+            }
+            // A `none` task naming a repository is still refused.
+            let mut r = t.clone();
+            r.repository = Some("example-repo".into());
+            assert_eq!(
+                decide_with(&r, &s, &f, built),
+                Err(Skip::NoneWithRepository)
+            );
+            // Not opted in for read: skipped.
+            let codeonly = Foreign {
+                read: false,
+                ..f.clone()
+            };
+            if codeonly.any() {
+                let d = decide_with(&t, &s, &codeonly, built);
+                assert!(
+                    matches!(&d, Err(Skip::Foreign(w)) if w.contains("class read is not accepted")),
+                    "{d:?}"
+                );
+            }
+            // Scope own (or absent): only its issuer's runners.
+            for sc in [None, Some("own")] {
+                let mut o = t.clone();
+                o.scope = sc.map(String::from);
+                assert!(
+                    matches!(decide_with(&o, &s, &f, built), Err(Skip::Foreign(w)) if w.contains("its scope is"))
+                );
+            }
+            // Type and product still apply first.
+            let mut ty = t.clone();
+            ty.kind = "ops".into();
+            assert!(matches!(
+                decide_with(&ty, &s, &f, built),
+                Err(Skip::TypeNotServed(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn a_foreign_code_task_needs_write_only_a_stored_base_and_built_jobs() {
+        let s = serves();
+        let mut t = foreign_task("code", Some("bundle"));
+        t.base_ready = true;
+        // Not built: skipped with the reason, even with a hand-made policy that says code.
+        let forced = Foreign {
+            code: true,
+            ..open_policy(false)
+        };
+        let d = decide_with(&t, &s, &forced, false);
+        assert_eq!(
+            d,
+            Err(Skip::Foreign("write-only jobs are not built yet".into()))
+        );
+        let d = decide_with(&t, &s, &open_policy(false), false);
+        assert!(d
+            .unwrap_err()
+            .to_string()
+            .contains("write-only jobs are not built yet"));
+        // A policy of code only, not built: refused before anything else, with the reason.
+        let only = foreign_policy(
+            &opt_in(false, true, false),
+            Some(PlanKind::ApiKey),
+            false,
+            false,
+            false,
+        );
+        let d = decide_with(&t, &s, &only, false);
+        assert!(
+            matches!(&d, Err(Skip::ForeignRefused(w)) if w.contains("write-only jobs are not built yet")),
+            "{d:?}"
+        );
+        // Built: a Bundle take.
+        let f = open_policy(true);
+        let take = decide_with(&t, &s, &f, true).unwrap();
+        assert_eq!(take.workspace, Workspace::Bundle);
+        assert_eq!(Workspace::Bundle.name(), "bundle");
+        assert!(take.foreign && take.remote.is_none());
+        assert!(take
+            .reason("implement")
+            .contains("write-only, no shell (issued by another account)"));
+        // No base yet: skipped.
+        let mut nb = t.clone();
+        nb.base_ready = false;
+        let d = decide_with(&nb, &s, &f, true);
+        assert!(
+            matches!(&d, Err(Skip::Foreign(w)) if w.contains("baseReady false")),
+            "{d:?}"
+        );
+        // git, local, none or absent workspace: skipped with the reason.
+        for w in [Some("git"), Some("local"), Some("none"), None] {
+            let mut g = t.clone();
+            g.workspace = w.map(String::from);
+            g.repository = Some(REMOTE.into());
+            let d = decide_with(&g, &s, &f, true);
+            assert!(
+                matches!(&d, Err(Skip::Foreign(why)) if why.contains("only in write-only mode (workspace bundle)")),
+                "{w:?}: {d:?}"
+            );
+        }
+        // Absent capability means code.
+        let mut absent = t.clone();
+        absent.capability = None;
+        assert_eq!(
+            decide_with(&absent, &s, &f, true).unwrap().workspace,
+            Workspace::Bundle
+        );
+        // Not opted in for code.
+        let readonly = Foreign {
+            code: false,
+            ..f.clone()
+        };
+        assert!(
+            matches!(decide_with(&t, &s, &readonly, true), Err(Skip::Foreign(w)) if w.contains("class code is not accepted"))
+        );
+    }
+
+    #[test]
+    fn secrets_never_and_company_only_needs_the_mark() {
+        let mut s = serves();
+        s.types.insert("research".into());
+        for built in [false, true] {
+            let f = open_policy(built);
+            for w in [Some("none"), Some("bundle"), None] {
+                let mut t = foreign_task("secrets", w);
+                t.base_ready = true;
+                let d = decide_with(&t, &s, &f, built);
+                assert_eq!(
+                    d,
+                    Err(Skip::Foreign(
+                        "class secrets is never taken for another account".into()
+                    ))
+                );
+            }
+            let mut odd = foreign_task("admin", Some("none"));
+            odd.base_ready = true;
+            assert!(
+                matches!(decide_with(&odd, &s, &f, built), Err(Skip::Foreign(w)) if w.contains("not known"))
+            );
+        }
+        let co = Foreign {
+            company_only: true,
+            ..open_policy(true)
+        };
+        let mut t = foreign_task("read", Some("none"));
+        t.kind = "research".into();
+        for (mark, ok) in [(Some(true), true), (Some(false), false), (None, false)] {
+            t.same_company = mark;
+            assert_eq!(decide_with(&t, &s, &co, true).is_ok(), ok, "{mark:?}");
+        }
+        t.same_company = Some(false);
+        assert!(decide_with(&t, &s, &co, true)
+            .unwrap_err()
+            .to_string()
+            .contains("not the same company"));
+        // A refused policy names its reason on another account's task.
+        let refused = foreign_policy(
+            &opt_in(true, false, false),
+            Some(PlanKind::Consumer),
+            false,
+            true,
+            false,
+        );
+        let d = decide_with(&t, &s, &refused, true);
+        assert!(d
+            .unwrap_err()
+            .to_string()
+            .contains("consumer plan: other accounts' tasks refused"));
+        // Own tasks are unchanged by any policy.
+        let own = decide_with(&task(), &s, &co, true).unwrap();
+        assert!(!own.foreign);
+        assert_eq!(own, decide(&task(), &s).unwrap());
+    }
+
+    #[test]
+    fn the_board_fields_of_a_foreign_task_are_read() {
+        let v = serde_json::json!({
+            "seq": 9, "state": "open", "type": "implement", "issuer": OTHER, "workspace": "bundle",
+            "scope": "any", "capability": "code", "baseReady": true, "sameCompany": false,
+        });
+        let t = TaskView::from_json("example-team", &v).unwrap();
+        assert_eq!(
+            (t.scope.as_deref(), t.capability.as_deref()),
+            (Some("any"), Some("code"))
+        );
+        assert!(t.base_ready);
+        assert_eq!(t.same_company, Some(false));
+        let t = TaskView::from_json("x", &serde_json::json!({"seq": 1})).unwrap();
+        assert!(!t.base_ready && t.same_company.is_none() && t.scope.is_none());
+    }
+
+    #[test]
+    fn a_refused_consumer_policy_gives_the_foreign_refusal_for_a_read_none_task() {
+        let mut s = serves();
+        s.types.insert("research".into());
+        let mut t = foreign_task("read", Some("none"));
+        t.kind = "research".into();
+        let f = foreign_policy(
+            &opt_in(true, false, false),
+            Some(PlanKind::Consumer),
+            false,
+            false,
+            false,
+        );
+        for built in [false, true] {
+            let d = decide_with(&t, &s, &f, built);
+            assert!(
+                matches!(&d, Err(Skip::ForeignRefused(w)) if w.starts_with("consumer plan: other accounts' tasks refused")),
+                "{d:?}"
+            );
+        }
+    }
+}

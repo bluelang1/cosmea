@@ -1,0 +1,62 @@
+[package]
+name = "barycenter"
+description = "Barycenter: the Cosmea board server"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+publish = false
+default-run = "barycenter"
+
+[[bin]]
+name = "barycenter"
+path = "src/main.rs"
+
+[dependencies]
+# Only the PostgreSQL engine: the server never opens a SQLite board.
+board-store = { path = "../store", default-features = false, features = ["pg"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "server", "http1", "server-graceful", "service"] }
+clap = { version = "4", features = ["derive", "env"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# TLS: ring (as the store) with the system trust store, so a company CA works.
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "uuid", "chrono"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "time", "io-util", "fs", "sync"] }
+toml = "0.9"
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tower-http = { version = "0.6", features = ["request-id", "trace", "timeout", "limit", "catch-panic"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+uuid = { version = "1", features = ["v4", "v7"] }
+# Access tokens: OS random source and SHA-256 (tokens are high-entropy; see src/token.rs).
+getrandom = "0.4"
+sha2 = "0.10"
+# Sign-in (M1c part 2). Outbound HTTPS to identity providers: rustls with ring and the system
+# trust store (no OpenSSL), no default features (no proxy discovery, no HTTP/2, no cookies).
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
+# ID token signatures (RS256 / ES256 against the provider's JWKS); ring backend, no PEM parsing.
+jsonwebtoken = { version = "9.3", default-features = false }
+# PKCE challenge (base64url of SHA-256) and building provider URLs.
+base64 = "0.22"
+url = "2"
+# The change stream's response body (`stream::unfold`); already in the tree through axum.
+futures-util = { version = "0.3", default-features = false }
+# Reading an internal response body in the MCP endpoint (tool calls run the /v1 routes);
+# already in the tree through axum.
+http-body-util = "0.1"
+# `trusted_proxies` entries (addresses and CIDR blocks); already in the tree through hyper-util.
+ipnet = "2"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+# The fake identity provider in tests/signin.rs signs ID tokens with a P-256 key made at run time.
+ring = "0.17"
+# An RSA key made at test time for the RS256 ID token test (ring cannot generate RSA keys);
+# no key is ever written to the repository.
+rsa = "0.9"
+
+[lints.rust]
+unsafe_code = "forbid"

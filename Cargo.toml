@@ -1,0 +1,15 @@
+# Cosmea workspace: the board store library (imported from BBARIT Terminal), the Barycenter
+# board server (from stage M1b) and the `cosmea` client (from stage M1c part 3). One Cargo.lock.
+[workspace]
+resolver = "2"
+members = ["store", "server", "client"]
+
+# The license of the server and the client (LICENSE.md). `store` is a shared copy and keeps its
+# own manifest unchanged.
+[workspace.package]
+license = "FSL-1.1-ALv2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

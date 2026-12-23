@@ -1,0 +1,132 @@
+# Wrappers
+
+One folder per agent product. A wrapper holds no program and no logic: it tells the product to
+start `cosmea mcp` (the board over stdin and stdout, lead side only) and gives it the skill. The
+program itself is installed separately and must be on `PATH`; the wrapper does not download it.
+
+| Folder | Product | Stage |
+|---|---|---|
+| `claude/` | Claude Code plugin | M5g |
+| `codex/` | Codex plugin | M5h |
+| `gemini/` | Gemini CLI extension | M5i |
+
+## `claude/`: the Claude Code plugin
+
+- `.claude-plugin/plugin.json`: name, version, one optional setting (`board_address`).
+- `.mcp.json`: one stdio server, `cosmea mcp --wrapper-version <version>`, started without a
+  shell. The setting goes to the program as the environment variable `COSMEA_SERVER`.
+- `skills/cosmea/`: a copy of `skill/cosmea/` (see below).
+
+The marketplace file is `.claude-plugin/marketplace.json` at the repository root (the place Claude
+Code requires); its one entry points at `./plugins/claude`. Until the public home of the wrappers
+is decided (plan §5 Q1) it is used from a local checkout of this repository only.
+
+What the plugin deliberately does not have: hooks, agents, commands, monitors, a `bin/` folder, an
+`engines` key, a setting for the token or the pool size. The token never passes through the
+plugin: `cosmea login` stores it, and `cosmea mcp` reads it.
+
+**The setting.** Empty (the default) means: use this computer's one stored sign-in. A person
+signed in to several board servers fills in the address of one. Claude Code passes an empty
+setting as an empty variable, which the program reads as "not set"; the program, not the plugin,
+checks the address (https, or http to this computer) and refuses anything else, including a
+placeholder that was left unreplaced.
+
+**Version.** `version` in `plugin.json` and the value after `--wrapper-version` in `.mcp.json`
+equal the program's version (`client/Cargo.toml`). `cosmea mcp` answers every tool call with a fixed message when the
+wrapper's major or minor version is another than its own. After changing the program's version
+run `scripts/release/stamp-version.sh`: it writes that version into these two places, the
+Codex plugin's two and the Gemini CLI extension's two (`--check` only compares, and the release
+build stops when a place differs).
+Neither marketplace file may hold a version of its own.
+
+## `codex/`: the Codex plugin
+
+- `plugin.json`: name, version, description, author.
+- `mcp.json`: one stdio server, `cosmea mcp --wrapper-version <version>`, started without a shell.
+- `skills/cosmea/`: a copy of `skill/cosmea/` (see below).
+
+The marketplace file is `.agents/plugins/marketplace.json` at the repository root; its one entry
+points at `./plugins/codex`. As with the Claude Code plugin, it is used from a local checkout of
+this repository only:
+
+```
+codex plugin marketplace add <path to checkout>
+codex plugin add cosmea@cosmea
+```
+
+**Not tried with a real Codex.** The files follow Codex's published format and the tests below
+read them, but nobody has installed the plugin yet. Whether the Codex CLI loads a plugin with a
+stdio server from such a marketplace is open.
+
+What the plugin deliberately does not have: a `hooks/` folder (Codex finds one by itself, with no
+line in the manifest), agents, scripts, an `.app.json`, `extensions` in the manifest, and in `mcp.json` any
+variable, header or working folder. The token never passes through the plugin, as above.
+
+**No setting.** Codex's format has no setting a person fills in, so the plugin uses this
+computer's one stored sign-in. When the computer is signed in to several board servers, `cosmea mcp`
+refuses every board call (it asks which server, and the plugin's fixed entry cannot say) until only
+one sign-in is left.
+
+**Version.** `version` in `plugin.json` and the value after `--wrapper-version` in `mcp.json`
+equal the program's version, and so the Claude Code plugin's; `scripts/release/stamp-version.sh`
+writes them.
+
+## `gemini/`: the Gemini CLI extension
+
+- `gemini-extension.json`: name, version, description, one stdio server
+  (`cosmea mcp --wrapper-version <version>`, started without a shell), the name of the context
+  file, and one optional setting (the board server's address).
+- `GEMINI.md`: the context file, a short text Gemini CLI reads in every session while the
+  extension is active. It repeats the safety rules and points at the skill.
+- `skills/cosmea/`: a copy of `skill/cosmea/` (see below).
+
+There is no marketplace file: Gemini CLI installs an extension from a folder or a repository. As
+with the two plugins, it is used from a local checkout of this repository only `[to verify]`:
+
+```
+gemini extensions install <path to checkout>/plugins/gemini
+```
+
+**Not tried with a real Gemini CLI.** The files follow the published format and the tests below
+read them, but nobody has installed the extension yet, so the command above is from the vendor's
+pages. Antigravity CLI, which replaced
+Gemini CLI for unpaid and Google One accounts, was not looked at.
+
+What the extension deliberately does not have: hooks, commands, sub-agents, a `policies/` folder,
+`excludeTools`, `trust` (an extension cannot set it, so Gemini CLI's own question before a tool
+call stays), and an `env` block. The token never passes through the extension, as above.
+
+**The setting.** Empty is meant to mean: use this computer's one stored sign-in. A person signed
+in to several board servers fills in the address of one; Gemini CLI passes it to the program as
+the environment variable `COSMEA_SERVER`, and the program checks it, as above. Whether Gemini CLI
+lets it stay empty is `[to verify]`.
+
+**Version.** `version` and the value after `--wrapper-version`, both in `gemini-extension.json`,
+equal the program's version, and so the two plugins'; `scripts/release/stamp-version.sh` writes
+them.
+
+## The skill copy
+
+`plugins/copy-skill.sh` replaces each wrapper's `skills/cosmea/` with `skill/cosmea/`. Run it
+after any change to the skill:
+
+```
+sh plugins/copy-skill.sh
+```
+
+## Checks
+
+`client/tests/wrappers.rs` reads these files and fails when: the plugin folder holds any file
+besides the two manifests and the skill copy (the Finder's `.DS_Store` file aside); the copy
+differs from `skill/`; `.mcp.json` is anything but the one fixed entry; `plugin.json` has another
+key or another setting; a version differs from the program's; the marketplace entry is not the
+relative path; the skill holds Claude Code's inline command form (an exclamation mark and a
+backtick, which Claude Code would run when it loads the skill). It checks the Codex plugin's files
+and its marketplace file the same way, then the Gemini CLI extension's files, and that all three
+carry one version.
+`client/tests/mcp_bridge.rs` checks that the program never uses an empty or unreplaced setting as
+an address. CI also runs `claude plugin validate --strict` on the Claude Code plugin and its
+marketplace file (not on the Codex or Gemini files), inside the worker image, with no network and no sign-in.
+
+These are tripwires for mistakes in the files, not a proof that an installed plugin is ours: a
+person who installs from someone else's copy is outside what they can show.
