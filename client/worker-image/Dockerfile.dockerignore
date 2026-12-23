@@ -10,3 +10,4 @@
 !client/src
 !client/rules
 !skill/cosmea
+!plugins/gemini/gemini-extension.json

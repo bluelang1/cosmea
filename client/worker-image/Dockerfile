@@ -26,6 +26,8 @@ COPY client/src ./client/src
 COPY client/rules ./client/rules
 # Embedded in the program (`client/src/skill.rs`).
 COPY skill/cosmea ./skill/cosmea
+# Embedded in the program (`client/src/init.rs`).
+COPY plugins/gemini/gemini-extension.json ./plugins/gemini/gemini-extension.json
 # The musl target links statically by default (crt-static); the check below fails the build
 # if the result has a dynamic loader.
 # The caches are per architecture and apart from the Barycenter build's: a target directory

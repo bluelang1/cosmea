@@ -2324,6 +2324,201 @@ fn the_server_image_ships_the_notices() {
     assert!(!image_notices_problems(&dockerfile, &ignored).is_empty());
 }
 
+// --- The worker image builds the client from a partial copy of the tree ---
+
+const WORKER_IMAGE: &str = "client/worker-image/Dockerfile";
+const WORKER_IMAGE_IGNORE: &str = "client/worker-image/Dockerfile.dockerignore";
+
+/// Whether an attribute keeps the item after it out of a release build.
+fn test_only(attribute: &str) -> bool {
+    attribute == "#[cfg(test)]" || attribute.starts_with("#[cfg(all(test, ")
+}
+
+/// `relative` (an `include_str!` argument) from the folder of `file`, both from the repository
+/// root.
+fn resolve(file: &str, relative: &str) -> String {
+    let mut parts: Vec<&str> = file.split('/').collect();
+    parts.pop();
+    for part in relative.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
+/// The files that `source` (the text of `file`, a path from the repository root) embeds in a
+/// release build with `include_str!` or `include_bytes!`. An item under a test-only `#[cfg]` is
+/// skipped to its end: the first line ending in `;`, or after a line ending in `{`, the closing
+/// brace at the item's own indentation (rustfmt's layout). A test item that seems to end early
+/// only adds a file to check, it never hides one.
+fn embedded_files(file: &str, source: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut lines = source.lines();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim_start();
+        if test_only(trimmed.trim_end()) {
+            let close = format!("{}}}", &line[..line.len() - trimmed.len()]);
+            let mut body = false;
+            for line in lines.by_ref() {
+                if body {
+                    if line == close || line == format!("{close};") {
+                        break;
+                    }
+                } else if line.trim_end().ends_with('{') {
+                    body = true;
+                } else if line.trim_end().ends_with(';') {
+                    break;
+                }
+            }
+            continue;
+        }
+        for start in ["include_str!(\"", "include_bytes!(\""] {
+            for (i, _) in line.match_indices(start) {
+                let argument = &line[i + start.len()..];
+                let path = argument.split('"').next().unwrap_or_default();
+                found.push(resolve(file, path));
+            }
+        }
+    }
+    found
+}
+
+/// Every file outside client/src that the `cosmea` program embeds (client/src is copied whole).
+fn client_embedded_files() -> Vec<String> {
+    fn walk(folder: &Path, root: &Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(folder).expect("client/src") {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, root, found);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let name = path.strip_prefix(root).unwrap().to_string_lossy();
+                let name = name.replace('\\', "/");
+                found.extend(embedded_files(&name, &read(&name)));
+            }
+        }
+    }
+    let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+    let mut found = Vec::new();
+    walk(&root.join("client/src"), root, &mut found);
+    found.retain(|path| !path.starts_with("client/src/"));
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// Each embedded file is copied to its own path by the Dockerfile's `cosmea` stage
+/// (`COPY <path or a folder of it> ./<the same>`) and let in by the image's own .dockerignore
+/// (an allow-list: `!<path or a folder of it>`).
+fn worker_image_problems(embedded: &[String], dockerfile: &str, ignore: &str) -> Vec<String> {
+    let stage = dockerfile
+        .split("\nFROM ")
+        .find(|stage| {
+            stage
+                .lines()
+                .next()
+                .is_some_and(|l| l.ends_with(" AS cosmea"))
+        })
+        .unwrap_or_default();
+    let under = |path: &str, top: &str| path == top || path.starts_with(&format!("{top}/"));
+    let mut problems = Vec::new();
+    for path in embedded {
+        let copied = stage.lines().any(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            matches!(words[..], ["COPY", from, to] if to == format!("./{from}") && under(path, from))
+        });
+        if !copied {
+            problems.push(format!(
+                "the `cosmea` stage of {WORKER_IMAGE} does not copy {path} (embedded)"
+            ));
+        }
+        let let_in = ignore.lines().any(|line| {
+            line.strip_prefix('!')
+                .is_some_and(|top| under(path, top.trim()))
+        });
+        if !let_in {
+            problems.push(format!(
+                "{WORKER_IMAGE_IGNORE} leaves out {path} (embedded)"
+            ));
+        }
+    }
+    problems
+}
+
+#[test]
+fn the_worker_image_copies_every_file_the_client_embeds() {
+    let embedded = client_embedded_files();
+    for path in [
+        "client/rules/cosmea-scan.yml",
+        "plugins/gemini/gemini-extension.json",
+        "skill/cosmea/SKILL.md",
+    ] {
+        assert!(embedded.iter().any(|e| e == path), "{path}: {embedded:?}");
+    }
+    // A unit test reads the server's source: not part of a release build.
+    assert!(
+        !embedded.iter().any(|e| e.starts_with("server/")),
+        "{embedded:?}"
+    );
+    let dockerfile = read(WORKER_IMAGE);
+    let ignore = read(WORKER_IMAGE_IGNORE);
+    none(worker_image_problems(&embedded, &dockerfile, &ignore));
+    let copy = "COPY plugins/gemini/gemini-extension.json ./plugins/gemini/gemini-extension.json\n";
+    let allowed = "!plugins/gemini/gemini-extension.json\n";
+    assert!(dockerfile.contains(copy) && ignore.contains(allowed));
+    for (dockerfile, ignore) in [
+        (dockerfile.replace(copy, ""), ignore.clone()),
+        // Copied by the last stage, not the one that builds.
+        (
+            format!("{}{copy}", dockerfile.replace(copy, "")),
+            ignore.clone(),
+        ),
+        // Copied to another place.
+        (
+            dockerfile.replace(copy, "COPY plugins/gemini/gemini-extension.json ./\n"),
+            ignore.clone(),
+        ),
+        (dockerfile.clone(), ignore.replace(allowed, "")),
+    ] {
+        assert!(!worker_image_problems(&embedded, &dockerfile, &ignore).is_empty());
+    }
+}
+
+#[test]
+fn test_only_items_embed_nothing_in_a_release_build() {
+    let source = r#"const A: &str = include_str!("../../plugins/a.json");
+#[cfg(any(test, target_os = "linux"))]
+const B: &[u8] = include_bytes!("../rules/b.yml");
+#[cfg(test)]
+const C: &str = include_str!("../../c.md");
+#[cfg(all(test, unix))]
+fn d() -> &'static str {
+    include_str!("../../d.md")
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn e() {
+        let e = include_str!("../../../server/src/e.rs");
+        assert!(!e.is_empty());
+    }
+}
+const F: &str = include_str!("./f.txt");
+"#;
+    assert_eq!(
+        embedded_files("client/src/runner/x.rs", source),
+        [
+            "client/plugins/a.json",
+            "client/src/rules/b.yml",
+            "client/src/runner/f.txt"
+        ]
+    );
+}
+
 #[test]
 fn the_release_build_checks_the_notices_before_shipping_them() {
     let build = read(BUILD);
@@ -2365,7 +2560,7 @@ fn the_release_build_checks_the_notices_before_shipping_them() {
 fn cargo_tree(selection: &[&str]) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     // One tree per selected package, with a blank line between them.
-    for line in tree_lines(selection, &[], "{p}").expect("cargo tree failed") {
+    for line in tree_lines(selection, &[], "{p}").unwrap_or_else(|e| panic!("{e}")) {
         let line = line
             .trim_end_matches(" (*)")
             .trim_end_matches(" (proc-macro)");
@@ -2378,7 +2573,12 @@ fn cargo_tree(selection: &[&str]) -> BTreeSet<String> {
     }
     for (package, parent, feature) in NEVER_BUILT {
         // `-i parent` prints `parent` first, with the features the graph turns on for it.
-        let lines = tree_lines(selection, &["--invert", parent], "{p} [{f}]");
+        // A `parent` not in the graph is the one failure that means "off"; any other panics.
+        let lines = match tree_lines(selection, &["--invert", parent], "{p} [{f}]") {
+            Ok(lines) => Some(lines),
+            Err(e) if e.contains("did not match any packages") => None,
+            Err(e) => panic!("{e}"),
+        };
         let first = lines.as_ref().and_then(|lines| lines.first());
         let features = first
             .and_then(|line| line.rsplit_once(" ["))
@@ -2399,29 +2599,35 @@ fn cargo_tree(selection: &[&str]) -> BTreeSet<String> {
 const NEVER_BUILT: [(&str, &str, &str); 1] = [("zerocopy-derive", "zerocopy", "derive")];
 
 /// The non-blank lines of `cargo tree --edges normal,build --target all --prefix none` for
-/// `selection`, or `None` when cargo tree fails (for `--invert`: the package is not in the graph).
-fn tree_lines(selection: &[&str], more: &[&str], format: &str) -> Option<Vec<String>> {
+/// `selection`, or the command, its exit status and cargo's whole stderr when it fails.
+///
+/// Not `--offline`: `--target all` needs the packages of every platform (windows-sys,
+/// android_system_properties, ...), and a fresh clone or CI runner has downloaded only its own
+/// platform's; cargo fetches what is missing (`--locked`: the versions of Cargo.lock only). Two
+/// tests running this at once wait on cargo's package cache lock; there is no timeout here.
+fn tree_lines(selection: &[&str], more: &[&str], format: &str) -> Result<Vec<String>, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let out = std::process::Command::new(cargo)
-        .args(["tree", "--locked", "--offline", "--edges", "normal,build"])
+    let mut command = std::process::Command::new(cargo);
+    command
+        .args(["tree", "--locked", "--edges", "normal,build"])
         .args(["--target", "all", "--prefix", "none", "--format", format])
         .args(selection)
         .args(more)
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
-        .output()
-        .expect("cargo tree did not start");
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+    let out = command.output().expect("cargo tree did not start");
     if !out.status.success() {
-        eprintln!("cargo tree: {}", String::from_utf8_lossy(&out.stderr));
-        return None;
+        return Err(format!(
+            "{command:?} failed ({}):\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        ));
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
-    Some(
-        stdout
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .collect(),
-    )
+    Ok(stdout
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect())
 }
 
 /// `name version` of every row of the package table in THIRD_PARTY_LICENSES.md.
