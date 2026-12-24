@@ -1124,6 +1124,14 @@ impl Target {
             && !self.owner_is(account)
     }
 
+    /// The requester decides on its own account's work: the caller is the task's issuer, is
+    /// its decider (`issuer`, `any_lead`, or `lead:` naming the issuer's own account), and is
+    /// the account whose work is judged (the task's owner). An account that is not the issuer
+    /// never decides on its own work.
+    pub fn issuer_decides_own(&self, account: Uuid) -> bool {
+        self.issuer == Some(account) && self.is_decider(account) && self.owner_is(account)
+    }
+
     pub fn is_decider(&self, account: Uuid) -> bool {
         match &self.decider {
             Decider::Issuer => self.issuer == Some(account),
@@ -1296,6 +1304,9 @@ pub struct Granted {
     pub orphan: bool,
     /// Stage M4j (S-W1): a claim granted through write-only mode (stored on the attempt).
     pub write_only: bool,
+    /// The issuer decided on its own account's work ([`Target::issuer_decides_own`]): marked as
+    /// `selfDecided` in the audit entry, the ledger and the answer; it earns nobody points.
+    pub self_decided: bool,
 }
 
 const fn root(root: bool) -> Granted {
@@ -1304,6 +1315,7 @@ const fn root(root: bool) -> Granted {
         fallback: false,
         orphan: false,
         write_only: false,
+        self_decided: false,
     }
 }
 
@@ -1312,6 +1324,15 @@ const ORPHAN: Granted = Granted {
     fallback: false,
     orphan: true,
     write_only: false,
+    self_decided: false,
+};
+
+const SELF_DECIDED: Granted = Granted {
+    root: false,
+    fallback: false,
+    orphan: false,
+    write_only: false,
+    self_decided: true,
 };
 
 fn own_work(n: i64) -> StoreError {
@@ -1338,8 +1359,12 @@ fn judge(t: &Target, account: Uuid, verb: &str) -> R<()> {
 
 /// The decider rule for an outcome decision (reopen, retry of a discarded task or past its
 /// limit, force-release), with the orphan fallback of stage M3c: a task decided by its issuer
-/// may be decided by any other lead once the issuer is silent.
+/// may be decided by any other lead once the issuer is silent. The issuer also decides on its
+/// own account's work ([`Target::issuer_decides_own`]): reopening or retrying it.
 fn judge_outcome(t: &Target, account: Uuid, verb: &str) -> R<Granted> {
+    if t.issuer_decides_own(account) {
+        return Ok(SELF_DECIDED);
+    }
     if !t.is_decider(account) && t.orphan_for(account) {
         return Ok(ORPHAN);
     }
@@ -1349,9 +1374,13 @@ fn judge_outcome(t: &Target, account: Uuid, verb: &str) -> R<Granted> {
 /// Approve and reject (and taking their supervision, stage M3c): the decider rule, and two
 /// widenings: when the decider (the issuer or the named lead) is the account whose submitted
 /// work is in review, any other account may approve or reject that submission; and when the
-/// issuer decides and is silent, any other lead (the orphan fallback). Never the worker.
+/// issuer decides and is silent, any other lead (the orphan fallback). Never the worker, except
+/// the issuer deciding on its own account's work ([`Target::issuer_decides_own`]).
 pub fn judge_review(t: &Target, account: Uuid, verb: &str) -> R<Granted> {
     if t.owner_is(account) {
+        if t.issuer_decides_own(account) {
+            return Ok(SELF_DECIDED);
+        }
         return Err(own_work(t.seq));
     }
     if t.is_decider(account) {
@@ -1359,10 +1388,8 @@ pub fn judge_review(t: &Target, account: Uuid, verb: &str) -> R<Granted> {
     }
     if t.decider_is_worker() {
         return Ok(Granted {
-            root: false,
             fallback: true,
-            orphan: false,
-            write_only: false,
+            ..Granted::default()
         });
     }
     if t.orphan_for(account) {
@@ -1606,8 +1633,7 @@ pub fn rights(
                 return Ok(Granted {
                     root: true,
                     fallback: true,
-                    orphan: false,
-                    write_only: false,
+                    ..Granted::default()
                 });
             }
             judge_outcome(t, account, "retry a discarded task like")
@@ -2878,6 +2904,9 @@ pub async fn after_write(
         if granted.orphan {
             detail["deciderFallback"] = json!("issuer_silent");
         }
+        if granted.self_decided {
+            detail["selfDecided"] = json!(true);
+        }
     };
     match op {
         "claim" if to == "claimed" => {
@@ -3126,6 +3155,9 @@ pub async fn after_write(
                 let mut detail = a.as_ref().map(AttemptFacts::detail).unwrap_or(json!({}));
                 detail["reopens"] = json!(reopens);
                 detail["storeAttempt"] = json!(target.map(|t| t.attempt));
+                if granted.self_decided {
+                    detail["selfDecided"] = json!(true);
+                }
                 gravity(
                     db,
                     c,
@@ -5149,6 +5181,93 @@ mod tests {
     }
 
     use super::*;
+
+    /// A task in review that `worker` submitted, issued by `issuer`, decided by `decider`.
+    fn in_review(issuer: Uuid, worker: Uuid, decider: Decider) -> Target {
+        Target {
+            state: "review".into(),
+            owner_id: Some(worker.to_string()),
+            created_by_id: Some(issuer.to_string()),
+            needs_review: true,
+            attempt: 1,
+            decider,
+            issuer: Some(issuer),
+            ..test_target()
+        }
+    }
+
+    #[test]
+    fn the_issuer_decides_on_its_own_accounts_work_and_nobody_else_on_theirs() {
+        let me = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        // One account: it issued the task and its runner did the work.
+        for decider in [Decider::Issuer, Decider::Lead(me), Decider::AnyLead] {
+            let t = in_review(me, me, decider.clone());
+            for verb in ["approve", "reject"] {
+                let g = judge_review(&t, me, verb)
+                    .unwrap_or_else(|e| panic!("{decider:?} {verb}: {e:?}"));
+                assert!(!g.fallback && !g.orphan, "{decider:?} {verb}");
+            }
+        }
+        // Another account's worker never decides on what it did for the issuer.
+        for decider in [Decider::Issuer, Decider::Lead(other), Decider::AnyLead] {
+            let t = in_review(me, other, decider.clone());
+            let e = judge_review(&t, other, "approve").unwrap_err();
+            assert!(
+                format!("{e:?}").contains("your own work"),
+                "{decider:?}: {e:?}"
+            );
+        }
+        // A named lead that is not the issuer: the issuer did the work, the lead decides; the
+        // issuer is not the decider, so it may not decide on its own work.
+        let t = in_review(me, me, Decider::Lead(other));
+        let e = judge_review(&t, me, "approve").unwrap_err();
+        assert!(format!("{e:?}").contains("your own work"), "{e:?}");
+        assert!(judge_review(&t, other, "approve").is_ok());
+        // A named lead that is not the issuer and did the work: the existing fallback (anyone
+        // else, the issuer included), never the lead itself.
+        let t = in_review(me, other, Decider::Lead(other));
+        assert!(judge_review(&t, me, "approve").unwrap().fallback);
+        assert!(judge_review(&t, other, "approve").is_err());
+    }
+
+    #[test]
+    fn the_issuer_reopens_and_retries_its_own_accounts_finished_work() {
+        let me = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let op = |task| TaskOpInput {
+            task: Some(task),
+            ..Default::default()
+        };
+        let ext = TaskExt::default();
+        let done = Target {
+            state: "done".into(),
+            ..in_review(me, me, Decider::Issuer)
+        };
+        let g = rights("reopen", &op(1), &ext, &done, me).unwrap();
+        assert!(g.root);
+        let failed = Target {
+            state: "failed".into(),
+            attempt: 3,
+            max_attempts: 3,
+            ..in_review(me, me, Decider::Issuer)
+        };
+        let g = rights("retry", &op(1), &ext, &failed, me).unwrap();
+        assert!(g.root);
+        // A foreign worker still cannot reopen or retry what it did for someone else.
+        let done = Target {
+            state: "done".into(),
+            ..in_review(me, other, Decider::AnyLead)
+        };
+        assert!(rights("reopen", &op(1), &ext, &done, other).is_err());
+        // Force-release keeps its own answer: the holder releases with its leaseEpoch.
+        let held = Target {
+            state: "claimed".into(),
+            ..in_review(me, me, Decider::Issuer)
+        };
+        let e = judge_force_release(&held, me).unwrap_err();
+        assert!(format!("{e:?}").contains("leaseEpoch"), "{e:?}");
+    }
 
     #[test]
     fn deciders_parse_and_group_is_not_yet() {

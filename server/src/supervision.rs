@@ -325,6 +325,9 @@ pub(crate) async fn supervise(
     if granted.orphan {
         detail["deciderFallback"] = json!("issuer_silent");
     }
+    if granted.self_decided {
+        detail["selfDecided"] = json!(true);
+    }
     let audit = Audit {
         action: "board.task.supervise".into(),
         target: format!("task:{team}#{n}"),

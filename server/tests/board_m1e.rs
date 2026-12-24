@@ -338,26 +338,11 @@ async fn self_approval_is_refused_in_every_shape() {
     let (bob, tb) = (&f.bob.0, &f.bob.1);
     let tm = "selfie";
 
-    // The issuer did the work itself (decider issuer): nobody may approve it.
+    // The issuer did the work itself (decider issuer): the issuer may decide on it (see
+    // `the_issuer_decides_on_its_own_accounts_work`); here another account takes the fallback.
     let n = add(app, ta, tm, json!({ "title": "mine", "review": true })).await;
     work(app, ta, tm, n).await;
-    let (_, ta2) = runner(&t.db, alice, "tablet").await;
     let sa = session(&t.db, alice, "browser").await;
-    assert_eq!(op(app, ta, tm, n, "approve", json!({})).await.status, 403);
-    assert_eq!(op(app, &ta2, tm, n, "approve", json!({})).await.status, 403);
-    let r = send(
-        app,
-        "POST",
-        &format!("/v1/teams/{tm}/tasks/{n}/approve"),
-        &session_headers(&sa),
-        None,
-    )
-    .await;
-    assert_eq!(r.status, 403, "{}", r.body);
-    assert!(r.json()["message"]
-        .as_str()
-        .unwrap()
-        .contains("your own work"));
     let n_self = n;
     // Others may not edit, cancel or change the decider of it (only approve/reject widen).
     for (o, body) in [
@@ -483,10 +468,105 @@ async fn self_approval_is_refused_in_every_shape() {
             .status,
         403
     );
-    assert_eq!(
-        op(app, ta, tm, n_self, "reopen", json!({})).await.status,
-        403
-    );
+    // The issuer (its own decider) reopens what its own account did, marked as such.
+    let r = op(app, ta, tm, n_self, "reopen", json!({})).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["selfDecided"], true, "{}", r.body);
+}
+
+#[tokio::test]
+async fn the_issuer_decides_on_its_own_accounts_work() {
+    let Some(url) = pg_url() else { return };
+    let t = setup_open(&url, "bc_m1e", "").await;
+    let f = four(&t).await;
+    let app = &t.app;
+    let (alice, ta) = (&f.alice.0, &f.alice.1);
+    let tb = &f.bob.1;
+    let tm = "solo";
+    let sa = session(&t.db, alice, "browser").await;
+    let marks = |db: &barycenter::db::Db, kind: &'static str| {
+        let q =
+            db.s(&format!(
+            "SELECT g.detail, (SELECT a.detail FROM @@.audit_log a WHERE a.action = 'board.task.{}'
+                               ORDER BY a.id DESC LIMIT 1)
+             FROM @@.gravity_events g WHERE g.kind = '{kind}' ORDER BY g.id DESC LIMIT 1",
+            if kind == "work_approved" { "approve" } else { "reject" }
+        ));
+        let pool = db.pool.clone();
+        async move {
+            sqlx::query_as::<_, (Value, Value)>(&q)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    for decider in ["issuer", "any_lead", &format!("lead:{}", alice.uid)] {
+        // One account: it issued the task, its runner did the work, its runner's token rejects.
+        let n = add(
+            app,
+            ta,
+            tm,
+            json!({ "title": "mine", "review": true, "decider": decider }),
+        )
+        .await;
+        work(app, ta, tm, n).await;
+        // Another account's worker is not involved; bob is not the decider of an issuer task.
+        let r = op(app, ta, tm, n, "reject", json!({ "reason": "redo" })).await;
+        assert_eq!(r.status, 200, "{decider}: {}", r.body);
+        assert_eq!(r.json()["selfDecided"], true, "{}", r.body);
+        assert_eq!(show(app, ta, tm, n).await["state"], "open");
+        let (detail, audit) = marks(&t.db, "work_rejected").await;
+        assert_eq!(detail["selfDecided"], true, "{detail}");
+        assert_eq!(audit["selfDecided"], true, "{audit}");
+        // Done again, then approved from the issuer's browser session.
+        work(app, ta, tm, n).await;
+        let r = send(
+            app,
+            "POST",
+            &format!("/v1/teams/{tm}/tasks/{n}/approve"),
+            &session_headers(&sa),
+            None,
+        )
+        .await;
+        assert_eq!(r.status, 200, "{decider}: {}", r.body);
+        assert_eq!(show(app, ta, tm, n).await["state"], "done");
+        let (detail, audit) = marks(&t.db, "work_approved").await;
+        assert_eq!(detail["selfDecided"], true, "{detail}");
+        assert_eq!(audit["selfDecided"], true, "{audit}");
+    }
+    // A foreign worker never decides on what it did for the issuer: the old refusal.
+    let n = add(
+        app,
+        ta,
+        tm,
+        json!({ "title": "theirs", "review": true, "decider": "any_lead" }),
+    )
+    .await;
+    work(app, tb, tm, n).await;
+    let r = op(app, tb, tm, n, "approve", json!({})).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(r.json()["message"]
+        .as_str()
+        .unwrap()
+        .contains("your own work"));
+    // A named lead that is not the issuer decides; the issuer that did the work may not.
+    let n = add(
+        app,
+        ta,
+        tm,
+        json!({ "title": "led", "review": true, "decider": format!("lead:{}", f.bob.0.uid) }),
+    )
+    .await;
+    work(app, ta, tm, n).await;
+    let r = op(app, ta, tm, n, "approve", json!({})).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(r.json()["message"]
+        .as_str()
+        .unwrap()
+        .contains("your own work"));
+    let r = op(app, tb, tm, n, "approve", json!({})).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.json().get("selfDecided").is_none(), "{}", r.body);
 }
 
 #[tokio::test]
