@@ -167,7 +167,8 @@ jobs:
         run: cargo test --locked -p cosmea --test container_real -- --nocapture --test-threads=1
 
   # The release build runs on a pull request that changed the release files, and only then: it
-  # needs a macOS runner. client/tests/release_files.rs checks this job and the next one.
+  # needs a macOS runner; a change of the dependencies or the toolchain runs it too.
+  # client/tests/release_files.rs checks this job and the next one.
   release-files:
     name: Did the release files change
     if: github.event_name == 'pull_request'
@@ -192,8 +193,15 @@ jobs:
             .github/workflows/build-release.yml \
             .github/workflows/ci.yml \
             .github/workflows/release.yml \
+            Cargo.lock \
+            Cargo.toml \
+            about.toml \
+            client/Cargo.toml \
             client/tests/release_files.rs \
-            scripts/release)"
+            rust-toolchain.toml \
+            scripts/release \
+            server/Cargo.toml \
+            store/Cargo.toml)"
           echo "release files changed: ${files:-none}"
           if [ -n "$files" ]; then changed=true; else changed=false; fi
           echo "changed=$changed" >> "$GITHUB_OUTPUT"

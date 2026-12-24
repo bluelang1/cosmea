@@ -3151,3 +3151,119 @@ async fn a_worker_may_not_run_it() {
     assert_eq!(before, tree(&c.root, None));
     assert_eq!(b.asked(), Vec::<String>::new());
 }
+
+// ---- Line editing on a real terminal ----
+
+/// `cosmea init --no-browser` on a pseudo-terminal made by the system's `script` program, the
+/// keys typed one at a time once the question for the server's address is shown. The answer is seen in the
+/// sign-in step's line; the program is ended after `until` (or its own end). Returns the exit
+/// code (None: ended here) and everything the terminal showed. None: there is no `script`.
+fn on_a_terminal(c: &Computer, keys: &[&str], until: &str) -> Option<(Option<i32>, String)> {
+    use std::io::{Read, Write};
+    let script = Path::new("/usr/bin/script");
+    if !script.exists() {
+        eprintln!("skipped: no {}", script.display());
+        return None;
+    }
+    let exe = env!("CARGO_BIN_EXE_cosmea");
+    let mut cmd = std::process::Command::new(script);
+    if cfg!(target_os = "macos") {
+        cmd.args(["-q", "-e", "/dev/null", exe, "init", "--no-browser"]);
+    } else {
+        let line = format!("'{exe}' init --no-browser");
+        cmd.args(["-q", "-e", "-c", &line, "/dev/null"]);
+    }
+    let mut child = cmd
+        .current_dir(&c.root)
+        .env_clear()
+        .env("HOME", &c.root)
+        .env("COSMEA_CONFIG_DIR", c.cfg())
+        .env("PATH", c.root.join("bin"))
+        .env("TERM", "xterm")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let shown = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let mut stdout = child.stdout.take().unwrap();
+    let into = shown.clone();
+    let reader = std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n @ 1..) = stdout.read(&mut buf) {
+            into.lock().unwrap().extend_from_slice(&buf[..n]);
+        }
+    });
+    let text = || String::from_utf8_lossy(&shown.lock().unwrap()).into_owned();
+    let wait_for = |what: &str| {
+        let end = std::time::Instant::now() + WAIT;
+        while !text().contains(what) && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        text().contains(what)
+    };
+    let mut stdin = child.stdin.take().unwrap();
+    assert!(wait_for("server's address"), "no question: {}", text());
+    for key in keys {
+        // One key per read of the editor, as typed.
+        std::thread::sleep(Duration::from_millis(100));
+        stdin.write_all(key.as_bytes()).unwrap();
+        stdin.flush().unwrap();
+    }
+    let seen = wait_for(until);
+    // A little while for an end that follows what was shown.
+    let end = std::time::Instant::now() + Duration::from_secs(2);
+    while child.try_wait().unwrap().is_none() && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let code = match child.try_wait().unwrap() {
+        Some(status) => status.code(),
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            None
+        }
+    };
+    drop(stdin);
+    let _ = reader.join();
+    assert!(seen, "{until:?} not shown: {}", text());
+    Some((code, text()))
+}
+
+#[test]
+fn arrow_keys_move_inside_the_answer() {
+    let c = Computer::new();
+    let keys = ["https://ab", "\x1b[D", "X", "\x1b[F", ".invalid", "\r"];
+    // The address is written in lower case once taken; the editor shows it as typed.
+    let want = "signing in to https://axb.invalid (";
+    if let Some((_, shown)) = on_a_terminal(&c, &keys, want) {
+        assert!(shown.contains("https://aXb.invalid"), "{shown}");
+        assert!(!shown.contains("control characters"), "{shown}");
+    }
+}
+
+#[test]
+fn backspace_erases_a_whole_wide_character() {
+    let c = Computer::new();
+    let keys = ["https://", "한", "\x7f", "y.invalid", "\r"];
+    let want = "signing in to https://y.invalid (";
+    if let Some((_, shown)) = on_a_terminal(&c, &keys, want) {
+        assert!(!shown.contains("not UTF-8"), "{shown}");
+    }
+}
+
+#[test]
+fn ctrl_c_at_a_question_stops_init() {
+    let c = Computer::new();
+    let before = tree(&c.root, None);
+    let keys = ["https://a", "\x03"];
+    if let Some((code, shown)) = on_a_terminal(&c, &keys, init::STOPPED) {
+        // Wait for the end (the message comes just before it).
+        assert!(
+            shown.contains(&format!("cosmea: {}", init::STOPPED)),
+            "{shown}"
+        );
+        assert_ne!(code, Some(0), "{shown}");
+        assert_eq!(before, tree(&c.root, None), "nothing written");
+    }
+}

@@ -513,14 +513,22 @@ const NEVER: [&str; 24] = [
     "imagetools",
 ];
 
-/// Files whose change on a pull request starts the dry run.
-const RELEASE_FILES: [&str; 6] = [
+/// Files whose change on a pull request starts the dry run: the release files, and what the
+/// released binaries are built from (dependencies, manifests, toolchain, licence list).
+const RELEASE_FILES: [&str; 13] = [
     ".cargo/audit.toml",
     ".github/workflows/build-release.yml",
     ".github/workflows/ci.yml",
     ".github/workflows/release.yml",
+    "Cargo.lock",
+    "Cargo.toml",
+    "about.toml",
+    "client/Cargo.toml",
     "client/tests/release_files.rs",
+    "rust-toolchain.toml",
     "scripts/release",
+    "server/Cargo.toml",
+    "store/Cargo.toml",
 ];
 
 /// The whole job of `ci.yml` that calls the build: no `secrets`, `with` or `permissions`.
@@ -2432,7 +2440,8 @@ fn the_checkers_bite_on_ci() {
                 "git diff --name-only --no-renames \"${{ github.event.pull_request.base.sha }}...",
             ),
             (ci_compare, "            .cargo/audit.toml \\\n", ""),
-            (ci_compare, "            scripts/release)\"", "            x)\""),
+            (ci_compare, "            Cargo.lock \\\n", ""),
+            (ci_compare, "            store/Cargo.toml)\"", "            x)\""),
             (
                 ci_secrets,
                 step,
