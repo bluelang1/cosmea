@@ -210,8 +210,16 @@ other `/v1` routes.
     task or of someone else's, changing `review`: only the task's decider, and never the account
     whose work it is (no self-approval from any runner or session). One exception: the issuer's
     account, when it is also the decider (`issuer`, `any_lead`, or `lead:` naming itself), may
-    approve, reject, reopen and retry past `maxAttempts` its own account's work, recorded as
-    `selfDecided` and earning no gravity for anyone. When the decider itself did
+    approve, reject, take the supervision of, reopen and retry (past `maxAttempts`, or a
+    discarded `any_lead` task its own runner failed) its own account's work, recorded as
+    `selfDecided` and earning no gravity for anyone. Only on the lead channel: a person's browser
+    session or a call through the MCP endpoint (`/mcp`); a runner's token on the plain `/v1/...`
+    API gets the "your own work" refusal. The MCP endpoint accepts the runner's token too, so this
+    is a default that keeps runner programs out, not a boundary against a stolen token. The
+    issuer's own supervision lease counts as the decider's by right (it pre-empts a lease taken
+    through the orphan fallback) and is bounded by `supervise_hold_max_secs` like any other. A
+    discarded task whose store state is `open` has no owner, so the plain decider rule applies to
+    it. When the decider itself did
     the submitted work, approve and reject (only those) fall to any other active account,
     recorded as `deciderFallback`. `type`: the issuer or the decider, not the owner while it holds
     the task; `decider`: the issuer or the named lead. Tasks from before v6 have type `other` and
@@ -227,7 +235,8 @@ other `/v1` routes.
   - **Every task** carries `type`, `decider`, `issuer`, `leaseEpoch`, `times` (lifecycle,
     RFC 3339 from the database clock: `firstClaimedAt startedAt firstFinalizedAt` once,
     `submittedAt approvedAt rejectedAt failedAt cancelledAt` the latest cycle, `finalizedAt`
-    cleared by reopen/retry, `lastCheckpointAt`) and `origin`; every post
+    cleared by reopen/retry, `lastCheckpointAt`) and `origin`; the answer to a decision made
+    under the issuer exception carries `selfDecided: true` (absent otherwise); every post
     carries `origin`: `{accountUid, nickname, runner: {uid, name} | "session", writtenBy: agent |
     person | unknown}`.
   - **Gravity events** (`work_approved work_rejected attempt_failed lease_expired task_cancelled

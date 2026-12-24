@@ -9,8 +9,8 @@
 //!   from the same approver to the same worker within the pair window. Same-account approvals
 //!   and approvals after a rejection add 0.
 //! - Lowers: another account's rejection (halved per earlier rejection from the same rejecter
-//!   to the same worker within the window; a same-account rejection adds 0), a failed attempt, a counted lease expiry or rescue, a counted release,
-//!   a discard after more than one attempt. Server and runner reasons that never count a
+//!   to the same worker within the window; a same-account rejection adds 0), a failed attempt,
+//!   a counted lease expiry or rescue, a counted release, a discard after more than one attempt. Server and runner reasons that never count a
 //!   failure (`hold_limit`, `question_timed_out`, [`crate::board_meta::VOLUNTARY_REASONS`]) and
 //!   issuer-caused ends ([`ISSUER_REASONS`]) add 0.
 //! - Token use never enters: an [`Event`] has no token field.
