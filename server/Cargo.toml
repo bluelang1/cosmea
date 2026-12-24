@@ -37,7 +37,7 @@ sha2 = "0.10"
 # trust store (no OpenSSL), no default features (no proxy discovery, no HTTP/2, no cookies).
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
 # ID token signatures (RS256 / ES256 against the provider's JWKS); ring backend, no PEM parsing.
-jsonwebtoken = { version = "9.3", default-features = false }
+jsonwebtoken = { version = "10.3", default-features = false }
 # PKCE challenge (base64url of SHA-256) and building provider URLs.
 base64 = "0.22"
 url = "2"
