@@ -362,12 +362,17 @@ pub struct OidcProvider {
     pub jwks_fetches: std::sync::atomic::AtomicU64,
 }
 
+/// The claims `verify` reads. The time claims are typed integers on purpose: a token whose
+/// `exp`, `iat` or `nbf` has another JSON type (a string, a float, null, an object) fails to
+/// deserialize and is refused, whatever the JWT library makes of it.
 #[derive(Debug, Deserialize)]
 struct IdClaims {
     sub: String,
     aud: Value,
     exp: i64,
     iat: i64,
+    /// Optional, but when present it must be an integer: an explicit `null` is refused too.
+    #[serde(default, deserialize_with = "present_i64")]
     nbf: Option<i64>,
     nonce: Option<String>,
     azp: Option<String>,
@@ -376,6 +381,55 @@ struct IdClaims {
     email_verified: Value,
     hd: Option<String>,
     preferred_username: Option<String>,
+}
+
+/// An optional integer claim that, when the key is there, must hold an integer (not null).
+fn present_i64<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    i64::deserialize(d).map(Some)
+}
+
+/// The ID token's signature, algorithm, issuer and audience, and the claims as `IdClaims`.
+/// Times are not checked here: `verify` checks them against the database clock.
+fn decode_id_claims(
+    id_token: &str,
+    key: &DecodingKey,
+    alg: Algorithm,
+    issuer: &str,
+    client_id: &str,
+) -> Result<IdClaims, Failure> {
+    if !crate::jwt_ring::install() {
+        return Err(Failure::Upstream(
+            "another JWT crypto provider is installed".into(),
+        ));
+    }
+    let mut v = Validation::new(alg);
+    v.validate_exp = false;
+    v.validate_nbf = false;
+    v.leeway = 0;
+    // Every claim `verify` relies on must be present and of the right type; `iat` and `nbf`
+    // (which the library does not know as required) are enforced by `IdClaims`' types.
+    v.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+    v.set_issuer(&[issuer]);
+    v.set_audience(&[client_id]);
+    // A fixed text per kind: some error kinds carry claim values or token parts.
+    jsonwebtoken::decode::<IdClaims>(id_token, key, &v)
+        .map(|data| data.claims)
+        .map_err(|e| {
+            use jsonwebtoken::errors::ErrorKind as K;
+            let why = match e.kind() {
+                K::InvalidSignature => "bad signature",
+                K::InvalidIssuer => "wrong issuer",
+                K::InvalidAudience => "wrong audience",
+                // `Json`: the payload does not fit `IdClaims` (or is not JSON at all).
+                K::MissingRequiredClaim(_) | K::InvalidClaimFormat(_) | K::Json(_) => {
+                    "a claim is missing or has the wrong type"
+                }
+                K::InvalidAlgorithm | K::InvalidAlgorithmName => "algorithm not allowed",
+                K::InvalidToken | K::Base64(_) | K::Utf8(_) => "malformed",
+                _ => "not valid",
+            };
+            Failure::Rejected(format!("the ID token was refused: {why}"))
+        })
 }
 
 impl OidcProvider {
@@ -585,29 +639,14 @@ impl OidcProvider {
         let key = self
             .key_for(http, d, header.kid.as_deref(), header.alg)
             .await?;
-        let mut v = Validation::new(header.alg);
         // Times are checked below against the database clock.
-        v.validate_exp = false;
-        v.validate_nbf = false;
-        v.leeway = 0;
-        v.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
-        v.set_issuer(&[&self.cfg.issuer]);
-        v.set_audience(&[&self.cfg.client_id]);
-        // A fixed text per kind: some error kinds carry claim values or token parts.
-        let data = jsonwebtoken::decode::<IdClaims>(id_token, &key, &v).map_err(|e| {
-            use jsonwebtoken::errors::ErrorKind as K;
-            let why = match e.kind() {
-                K::InvalidSignature => "bad signature",
-                K::InvalidIssuer => "wrong issuer",
-                K::InvalidAudience => "wrong audience",
-                K::MissingRequiredClaim(_) => "a required claim is missing",
-                K::InvalidAlgorithm | K::InvalidAlgorithmName => "algorithm not allowed",
-                K::InvalidToken | K::Base64(_) | K::Json(_) | K::Utf8(_) => "malformed",
-                _ => "not valid",
-            };
-            Failure::Rejected(format!("the ID token was refused: {why}"))
-        })?;
-        let c = data.claims;
+        let c = decode_id_claims(
+            id_token,
+            &key,
+            header.alg,
+            &self.cfg.issuer,
+            &self.cfg.client_id,
+        )?;
         let now = now.timestamp();
         if c.exp + LEEWAY_SECS <= now {
             return Err(reject("the ID token has expired"));
@@ -714,6 +753,84 @@ fn pick_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An ES256 ID token over `claims`, and the key that verifies it.
+    fn es256_token(claims: &Value) -> (String, DecodingKey) {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use base64::Engine;
+        use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        let kp = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
+            .unwrap();
+        let p = kp.public_key().as_ref();
+        let key = DecodingKey::from_ec_components(
+            &URL_SAFE_NO_PAD.encode(&p[1..33]),
+            &URL_SAFE_NO_PAD.encode(&p[33..65]),
+        )
+        .unwrap();
+        let signed = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(br#"{"alg":"ES256","typ":"JWT"}"#),
+            URL_SAFE_NO_PAD.encode(claims.to_string())
+        );
+        let sig = kp.sign(&rng, signed.as_bytes()).unwrap();
+        (
+            format!("{signed}.{}", URL_SAFE_NO_PAD.encode(sig.as_ref())),
+            key,
+        )
+    }
+
+    #[test]
+    fn id_tokens_with_mistyped_time_claims_are_refused_with_a_clear_reason() {
+        let now = chrono::Utc::now().timestamp();
+        let good = serde_json::json!({
+            "iss": "https://idp.example", "aud": "client", "sub": "s1",
+            "iat": now, "exp": now + 300,
+        });
+        let decode = |c: &Value| {
+            let (token, key) = es256_token(c);
+            decode_id_claims(
+                &token,
+                &key,
+                Algorithm::ES256,
+                "https://idp.example",
+                "client",
+            )
+        };
+        let c = decode(&good).expect("a well-typed token decodes");
+        assert_eq!((c.exp, c.iat, c.nbf), (now + 300, now, None));
+        let mut with_nbf = good.clone();
+        with_nbf["nbf"] = serde_json::json!(now);
+        assert_eq!(decode(&with_nbf).unwrap().nbf, Some(now));
+
+        // jsonwebtoken 10.3 counts a mistyped `exp` as present and, with its own time checks
+        // off, would let it through: `IdClaims`' integer types are what refuse it.
+        let want = "the ID token was refused: a claim is missing or has the wrong type";
+        let cases = [
+            ("exp", Some(serde_json::json!((now + 300).to_string()))),
+            ("exp", Some(Value::Null)),
+            ("exp", Some(serde_json::json!((now + 300) as f64 + 0.5))),
+            ("exp", None),
+            ("nbf", Some(serde_json::json!((now + 600).to_string()))),
+            ("nbf", Some(Value::Null)),
+            ("nbf", Some(serde_json::json!({ "at": now + 600 }))),
+            ("iat", Some(serde_json::json!(now.to_string()))),
+            ("iat", None),
+        ];
+        for (claim, value) in cases {
+            let mut c = good.clone();
+            match &value {
+                Some(v) => c[claim] = v.clone(),
+                None => drop(c.as_object_mut().unwrap().remove(claim)),
+            }
+            match decode(&c) {
+                Err(Failure::Rejected(m)) => assert_eq!(m, want, "{claim} = {value:?}"),
+                Err(e) => panic!("{claim} = {value:?}: {e:?}"),
+                Ok(_) => panic!("{claim} = {value:?}: accepted"),
+            }
+        }
+    }
 
     #[test]
     fn the_pkce_challenge_is_rfc_7636_s256() {

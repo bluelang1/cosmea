@@ -109,7 +109,7 @@ files: `LICENSING.md`.
 | is_terminal_polyfill | 1.70.2 | MIT OR Apache-2.0 |
 | itoa | 1.0.19 | MIT OR Apache-2.0 |
 | js-sys | 0.3.107 | MIT OR Apache-2.0 |
-| jsonwebtoken | 9.3.1 | MIT |
+| jsonwebtoken | 10.3.0 | MIT |
 | lazy_static | 1.5.1 | MIT OR Apache-2.0 |
 | libc | 0.2.191 | MIT OR Apache-2.0 |
 | libredox | 0.1.25 | MIT |
@@ -171,6 +171,7 @@ files: `LICENSING.md`.
 | sharded-slab | 0.1.7 | MIT |
 | shlex | 2.0.1 | MIT OR Apache-2.0 |
 | signal-hook-registry | 1.4.8 | MIT OR Apache-2.0 |
+| signature | 2.2.0 | Apache-2.0 OR MIT |
 | slab | 0.4.12 | MIT |
 | smallvec | 1.16.6 | MIT OR Apache-2.0 |
 | socket2 | 0.6.5 | MIT OR Apache-2.0 |
@@ -5121,6 +5122,7 @@ Used by:
 - hmac 0.12.1
 - md-5 0.10.6
 - sha2 0.10.9
+- signature 2.2.0
 
 ```text
                               Apache License
@@ -8764,7 +8766,7 @@ SOFTWARE.
 ### MIT License
 
 Used by:
-- jsonwebtoken 9.3.1
+- jsonwebtoken 10.3.0
 
 ```text
 The MIT License (MIT)
