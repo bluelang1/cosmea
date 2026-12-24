@@ -73,6 +73,12 @@ pub const NO_USABLE_ANSWER: &str =
 /// Said when a typed answer is not UTF-8 text; the question is then asked again.
 pub const NOT_TEXT: &str = "the answer held bytes that are not UTF-8 text; switch the keyboard to plain Latin input and type it again";
 pub const NO_TEXT_ANSWER: &str = "the answer held bytes that are not UTF-8 text each time; switch the keyboard to plain Latin input and run `cosmea init` again (what is done already is skipped)";
+/// Said when a typed answer holds control characters (an arrow key leaves ESC `[` `D` in it);
+/// the question is then asked again.
+pub const CONTROL_CHARS: &str = "the answer held control characters: arrow keys do not work here; use Backspace, or Ctrl-U to clear the line, and type it again";
+pub const NO_CONTROL_FREE_ANSWER: &str = "the answer held control characters each time: arrow keys do not work here; use Backspace, or Ctrl-U to clear the line, and run `cosmea init` again (what is done already is skipped)";
+/// When the tries were used up by both kinds of answer.
+pub const NO_PLAIN_ANSWER: &str = "the answer held bytes that are not UTF-8 text or control characters each time; type plain Latin text (no arrow keys; Backspace, or Ctrl-U to clear the line) and run `cosmea init` again (what is done already is skipped)";
 pub const BAD_SERVER: &str = "that is not a server's address (https, plain http only to this computer; no user name, password or path)";
 pub const NOT_A_WORKER_YET: &str =
     "that product is not available as a worker yet (available: claude)";
@@ -192,20 +198,37 @@ impl Ask for Terminal {
 
 /// `prompt`, then one line from `input`. A line that is not UTF-8 text does not end `init`: an
 /// input method can leave such bytes (also when a character it typed is erased on a terminal
-/// that erases one byte at a time), so the question is asked again, [`TRIES`] times in all.
+/// that erases one byte at a time), so the question is asked again, [`TRIES`] times in all. So
+/// is a line with a control character: the line is read as typed, without line editing, and an
+/// arrow key puts ESC `[` `D` (and the like) into it. A tab is kept: every answer is trimmed or
+/// split on white space.
 fn ask_line(input: &mut dyn BufRead, out: &mut dyn Write, prompt: &str) -> Result<String, String> {
-    let mut left = TRIES;
+    let (mut left, mut not_text, mut control) = (TRIES, false, false);
     loop {
         let _ = write!(out, "{prompt}");
         let _ = out.flush();
         match read_answer(input) {
-            Ok(Some(answer)) => return Ok(answer),
-            Ok(None) => {
+            Ok(Some(answer)) if !answer.chars().any(|c| c.is_control() && c != '\t') => {
+                return Ok(answer)
+            }
+            Ok(answer) => {
+                let hint = if answer.is_some() {
+                    control = true;
+                    CONTROL_CHARS
+                } else {
+                    not_text = true;
+                    NOT_TEXT
+                };
                 left -= 1;
                 if left == 0 {
-                    return Err(NO_TEXT_ANSWER.into());
+                    return Err(match (not_text, control) {
+                        (true, true) => NO_PLAIN_ANSWER,
+                        (true, false) => NO_TEXT_ANSWER,
+                        _ => NO_CONTROL_FREE_ANSWER,
+                    }
+                    .into());
                 }
-                line(out, NOT_TEXT);
+                line(out, hint);
             }
             Err(e) => {
                 // The error starts on a line of its own.
@@ -1552,6 +1575,54 @@ mod tests {
         assert!(NO_TEXT_ANSWER.contains("not UTF-8 text"));
         assert_eq!(shown.matches("Which? ").count(), TRIES, "{shown}");
         assert_eq!(shown.matches(NOT_TEXT).count(), TRIES - 1, "{shown}");
+    }
+
+    #[test]
+    fn an_answer_with_control_characters_is_asked_again() {
+        // The left arrow pressed to fix a letter: the line is read as typed.
+        let (answer, shown) = on_terminal(&mut &b"tea\x1b[Dm-a\nteam-a\n"[..]);
+        assert_eq!(answer, Ok("team-a".into()));
+        assert_eq!(shown, format!("Which? {CONTROL_CHARS}\nWhich? "));
+        assert_eq!(shown.matches(CONTROL_CHARS).count(), 1);
+        assert!(CONTROL_CHARS.contains("arrow keys") && CONTROL_CHARS.contains("Ctrl-U"));
+
+        // Up arrow, a bare ESC, a carriage return inside, a DEL from another Backspace setting.
+        let (answer, shown) = on_terminal(&mut &b"\x1b[A\n3\x1b\r\nye\rs\n2\x7f\n3\n"[..]);
+        assert_eq!(answer, Err(NO_CONTROL_FREE_ANSWER.into()));
+        assert_eq!(shown.matches("Which? ").count(), TRIES, "{shown}");
+        assert_eq!(shown.matches(CONTROL_CHARS).count(), TRIES - 1, "{shown}");
+        assert!(!shown.contains(NOT_TEXT), "{shown}");
+
+        // Both kinds share the tries; each is named when it happens.
+        let (answer, shown) = on_terminal(&mut &b"\xed\x95\nclau\x1b[Dde\nclaude\n"[..]);
+        assert_eq!(answer, Ok("claude".into()));
+        assert_eq!(
+            shown,
+            format!("Which? {NOT_TEXT}\nWhich? {CONTROL_CHARS}\nWhich? ")
+        );
+        let (answer, _) = on_terminal(&mut &b"\x1b[D\n\xff\n\x1b[C\nclaude\n"[..]);
+        assert_eq!(answer, Err(NO_PLAIN_ANSWER.into()));
+        let (answer, _) = on_terminal(&mut &b"\x1b[D\n\x1b[C\n\xff\nclaude\n"[..]);
+        assert_eq!(
+            answer,
+            Err(NO_PLAIN_ANSWER.into()),
+            "the last one decides nothing"
+        );
+
+        // Plain Enter (the default) and a tab stay answers: every answer is trimmed or split.
+        assert_eq!(
+            on_terminal(&mut &b"\n"[..]),
+            (Ok(String::new()), "Which? ".into())
+        );
+        assert_eq!(
+            on_terminal(&mut &b"implement\ttest\r\n"[..]),
+            (Ok("implement\ttest".into()), "Which? ".into())
+        );
+        assert_eq!(
+            types_of(&words("implement\ttest")),
+            Ok(v(&["implement", "test"]))
+        );
+        assert_eq!(yes_no("\ty\t"), Ok(true));
     }
 
     /// A reader that fails once with the error, then reads the bytes.

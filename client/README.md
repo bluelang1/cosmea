@@ -140,6 +140,10 @@ that one, and says so when it is out of date.
 
 `--dry-run` prints every step and asks, sends, starts and writes nothing.
 
+Answers are read as plain lines, without line editing: arrow keys do not move the cursor
+(Backspace and Ctrl-U work), and an answer with control characters or bytes that are not UTF-8
+is asked again, three times in all.
+
 An option answers its question. When the input is not a terminal, `init` refuses to start unless
 `--yes` is given, and `--yes` needs **every** choice as an option: `--server`, `--workers`,
 `--register` (`claude`, `codex`, `gemini` or `none`) and `--service`, with `--workers yes` also
