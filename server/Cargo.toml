@@ -36,8 +36,11 @@ sha2 = "0.10"
 # Sign-in (M1c part 2). Outbound HTTPS to identity providers: rustls with ring and the system
 # trust store (no OpenSSL), no default features (no proxy discovery, no HTTP/2, no cookies).
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
-# ID token signatures (RS256 / ES256 against the provider's JWKS); ring backend, no PEM parsing.
-jsonwebtoken = { version = "9.3", default-features = false }
+# ID token signatures (RS256 / ES256 against the provider's JWKS); no PEM parsing. jsonwebtoken
+# 10 leaves the cryptography to a provider: neither built-in one (aws-lc-rs, RustCrypto) is
+# enabled; src/jwt_ring.rs verifies with the ring that rustls already ships (one crypto stack).
+jsonwebtoken = { version = "10.3", default-features = false }
+ring = "0.17"
 # PKCE challenge (base64url of SHA-256) and building provider URLs.
 base64 = "0.22"
 url = "2"
@@ -52,11 +55,12 @@ ipnet = "2"
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
-# The fake identity provider in tests/signin.rs signs ID tokens with a P-256 key made at run time.
-ring = "0.17"
-# An RSA key made at test time for the RS256 ID token test (ring cannot generate RSA keys);
-# no key is ever written to the repository.
-rsa = "0.9"
+# The fake identity provider in tests/signin.rs signs ID tokens with ring (a normal dependency
+# above), with keys made at run time.
+# RSA keys made at test time for the RS256 ID token tests (ring cannot generate RSA keys, nor
+# sign with one under 2048 bits), and PKCS#1 v1.5 signing with them (the `pkcs1v15` feature
+# pulls in no other crate); no key is ever written to the repository.
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 
 [lints.rust]
 unsafe_code = "forbid"

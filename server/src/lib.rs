@@ -24,6 +24,7 @@ pub mod device;
 pub mod gravity;
 pub mod http;
 pub mod idempotency;
+pub mod jwt_ring;
 pub mod landing;
 pub mod landing_page;
 pub mod mcp;

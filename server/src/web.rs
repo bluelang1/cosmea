@@ -83,6 +83,12 @@ impl SignIn {
         let Some(public) = cfg.public_url.clone() else {
             return Ok(None);
         };
+        // Once, before any ID token is checked: a clash surfaces here, at start-up.
+        if !crate::jwt_ring::install() {
+            return Err(
+                "cannot set up ID token checks: another JWT crypto provider is installed".into(),
+            );
+        }
         Ok(Some(Arc::new(SignIn {
             cookies: Cookies {
                 secure: public.https,

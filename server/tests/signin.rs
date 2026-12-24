@@ -27,7 +27,6 @@ use barycenter::web::SignIn;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use http_body_util::BodyExt;
-use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::Connection;
@@ -58,15 +57,58 @@ const IDP_CLIENT: &str = "idp-client";
 const GH_SECRET: &str = "not-real-not-real";
 const IDP_SECRET: &str = "not-real-either";
 
+/// The fake provider's signing key. Tokens are signed here independently of the server's JWT
+/// library (which, in Barycenter, only verifies): ES256 and HS256 with `ring`, RS256 with the
+/// `rsa` crate (ring will not sign with an RSA key under 2048 bits, which one test needs).
+enum Signer {
+    Es256(ring::signature::EcdsaKeyPair),
+    Rs256(Box<rsa::PrivateKey>),
+    /// For the algorithm-confusion case: an HMAC key made of public key bytes.
+    Hs256(ring::hmac::Key),
+}
+
 struct Key {
     kid: String,
-    enc: EncodingKey,
+    signer: Signer,
     jwk: Value,
     public: Vec<u8>,
 }
 
 fn b64(b: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(b)
+}
+
+/// A compact JWS: `header` (with `alg` set from the key) and `claims`, signed with `signer`.
+fn jws(signer: &Signer, mut header: Value, claims: &Value) -> String {
+    header["alg"] = json!(match signer {
+        Signer::Es256(_) => "ES256",
+        Signer::Rs256(_) => "RS256",
+        Signer::Hs256(_) => "HS256",
+    });
+    let signed = format!(
+        "{}.{}",
+        b64(header.to_string().as_bytes()),
+        b64(claims.to_string().as_bytes())
+    );
+    let rng = ring::rand::SystemRandom::new();
+    let sig = match signer {
+        Signer::Es256(kp) => kp.sign(&rng, signed.as_bytes()).unwrap().as_ref().to_vec(),
+        Signer::Rs256(k) => {
+            // RSASSA-PKCS1-v1_5 with SHA-256: the DigestInfo prefix, then the digest.
+            const SHA256_PREFIX: [u8; 19] = [
+                0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+                0x01, 0x05, 0x00, 0x04, 0x20,
+            ];
+            let digest = ring::digest::digest(&ring::digest::SHA256, signed.as_bytes());
+            let padding = rsa::Pkcs1v15Sign {
+                hash_len: Some(32),
+                prefix: SHA256_PREFIX.into(),
+            };
+            k.sign(padding, digest.as_ref()).unwrap()
+        }
+        Signer::Hs256(k) => ring::hmac::sign(k, signed.as_bytes()).as_ref().to_vec(),
+    };
+    format!("{signed}.{}", b64(&sig))
 }
 
 /// A fresh P-256 key (ES256) with its JWK.
@@ -80,7 +122,7 @@ fn es256_key(kid: &str) -> Key {
     assert_eq!(public.len(), 65);
     Key {
         kid: kid.into(),
-        enc: EncodingKey::from_ec_der(pkcs8.as_ref()),
+        signer: Signer::Es256(kp),
         jwk: json!({
             "kty": "EC", "crv": "P-256", "use": "sig", "alg": "ES256", "kid": kid,
             "x": b64(&public[1..33]), "y": b64(&public[33..65]),
@@ -89,23 +131,49 @@ fn es256_key(kid: &str) -> Key {
     }
 }
 
-/// A fresh 2048-bit RSA key (RS256), made at test time: no key is stored in the repository.
-fn rs256_key(kid: &str) -> Key {
-    use rsa::pkcs1::EncodeRsaPrivateKey;
+/// Randomness for the `rsa` crate's key generation, from ring's system source.
+struct SysRng;
+impl rsa::rand_core::TryRng for SysRng {
+    type Error = std::convert::Infallible;
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        let mut b = [0; 4];
+        self.try_fill_bytes(&mut b)?;
+        Ok(u32::from_le_bytes(b))
+    }
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        let mut b = [0; 8];
+        self.try_fill_bytes(&mut b)?;
+        Ok(u64::from_le_bytes(b))
+    }
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+        use ring::rand::SecureRandom;
+        ring::rand::SystemRandom::new().fill(dst).unwrap();
+        Ok(())
+    }
+}
+impl rsa::rand_core::TryCryptoRng for SysRng {}
+
+/// A fresh RSA key (RS256) of `bits` bits, made at test time: no key is stored in the
+/// repository.
+fn rsa_key(kid: &str, bits: usize) -> Key {
     use rsa::traits::PublicKeyParts;
-    let mut rng = rsa::rand_core::OsRng;
-    let k = rsa::RsaPrivateKey::new(&mut rng, 2048).unwrap();
-    let der = k.to_pkcs1_der().unwrap();
-    let n = k.n().to_bytes_be();
+    let k = rsa::PrivateKey::new(&mut SysRng, bits).unwrap();
+    let n = k.n_bytes().to_vec();
+    assert_eq!(n.len() * 8, bits);
     Key {
         kid: kid.into(),
-        enc: EncodingKey::from_rsa_der(der.as_bytes()),
         jwk: json!({
             "kty": "RSA", "use": "sig", "alg": "RS256", "kid": kid,
-            "n": b64(&n), "e": b64(&k.e().to_bytes_be()),
+            "n": b64(&n), "e": b64(&k.e_bytes()),
         }),
+        signer: Signer::Rs256(Box::new(k)),
         public: n,
     }
+}
+
+/// An RS256 key of 2048 bits: what providers use, and the smallest the server accepts.
+fn rs256_key(kid: &str) -> Key {
+    rsa_key(kid, 2048)
 }
 
 #[derive(Clone)]
@@ -637,9 +705,7 @@ fn good_claims(t: &T, s: &Started, sub: &str, email: &str) -> Value {
 }
 
 fn sign(key: &Key, claims: &Value) -> String {
-    let mut h = Header::new(Algorithm::ES256);
-    h.kid = Some(key.kid.clone());
-    jsonwebtoken::encode(&h, claims, &key.enc).unwrap()
+    jws(&key.signer, json!({ "typ": "JWT", "kid": key.kid }), claims)
 }
 
 fn oidc_code(t: &T, s: &Started, id_token: String) -> String {
@@ -916,7 +982,7 @@ async fn oidc_sign_up_makes_an_admin_and_rejects_bad_id_tokens() {
     }
 
     // Every bad ID token is refused, and nothing is created.
-    let hs_key = EncodingKey::from_secret(&t.key.public);
+    let hs_key = Signer::Hs256(ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &t.key.public));
     type Bad = Box<dyn Fn(&T, &Started) -> String>;
     let cases: Vec<(&str, Bad, StatusCode)> = vec![
         (
@@ -991,9 +1057,7 @@ async fn oidc_sign_up_makes_an_admin_and_rejects_bad_id_tokens() {
             "HS256 with the public key",
             Box::new(move |t, s| {
                 let c = good_claims(t, s, "subject-2", "two@example.com");
-                let mut h = Header::new(Algorithm::HS256);
-                h.kid = Some("k1".into());
-                jsonwebtoken::encode(&h, &c, &hs_key).unwrap()
+                jws(&hs_key, json!({ "typ": "JWT", "kid": "k1" }), &c)
             }),
             StatusCode::FORBIDDEN,
         ),
@@ -1109,6 +1173,59 @@ async fn oidc_sign_up_makes_an_admin_and_rejects_bad_id_tokens() {
     let r = callback(&t, "idp", s.state(), &code, &s.cookie).await;
     assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
     assert_eq!(r.location(), "/");
+}
+
+/// A correctly signed ID token whose time claim has the wrong JSON type is refused, never
+/// accepted with the check skipped (advisory GHSA-h395-gr6q-cpjc against jsonwebtoken < 10.3).
+#[tokio::test]
+async fn oidc_refuses_id_tokens_with_mistyped_time_claims() {
+    let Some(url) = pg_url() else { return };
+    let t = setup(&url).await;
+    let cases: Vec<(&str, &str, Value)> = vec![
+        ("exp as a string", "exp", json!((now() + 300).to_string())),
+        (
+            "nbf as a string in the future",
+            "nbf",
+            json!((now() + 600).to_string()),
+        ),
+        ("iat as a string", "iat", json!(now().to_string())),
+        ("exp as null", "exp", Value::Null),
+        ("nbf as an object", "nbf", json!({ "at": now() + 600 })),
+        ("nbf as null", "nbf", Value::Null),
+    ];
+    // Every case is tried before the verdict, so a failure names all the accepted ones.
+    let mut wrong = Vec::new();
+    for (what, claim, value) in cases {
+        let s = start(&t, "idp", None).await;
+        let mut c = good_claims(&t, &s, "subject-1", "one@example.com");
+        c[claim] = value;
+        let code = oidc_code(&t, &s, sign(&t.key, &c));
+        let r = callback(&t, "idp", s.state(), &code, &s.cookie).await;
+        let refused = r.status == StatusCode::FORBIDDEN
+            && r.body.contains("could not be accepted")
+            && r.cookie("cosmea_session").is_none()
+            && r.cookie("cosmea_signup").is_none();
+        println!("{what}: {}", if refused { "refused" } else { "ACCEPTED" });
+        if !refused {
+            wrong.push(format!("{what}: {} {}", r.status, r.body));
+        }
+    }
+    assert!(wrong.is_empty(), "accepted: {wrong:#?}");
+    assert_eq!(count(&t.db, "SELECT count(*) FROM @@.accounts").await, 0);
+    assert_eq!(
+        count(&t.db, "SELECT count(*) FROM @@.pending_signups").await,
+        0
+    );
+    // The same token with well-typed claims is accepted.
+    let s = start(&t, "idp", None).await;
+    let code = oidc_code(
+        &t,
+        &s,
+        sign(&t.key, &good_claims(&t, &s, "subject-1", "one@example.com")),
+    );
+    let r = callback(&t, "idp", s.state(), &code, &s.cookie).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(r.location(), "/auth/signup");
 }
 
 #[tokio::test]
@@ -2523,38 +2640,118 @@ async fn rs256_id_tokens_are_accepted() {
     let rsa = rs256_key("rsa-1");
     t.fake.st.lock().unwrap().jwks.push(rsa.jwk.clone());
     let s = start(&t, "idp", None).await;
-    let code = oidc_code(&t, &s, {
-        let mut h = Header::new(Algorithm::RS256);
-        h.kid = Some(rsa.kid.clone());
-        jsonwebtoken::encode(
-            &h,
-            &good_claims(&t, &s, "rsa-sub", "rsa@example.com"),
-            &rsa.enc,
-        )
-        .unwrap()
-    });
+    let code = oidc_code(
+        &t,
+        &s,
+        sign(&rsa, &good_claims(&t, &s, "rsa-sub", "rsa@example.com")),
+    );
     let r = callback(&t, "idp", s.state(), &code, &s.cookie).await;
     assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
     assert_eq!(r.location(), "/auth/signup");
     // An RS256 header with the EC key's kid: the key family does not fit, refused.
     let s = start(&t, "idp", None).await;
-    let code = oidc_code(&t, &s, {
-        let mut h = Header::new(Algorithm::RS256);
-        h.kid = Some("k1".into());
-        jsonwebtoken::encode(
-            &h,
+    let code = oidc_code(
+        &t,
+        &s,
+        jws(
+            &rsa.signer,
+            json!({ "typ": "JWT", "kid": "k1" }),
             &good_claims(&t, &s, "rsa-sub", "rsa@example.com"),
-            &rsa.enc,
-        )
-        .unwrap()
-    });
+        ),
+    );
     assert_eq!(
         callback(&t, "idp", s.state(), &code, &s.cookie)
             .await
             .status,
         StatusCode::FORBIDDEN
     );
-    let _ = rsa.public.len();
+    assert_eq!(rsa.public.len(), 256, "a 2048-bit modulus");
+}
+
+/// `token` with its payload replaced by `claims`, the header and signature kept.
+fn with_payload(token: &str, claims: &Value) -> String {
+    let parts: Vec<&str> = token.split('.').collect();
+    assert_eq!(parts.len(), 3);
+    format!(
+        "{}.{}.{}",
+        parts[0],
+        b64(claims.to_string().as_bytes()),
+        parts[2]
+    )
+}
+
+/// Only a signature from the published key itself, over the token as sent, is accepted: each
+/// of these reaches signature verification (the `kid` names a published key of the right
+/// family) and is refused there.
+#[tokio::test]
+async fn id_tokens_whose_signature_does_not_verify_are_refused() {
+    let Some(url) = pg_url() else { return };
+    let t = setup(&url).await;
+    let rsa = rs256_key("rsa-1");
+    let small = rsa_key("rsa-small", 1024);
+    {
+        let mut st = t.fake.st.lock().unwrap();
+        st.jwks.push(rsa.jwk.clone());
+        st.jwks.push(small.jwk.clone());
+    }
+    type Make<'a> = Box<dyn Fn(&T, &Started) -> String + 'a>;
+    let cases: Vec<(&str, Make<'_>)> = vec![
+        (
+            "RS256 signed by a second RSA key under the published kid",
+            Box::new(|t, s| {
+                let other = rs256_key("rsa-1");
+                sign(&other, &good_claims(t, s, "rsa-sub", "rsa@example.com"))
+            }),
+        ),
+        (
+            "RS256 with the payload changed after signing",
+            Box::new(|t, s| {
+                let signed = sign(&rsa, &good_claims(t, s, "rsa-sub", "rsa@example.com"));
+                with_payload(&signed, &good_claims(t, s, "other-sub", "rsa@example.com"))
+            }),
+        ),
+        (
+            "ES256 with the payload changed after signing",
+            Box::new(|t, s| {
+                let signed = sign(&t.key, &good_claims(t, s, "subject-1", "one@example.com"));
+                with_payload(&signed, &good_claims(t, s, "other-sub", "one@example.com"))
+            }),
+        ),
+        (
+            "RS256 signed by a published 1024-bit key",
+            Box::new(|t, s| sign(&small, &good_claims(t, s, "small-sub", "rsa@example.com"))),
+        ),
+    ];
+    // Every case is tried before the verdict, so a failure names all the accepted ones.
+    let mut wrong = Vec::new();
+    for (what, make) in &cases {
+        let s = start(&t, "idp", None).await;
+        let code = oidc_code(&t, &s, make(&t, &s));
+        let r = callback(&t, "idp", s.state(), &code, &s.cookie).await;
+        let refused = r.status == StatusCode::FORBIDDEN
+            && r.body.contains("could not be accepted")
+            && r.cookie("cosmea_session").is_none()
+            && r.cookie("cosmea_signup").is_none();
+        println!("{what}: {}", if refused { "refused" } else { "ACCEPTED" });
+        if !refused {
+            wrong.push(format!("{what}: {} {}", r.status, r.body));
+        }
+    }
+    assert!(wrong.is_empty(), "accepted: {wrong:#?}");
+    assert_eq!(small.public.len(), 128, "a 1024-bit modulus");
+    assert_eq!(
+        count(&t.db, "SELECT count(*) FROM @@.pending_signups").await,
+        0
+    );
+    // The untouched RS256 token is accepted.
+    let s = start(&t, "idp", None).await;
+    let code = oidc_code(
+        &t,
+        &s,
+        sign(&rsa, &good_claims(&t, &s, "rsa-sub", "rsa@example.com")),
+    );
+    let r = callback(&t, "idp", s.state(), &code, &s.cookie).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
 }
 
 #[tokio::test]
