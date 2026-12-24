@@ -1111,6 +1111,58 @@ async fn oidc_sign_up_makes_an_admin_and_rejects_bad_id_tokens() {
     assert_eq!(r.location(), "/");
 }
 
+/// A correctly signed ID token whose time claim has the wrong JSON type is refused, never
+/// accepted with the check skipped (advisory GHSA-h395-gr6q-cpjc against jsonwebtoken < 10.3).
+#[tokio::test]
+async fn oidc_refuses_id_tokens_with_mistyped_time_claims() {
+    let Some(url) = pg_url() else { return };
+    let t = setup(&url).await;
+    let cases: Vec<(&str, &str, Value)> = vec![
+        ("exp as a string", "exp", json!((now() + 300).to_string())),
+        (
+            "nbf as a string in the future",
+            "nbf",
+            json!((now() + 600).to_string()),
+        ),
+        ("iat as a string", "iat", json!(now().to_string())),
+        ("exp as null", "exp", Value::Null),
+        ("nbf as an object", "nbf", json!({ "at": now() + 600 })),
+    ];
+    // Every case is tried before the verdict, so a failure names all the accepted ones.
+    let mut wrong = Vec::new();
+    for (what, claim, value) in cases {
+        let s = start(&t, "idp", None).await;
+        let mut c = good_claims(&t, &s, "subject-1", "one@example.com");
+        c[claim] = value;
+        let code = oidc_code(&t, &s, sign(&t.key, &c));
+        let r = callback(&t, "idp", s.state(), &code, &s.cookie).await;
+        let refused = r.status == StatusCode::FORBIDDEN
+            && r.body.contains("could not be accepted")
+            && r.cookie("cosmea_session").is_none()
+            && r.cookie("cosmea_signup").is_none();
+        println!("{what}: {}", if refused { "refused" } else { "ACCEPTED" });
+        if !refused {
+            wrong.push(format!("{what}: {} {}", r.status, r.body));
+        }
+    }
+    assert!(wrong.is_empty(), "accepted: {wrong:#?}");
+    assert_eq!(count(&t.db, "SELECT count(*) FROM @@.accounts").await, 0);
+    assert_eq!(
+        count(&t.db, "SELECT count(*) FROM @@.pending_signups").await,
+        0
+    );
+    // The same token with well-typed claims is accepted.
+    let s = start(&t, "idp", None).await;
+    let code = oidc_code(
+        &t,
+        &s,
+        sign(&t.key, &good_claims(&t, &s, "subject-1", "one@example.com")),
+    );
+    let r = callback(&t, "idp", s.state(), &code, &s.cookie).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(r.location(), "/auth/signup");
+}
+
 #[tokio::test]
 async fn an_unknown_key_id_refreshes_the_key_set_once() {
     let Some(url) = pg_url() else { return };
