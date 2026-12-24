@@ -70,6 +70,9 @@ pub const INPUT_ENDED: &str =
     "the input ended before the question was answered; run `cosmea init` again (what is done already is skipped)";
 pub const NO_USABLE_ANSWER: &str =
     "no usable answer; run `cosmea init` again (what is done already is skipped)";
+/// Said when a typed answer is not UTF-8 text; the question is then asked again.
+pub const NOT_TEXT: &str = "the answer held bytes that are not UTF-8 text; switch the keyboard to plain Latin input and type it again";
+pub const NO_TEXT_ANSWER: &str = "the answer held bytes that are not UTF-8 text each time; switch the keyboard to plain Latin input and run `cosmea init` again (what is done already is skipped)";
 pub const BAD_SERVER: &str = "that is not a server's address (https, plain http only to this computer; no user name, password or path)";
 pub const NOT_A_WORKER_YET: &str =
     "that product is not available as a worker yet (available: claude)";
@@ -183,28 +186,64 @@ struct Terminal;
 
 impl Ask for Terminal {
     fn ask(&mut self, _: Question, prompt: &str) -> Result<String, String> {
-        let mut out = std::io::stdout();
-        let _ = write!(out, "{prompt}");
-        let _ = out.flush();
-        read_answer(&mut std::io::stdin().lock()).inspect_err(|_| {
-            // The error starts on a line of its own.
-            let _ = writeln!(out);
-        })
+        ask_line(&mut std::io::stdin().lock(), &mut std::io::stdout(), prompt)
     }
 }
 
-/// One line of at most [`ANSWER_MAX`] bytes: the rest of a longer one would answer the next
-/// question.
-fn read_answer(input: &mut dyn BufRead) -> Result<String, String> {
-    let mut line = String::new();
+/// `prompt`, then one line from `input`. A line that is not UTF-8 text does not end `init`: an
+/// input method can leave such bytes (also when a character it typed is erased on a terminal
+/// that erases one byte at a time), so the question is asked again, [`TRIES`] times in all.
+fn ask_line(input: &mut dyn BufRead, out: &mut dyn Write, prompt: &str) -> Result<String, String> {
+    let mut left = TRIES;
+    loop {
+        let _ = write!(out, "{prompt}");
+        let _ = out.flush();
+        match read_answer(input) {
+            Ok(Some(answer)) => return Ok(answer),
+            Ok(None) => {
+                left -= 1;
+                if left == 0 {
+                    return Err(NO_TEXT_ANSWER.into());
+                }
+                line(out, NOT_TEXT);
+            }
+            Err(e) => {
+                // The error starts on a line of its own.
+                let _ = writeln!(out);
+                return Err(e);
+            }
+        }
+    }
+}
+
+/// One line of at most [`ANSWER_MAX`] bytes, without its `\n` or `\r\n`: the rest of a longer
+/// one would answer the next question. None: the line is not UTF-8 text.
+fn read_answer(input: &mut dyn BufRead) -> Result<Option<String>, String> {
+    let mut line = Vec::new();
+    // `read_until` reads again by itself when a read is interrupted.
     input
         .take(ANSWER_MAX)
-        .read_line(&mut line)
-        .map_err(|_| "the answer could not be read".to_string())?;
-    match line.strip_suffix('\n') {
-        Some(l) => Ok(l.to_string()),
-        None if line.len() as u64 >= ANSWER_MAX => Err("the answer is too long".into()),
-        None => Err(INPUT_ENDED.into()),
+        .read_until(b'\n', &mut line)
+        .map_err(|e| unreadable(&e))?;
+    let Some(l) = line.strip_suffix(b"\n") else {
+        return Err(if line.len() as u64 >= ANSWER_MAX {
+            "the answer is too long".into()
+        } else {
+            INPUT_ENDED.into()
+        });
+    };
+    let l = l.strip_suffix(b"\r").unwrap_or(l);
+    Ok(String::from_utf8(l.to_vec()).ok())
+}
+
+/// Why an answer could not be read, naming the error. A read that would block is not tried
+/// again: the input is set not to wait, which a retry does not change.
+fn unreadable(e: &std::io::Error) -> String {
+    let (kind, text) = (e.kind().to_string(), e.to_string());
+    if text == kind {
+        format!("the answer could not be read: {text}")
+    } else {
+        format!("the answer could not be read: {kind}: {text}")
     }
 }
 
@@ -1463,12 +1502,93 @@ mod tests {
     #[test]
     fn an_answer_is_one_whole_line() {
         let read = |s: &str| read_answer(&mut s.as_bytes());
-        assert_eq!(read("\n"), Ok(String::new()));
-        assert_eq!(read("a b\nc\n"), Ok("a b".into()));
+        assert_eq!(read("\n"), Ok(Some(String::new())));
+        assert_eq!(read("a b\nc\n"), Ok(Some("a b".into())));
+        assert_eq!(
+            read("yes\r\n"),
+            Ok(Some("yes".into())),
+            "a carriage return too"
+        );
+        assert_eq!(read("y\res\n"), Ok(Some("y\res".into())), "only at the end");
         assert_eq!(read(""), Err(INPUT_ENDED.into()));
         assert_eq!(read("yes"), Err(INPUT_ENDED.into()), "not sent with Enter");
+        assert_eq!(read("yes\r"), Err(INPUT_ENDED.into()));
         let long = "x".repeat(ANSWER_MAX as usize) + "\nyes\n";
         assert!(read(&long).unwrap_err().contains("too long"));
+        let longest = "x".repeat(ANSWER_MAX as usize - 1) + "\n";
+        assert_eq!(
+            read(&longest).unwrap().map(|a| a.len()),
+            Some(longest.len() - 1)
+        );
+        assert_eq!(read_answer(&mut &b"\xed\x95\n"[..]), Ok(None), "not text");
+        // On the terminal too: no question again after these.
+        let (answer, shown) = on_terminal(&mut &b"ye"[..]);
+        assert_eq!(
+            (answer, shown),
+            (Err(INPUT_ENDED.into()), "Which? \n".into())
+        );
+        let (answer, _) = on_terminal(&mut long.as_bytes());
+        assert!(answer.unwrap_err().contains("too long"));
+    }
+
+    /// The terminal's question with `input` typed: the answer and what was shown.
+    fn on_terminal(input: &mut dyn BufRead) -> (Result<String, String>, String) {
+        let mut out = Vec::new();
+        let answer = ask_line(input, &mut out, "Which? ");
+        (answer, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn an_answer_that_is_not_text_is_asked_again() {
+        // The first half of a Korean letter, as a terminal leaves it when the other half is
+        // erased.
+        let (answer, shown) = on_terminal(&mut &b"\xed\x95\nclaude\n"[..]);
+        assert_eq!(answer, Ok("claude".into()));
+        assert_eq!(shown, format!("Which? {NOT_TEXT}\nWhich? "));
+        assert_eq!(shown.matches(NOT_TEXT).count(), 1);
+
+        let (answer, shown) = on_terminal(&mut &b"\xff\n\xed\x95\r\nclau\xc3de\nclaude\n"[..]);
+        assert_eq!(answer, Err(NO_TEXT_ANSWER.into()));
+        assert!(NO_TEXT_ANSWER.contains("not UTF-8 text"));
+        assert_eq!(shown.matches("Which? ").count(), TRIES, "{shown}");
+        assert_eq!(shown.matches(NOT_TEXT).count(), TRIES - 1, "{shown}");
+    }
+
+    /// A reader that fails once with the error, then reads the bytes.
+    struct Fails(Option<std::io::Error>, &'static [u8]);
+
+    impl Read for Fails {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.take() {
+                Some(e) => Err(e),
+                None => self.1.read(buf),
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_read_is_named() {
+        use std::io::{BufReader, Error, ErrorKind};
+        let fails = |e: Error| on_terminal(&mut BufReader::new(Fails(Some(e), b"yes\n")));
+
+        let (answer, shown) = fails(ErrorKind::WouldBlock.into());
+        assert_eq!(
+            answer,
+            Err("the answer could not be read: operation would block".into())
+        );
+        assert_eq!(
+            shown, "Which? \n",
+            "asked once, the error on a line of its own"
+        );
+        let (answer, _) = fails(Error::from_raw_os_error(libc::EAGAIN));
+        let e = answer.unwrap_err();
+        assert!(
+            e.starts_with("the answer could not be read: operation would block: ")
+                && e.contains("os error"),
+            "{e}"
+        );
+        // An interrupted read is read again.
+        assert_eq!(fails(ErrorKind::Interrupted.into()).0, Ok("yes".into()));
     }
 
     #[test]
