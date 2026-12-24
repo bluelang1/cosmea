@@ -93,9 +93,12 @@ const CHECKOUT: &str = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b
 /// action, or of a fork of it, is a change to review here.
 const ACTIONS: [&str; 3] = [
     CHECKOUT,
-    "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+    DOWNLOAD,
     "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
 ];
+
+/// v8.0.2
+const DOWNLOAD: &str = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333";
 
 /// The cargo-audit release file and its SHA-256: both change together, or neither.
 const CARGO_AUDIT: [&str; 2] = [
@@ -212,9 +215,16 @@ cat SHA256SUMS"##,
     ),
 ];
 
-/// Every key `release.yml` may use. Not here on purpose: what `KEYS` leaves out, and
-/// `workflow_dispatch`, `branches`, `id-token`, `outputs`.
-const RELEASE_KEYS: [&str; 23] = [
+/// Every key `release.yml` may use. Not here on purpose: what `KEYS` leaves out but `if`, and
+/// `workflow_dispatch`, `branches`, `id-token`, `attestations`, `outputs`.
+const RELEASE_KEYS: [&str; 30] = [
+    "publish",
+    "if",
+    "path",
+    "working-directory",
+    "TAG",
+    "GH_REPO",
+    "GH_TOKEN",
     "name",
     "on",
     "push",
@@ -240,11 +250,74 @@ const RELEASE_KEYS: [&str; 23] = [
     "GITLEAKS",
 ];
 
-/// Each job of `release.yml` with its runner; the last one is a call and has none.
-const RELEASE_JOBS: [&str; 3] = [
+/// Each job of `release.yml` with its runner; `build` is a call and has none.
+const RELEASE_JOBS: [&str; 4] = [
     "secret-scan on ubuntu-24.04",
     "version on ubuntu-24.04",
     "build on ",
+    "publish on ubuntu-24.04",
+];
+
+/// The head of the one job that may write, up to its steps: it starts only on a tag push in this
+/// repository (a fork makes nothing), only after the scan, the version check and the whole build
+/// with its checksum job, and it may write `contents` and nothing else. The tag reaches the
+/// scripts through `env:`.
+const PUBLISH_HEAD: [&str; 11] = [
+    "name: Draft release (the owner publishes it by hand)",
+    "needs: [secret-scan, version, build]",
+    "if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'bluelang1/cosmea'",
+    "runs-on: ubuntu-24.04",
+    "timeout-minutes: 15",
+    "permissions:",
+    "contents: write",
+    "env:",
+    "TAG: ${{ github.ref_name }}",
+    "GH_REPO: bluelang1/cosmea",
+    "steps:",
+];
+
+/// What the publish job fetches: the four artifacts of the build and its one SHA256SUMS, each in
+/// its own folder.
+const PUBLISH_DOWNLOADS: [&str; 5] = [
+    "actions/download-artifact build-darwin: in/darwin",
+    "actions/download-artifact build-linux-arm64: in/linux-arm64",
+    "actions/download-artifact build-linux-x64: in/linux-x64",
+    "actions/download-artifact build-wrappers: in/wrappers",
+    "actions/download-artifact SHA256SUMS: in/sums",
+];
+
+/// The expressions of the publish job. The rest of `release.yml` has none.
+const PUBLISH_EXPRESSIONS: [&str; 2] = ["github.ref_name", "github.token"];
+
+/// The one line of `release.yml` that names the token, in the step that creates the draft.
+const RELEASE_SECRETS: [&str; 1] = ["GH_TOKEN: ${{ github.token }}"];
+
+/// Never, in any workflow: what would change, replace or publish a release. The only `gh`
+/// commands are `gh release create` (once, a draft of a tag that exists) and `gh release list`,
+/// both in the publish job of `release.yml`.
+const GH_RELEASE_NEVER: [&str; 7] = [
+    "gh release upload",
+    "gh release edit",
+    "gh release delete",
+    "--clobber",
+    "--draft=false",
+    "--draft false",
+    "--draft=0",
+];
+
+/// Ways to push a container image or to log in to a registry. The worker image is built by its
+/// user from `client/worker-image/Dockerfile` and is published by no workflow.
+const IMAGE_PUSH: [&str; 10] = [
+    "docker push",
+    "docker login",
+    "login-action",
+    "push: true",
+    "push=true",
+    "--push",
+    "podman push",
+    "buildah push",
+    "skopeo",
+    "registry",
 ];
 
 /// The whole job of `release.yml` that calls the build: no `secrets`, `with` or `permissions`.
@@ -257,14 +330,101 @@ const RELEASE_BUILD: [&str; 3] = [
 /// The image index of v8.24.3, read with `docker buildx imagetools inspect` on 2026-12-22.
 const GITLEAKS: &str = "zricethezav/gitleaks:v8.24.3@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055";
 
-const RELEASE_SCRIPTS: [(&str, &str); 2] = [
+const RELEASE_SCRIPTS: [(&str, &str); 3] = [
+    (
+        "publish",
+        r###"set -u
+check() {
+part="$1"; shift
+find "in/$part" -mindepth 1 -printf '%y %P\n' | LC_ALL=C sort > "$RUNNER_TEMP/present"
+printf 'f %s\n' "$@" | LC_ALL=C sort > "$RUNNER_TEMP/expected"
+echo "$part:"
+cat "$RUNNER_TEMP/present"
+diff -u -- "$RUNNER_TEMP/expected" "$RUNNER_TEMP/present"
+}
+find in -mindepth 1 -maxdepth 1 -printf '%y %P\n' | LC_ALL=C sort > "$RUNNER_TEMP/parts"
+printf 'd %s\n' darwin linux-arm64 linux-x64 sums wrappers > "$RUNNER_TEMP/expected"
+diff -u -- "$RUNNER_TEMP/expected" "$RUNNER_TEMP/parts"
+check darwin cosmea-darwin-arm64 cosmea-darwin-x64 SHA256SUMS.darwin
+check linux-arm64 cosmea-linux-arm64 SHA256SUMS.linux-arm64
+check linux-x64 cosmea-linux-x64 SHA256SUMS.linux-x64
+check wrappers cosmea-claude-plugin.tar.gz cosmea-codex-plugin.tar.gz cosmea-gemini-plugin.tar.gz cosmea-skill.tar.gz LICENSE.md THIRD_PARTY_LICENSES.md SHA256SUMS.wrappers
+check sums SHA256SUMS
+cat in/darwin/SHA256SUMS.darwin in/linux-arm64/SHA256SUMS.linux-arm64 in/linux-x64/SHA256SUMS.linux-x64 in/wrappers/SHA256SUMS.wrappers | cmp - in/sums/SHA256SUMS
+mkdir out
+cp -- in/darwin/cosmea-* in/linux-arm64/cosmea-* in/linux-x64/cosmea-* in/wrappers/cosmea-* out/
+cp -- in/wrappers/LICENSE.md in/wrappers/THIRD_PARTY_LICENSES.md in/sums/SHA256SUMS out/
+cd out
+sha256sum --strict -c SHA256SUMS
+find . -mindepth 1 -printf '%y %P\n' | LC_ALL=C sort > "$RUNNER_TEMP/attached"
+{ sed 's/^[0-9a-f]\{64\}  /f /' SHA256SUMS; echo 'f SHA256SUMS'; } | LC_ALL=C sort > "$RUNNER_TEMP/summed"
+echo 'attached:'
+cat "$RUNNER_TEMP/attached"
+diff -u -- "$RUNNER_TEMP/summed" "$RUNNER_TEMP/attached"
+test "$(wc -l < "$RUNNER_TEMP/attached")" -eq 11
+set -u
+if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+echo "the ref is '$GITHUB_REF', not the tag '$TAG'" >&2; exit 1
+fi
+if [[ ! "$TAG" =~ ^v0\.[0-9]+\.[0-9]+$ ]]; then
+echo "'$TAG' is not v0.N.N: from 1.0.0 on, look at --prerelease and the notes again" >&2; exit 1
+fi
+set -u
+remote="$(git ls-remote "$GITHUB_SERVER_URL/$GH_REPO" "refs/tags/$TAG" "refs/tags/$TAG^{}")"
+echo "$remote"
+direct="$(awk -v ref="refs/tags/$TAG" '$2 == ref { print $1 }' <<< "$remote")"
+peeled="$(awk -v ref="refs/tags/$TAG^{}" '$2 == ref { print $1 }' <<< "$remote")"
+tagged="${peeled:-$direct}"
+if [ "$tagged" != "$GITHUB_SHA" ]; then
+echo "the tag $TAG names '$tagged' in $GH_REPO, not the built commit $GITHUB_SHA" >&2; exit 1
+fi
+set -u
+{
+echo "cosmea ${TAG#v}"
+echo
+echo 'Pre-release: interfaces may change.'
+echo
+echo '## Files and their SHA-256'
+echo
+while read -r sum name; do
+printf -- '- `%s`  `%s`\n' "$name" "$sum"
+done < SHA256SUMS
+echo
+echo '## Verify'
+echo
+echo 'Download the files and SHA256SUMS into one folder and run there `sha256sum -c SHA256SUMS` (Linux) or `shasum -a 256 -c SHA256SUMS` (macOS). Every line must say OK.'
+echo
+echo 'If you downloaded only some of the files, add `--ignore-missing` to either command: it skips the files that are not in the folder, and still checks every file that is.'
+echo
+echo '## Not in this release'
+echo
+echo 'The worker container image is not distributed: you build it yourself from `client/worker-image/Dockerfile`.'
+echo
+echo '## License'
+echo
+echo 'FSL-1.1-ALv2 (`LICENSE.md`); the plugins and the skill: Apache-2.0. Third-party notices: `THIRD_PARTY_LICENSES.md`.'
+} > "$RUNNER_TEMP/notes.md"
+cat "$RUNNER_TEMP/notes.md"
+set -u
+releases="$(gh release list --limit 1000 --json tagName --jq '.[].tagName')"
+if grep -Fxq -- "$TAG" <<< "$releases"; then
+echo "a release of $TAG exists already; nothing is changed" >&2; exit 1
+fi
+mapfile -t files < <(find . -mindepth 1 -maxdepth 1 -printf './%P\n' | LC_ALL=C sort)
+test "${#files[@]}" -eq 11
+gh release create "$TAG" --draft --prerelease --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" -- "${files[@]}"
+echo "- Draft release $TAG created with ${#files[@]} files: review it and publish it by hand" >> "$GITHUB_STEP_SUMMARY""###,
+    ),
     (
         "secret-scan",
         r##"docker run --rm --network none -v "$PWD:/repo:ro" -w /repo "$GITLEAKS" git --redact --verbose --no-banner --log-opts="--full-history HEAD" /repo"##,
     ),
     (
         "version",
-        r##"scripts/release/stamp-version.sh --check
+        r##"if [[ ! "$GITHUB_REF_NAME" =~ ^v0\.[0-9]+\.[0-9]+$ ]]; then
+echo "'$GITHUB_REF_NAME' is not v0.N.N: from 1.0.0 on, look at --prerelease and the notes again" >&2; exit 1
+fi
+scripts/release/stamp-version.sh --check
 version="$(scripts/release/stamp-version.sh --print)"
 if [ "$GITHUB_REF_NAME" != "v$version" ]; then
 echo "the tag is '$GITHUB_REF_NAME', client/Cargo.toml says 'v$version'" >&2; exit 1
@@ -342,6 +502,9 @@ const NEVER: [&str; 24] = [
     "npm publish",
     "git push",
     "git tag",
+    // Not yet: without it a user checks a file against SHA256SUMS but not that this workflow
+    // built it from this commit; with it, a public transparency log keeps an entry for good,
+    // even for a draft never published. RELEASING.md, "What it does not do".
     "attest",
     "id-token",
     "gh workflow",
@@ -1185,14 +1348,21 @@ fn ci_compare(text: &str) -> Vec<String> {
 /// The lines that name a secret or the token are the listed ones. A comment counts only with a
 /// `${{ … }}`, which GitHub fills in inside a script.
 fn ci_secrets(text: &str) -> Vec<String> {
-    let found: Vec<_> = text
-        .lines()
+    difference(
+        "the secrets of ci.yml",
+        &secret_lines(text),
+        &strings(&CI_SECRETS),
+    )
+}
+
+/// The lines that name a secret or the token, trimmed.
+fn secret_lines(text: &str) -> Vec<String> {
+    text.lines()
         .map(str::trim)
         .filter(|line| !line.starts_with('#') || line.contains("${{"))
         .filter(|line| !secret_problems(line).is_empty())
         .map(str::to_string)
-        .collect();
-    difference("the secrets of ci.yml", &found, &strings(&CI_SECRETS))
+        .collect()
 }
 
 // --- Checkers for release.yml ---
@@ -1211,18 +1381,238 @@ fn release_trigger(text: &str) -> Vec<String> {
     )
 }
 
-fn release_expressions(text: &str) -> Vec<String> {
-    expression_problems(text, &[])
+/// `release.yml` without the body of its publish job (its `publish:` line stays).
+fn without_publish(text: &str) -> String {
+    let publish = job(text, "publish");
+    if publish.is_empty() {
+        return text.to_string();
+    }
+    text.replacen(&publish, "", 1)
 }
 
-/// The checkout by commit, and the one call of the local build workflow.
+/// The steps of a job body, each with its lines.
+fn steps(body: &str) -> Vec<String> {
+    let mut steps: Vec<String> = Vec::new();
+    let mut open = false;
+    for line in body.lines() {
+        if indent(line) == 6 && line.trim_start().starts_with("- ") {
+            steps.push(String::new());
+            open = true;
+        } else if indent(line) <= 4 && !line.trim().is_empty() {
+            open = false;
+        }
+        if let (true, Some(step)) = (open, steps.last_mut()) {
+            step.push_str(line);
+            step.push('\n');
+        }
+    }
+    steps
+}
+
+/// No expression outside the publish job; in it, only the listed ones.
+fn release_expressions(text: &str) -> Vec<String> {
+    let mut problems = expression_problems(&without_publish(text), &[]);
+    problems.extend(expression_problems(
+        &job(text, "publish"),
+        &PUBLISH_EXPRESSIONS,
+    ));
+    problems
+}
+
+/// The token is named once, in the step that creates the draft, and nowhere else: not in the
+/// job's `env:`, where the download steps would see it too.
+fn release_secrets(text: &str) -> Vec<String> {
+    let mut problems = difference(
+        "the lines of release.yml that name a secret or the token",
+        &secret_lines(text),
+        &strings(&RELEASE_SECRETS),
+    );
+    let holders: Vec<String> = steps(&job(text, "publish"))
+        .into_iter()
+        .filter(|step| step.contains(RELEASE_SECRETS[0]))
+        .collect();
+    if holders.len() != 1 || !holders[0].contains("gh release create ") {
+        problems.push(format!(
+            "`{}` belongs to the step that runs `gh release create`, and to no other",
+            RELEASE_SECRETS[0]
+        ));
+    }
+    problems
+}
+
+/// `contents: read` at the top and in every job but `publish`, whose only permission is
+/// `contents: write`.
+fn release_permissions(text: &str) -> Vec<String> {
+    let mut problems = read_only_problems(&without_publish(text));
+    let all = entries(&job(text, "publish"));
+    let found: Vec<usize> = (0..all.len())
+        .filter(|&at| all[at].key == "permissions")
+        .collect();
+    if let [at] = found[..] {
+        let mut lines: Vec<String> = below(&all, at).iter().map(|e| e.line.clone()).collect();
+        if !all[at].value.is_empty() {
+            lines.push(all[at].line.clone());
+        }
+        problems.extend(difference(
+            "the permissions of the publish job",
+            &lines,
+            &strings(&["contents: write"]),
+        ));
+    } else {
+        problems.push("the publish job has exactly one `permissions:`".to_string());
+    }
+    let writes = all.iter().filter(|e| e.line.contains("write")).count();
+    if writes != 1 {
+        problems.push(format!(
+            "`write` {writes} times in the publish job, not once"
+        ));
+    }
+    for entry in &all {
+        for word in ["id-token", "packages", "attestations", "-all"] {
+            if entry.line.contains(word) {
+                problems.push(format!("`{word}` is not allowed here: {}", entry.line));
+            }
+        }
+    }
+    problems
+}
+
+/// The head of the publish job, the files it fetches, and that it is the last job and the only
+/// one with an `if:`.
+fn release_publish(text: &str) -> Vec<String> {
+    let all = entries(&job(text, "publish"));
+    let steps_at = all.iter().position(|e| e.key == "steps");
+    let head: Vec<String> = all[..steps_at.map_or(all.len(), |at| at + 1)]
+        .iter()
+        .map(|e| e.line.clone())
+        .collect();
+    let mut problems = difference(
+        "the head of the publish job",
+        &head,
+        &strings(&PUBLISH_HEAD),
+    );
+    let mut downloads = Vec::new();
+    for (at, entry) in all.iter().enumerate().filter(|(_, e)| e.key == "uses") {
+        let with: Vec<&Entry> = all[at + 1..].iter().take_while(|e| !e.item).collect();
+        let value = |key: &str| {
+            let found = with.iter().find(|e| e.key == key);
+            found.map_or(String::new(), |e| e.value.clone())
+        };
+        let action = entry.value.split('@').next().unwrap_or_default();
+        downloads.push(format!("{action} {}: {}", value("name"), value("path")));
+    }
+    problems.extend(difference(
+        "what the publish job fetches",
+        &downloads,
+        &strings(&PUBLISH_DOWNLOADS),
+    ));
+    if jobs(text).last().map(|(name, _)| name.as_str()) != Some("publish") {
+        problems.push("the publish job is the last job".to_string());
+    }
+    let conditions = entries(text).iter().filter(|e| e.key == "if").count();
+    if conditions != 1 {
+        problems.push(format!(
+            "{conditions} `if:` in release.yml; only the publish job has one"
+        ));
+    }
+    problems
+}
+
+/// `NEVER` but `gh release`, which `gh_release_problems` rules.
+fn release_never(text: &str) -> Vec<String> {
+    never_problems_but(text, &["gh release"])
+}
+
+fn release_gh(text: &str) -> Vec<String> {
+    gh_release_problems(RELEASE, text)
+}
+
+/// `gh` runs only as `gh release create` and `gh release list`, both in the publish job of
+/// `release.yml`; `create` is there exactly once, with `--draft` and `--verify-tag`. What would
+/// change, replace or publish a release is refused in every file.
+fn gh_release_problems(file: &str, text: &str) -> Vec<String> {
+    let tight = |line: &str| {
+        line.to_lowercase()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let publish: Vec<String> = if file == RELEASE {
+        job(text, "publish").lines().map(tight).collect()
+    } else {
+        Vec::new()
+    };
+    let mut problems = Vec::new();
+    let mut creates = 0;
+    for line in text.lines().map(tight) {
+        for word in GH_RELEASE_NEVER {
+            if line.contains(word) {
+                problems.push(format!(
+                    "{file}: `{word}` has no place in any workflow: {line}"
+                ));
+            }
+        }
+        // Words as the shell could see them: `"$(gh` holds the command `gh` too.
+        let words: Vec<&str> = line
+            .split(|c: char| !(c.is_ascii_alphanumeric() || "-_=./".contains(c)))
+            .filter(|word| !word.is_empty())
+            .collect();
+        for at in (0..words.len()).filter(|&at| words[at] == "gh") {
+            let command = words[at + 1..].iter().take(2).copied().collect::<Vec<_>>();
+            let in_publish = publish.contains(&line);
+            match command[..] {
+                ["release", "create"] => {
+                    creates += 1;
+                    let flags = words.contains(&"--draft") && words.contains(&"--verify-tag");
+                    if !in_publish || !flags {
+                        problems.push(format!(
+                            "{file}: `gh release create` only in the publish job, with `--draft` and `--verify-tag`: {line}"
+                        ));
+                    }
+                }
+                ["release", "list"] if in_publish => {}
+                _ => problems.push(format!(
+                    "{file}: `gh` only as `gh release create` or `gh release list` in the publish job: {line}"
+                )),
+            }
+        }
+    }
+    let wanted = usize::from(file == RELEASE);
+    if creates != wanted {
+        problems.push(format!(
+            "{file}: `gh release create` {creates} times, not {wanted}"
+        ));
+    }
+    problems
+}
+
+/// No workflow pushes an image or logs in to a registry.
+fn image_push_problems(text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    for line in text.to_lowercase().lines() {
+        for word in IMAGE_PUSH.iter().filter(|word| line.contains(**word)) {
+            problems.push(format!("no image is pushed, `{word}`: {}", line.trim()));
+        }
+    }
+    problems
+}
+
+/// The checkout and the downloads by commit, and the one call of the local build workflow. The
+/// downloads are the publish job's alone.
 fn release_uses(text: &str) -> Vec<String> {
     let call = RELEASE_BUILD[2];
     let (calls, others): (Vec<&str>, Vec<&str>) =
         text.lines().partition(|line| line.trim() == call);
-    let mut problems = uses_problems(&others.join("\n"), &[CHECKOUT]);
+    let mut problems = uses_problems(&others.join("\n"), &[CHECKOUT, DOWNLOAD]);
     if calls.len() != 1 {
         problems.push(format!("`{call}` is there {} times, not once", calls.len()));
+    }
+    if without_publish(text).contains("download-artifact") {
+        problems.push("only the publish job downloads artifacts".to_string());
+    }
+    if job(text, "publish").contains("actions/checkout") {
+        problems
+            .push("the publish job needs no checkout: it attaches only built files".to_string());
     }
     problems
 }
@@ -1412,14 +1802,36 @@ fn only_a_version_tag_starts_the_release() {
 }
 
 #[test]
-fn the_release_reads_no_secret_and_no_expression() {
-    none(secret_problems(&read(RELEASE)));
+fn the_release_names_only_the_token_of_the_draft_step_and_the_tag() {
+    none(release_secrets(&read(RELEASE)));
     none(release_expressions(&read(RELEASE)));
 }
 
 #[test]
-fn the_release_can_only_read_the_source() {
-    none(read_only_problems(&read(RELEASE)));
+fn the_release_writes_only_in_the_publish_job() {
+    none(release_permissions(&read(RELEASE)));
+}
+
+#[test]
+fn the_publish_job_starts_only_on_a_tag_here_after_the_whole_build() {
+    none(release_publish(&read(RELEASE)));
+}
+
+#[test]
+fn only_the_publish_job_creates_a_release_and_only_a_draft() {
+    for name in WORKFLOWS {
+        let file = format!(".github/workflows/{name}");
+        none(gh_release_problems(&file, &read(&file)));
+    }
+}
+
+#[test]
+fn no_workflow_pushes_an_image_or_logs_in_to_a_registry() {
+    for name in WORKFLOWS {
+        none(image_push_problems(&read(&format!(
+            ".github/workflows/{name}"
+        ))));
+    }
 }
 
 #[test]
@@ -1445,8 +1857,9 @@ fn the_release_scans_the_whole_history_with_a_pinned_image() {
 }
 
 #[test]
-fn the_release_publishes_nothing() {
-    none(never_problems(&read(RELEASE)));
+fn the_release_publishes_nothing_but_a_draft() {
+    none(release_never(&read(RELEASE)));
+    none(release_gh(&read(RELEASE)));
 }
 
 #[test]
@@ -1467,7 +1880,7 @@ fn no_workflow_has_an_environment_or_an_unlisted_secret() {
             ".github/workflows/{name}"
         ))));
     }
-    // The other two name none at all: see their own tests.
+    // The build names none at all, release.yml the token once: see their own tests.
     none(ci_secrets(&read(CI)));
 }
 
@@ -2104,38 +2517,90 @@ fn the_checkers_bite_on_the_release() {
                 "on: push\n",
             ),
             // Permissions.
-            (read_only_problems, "contents: read", "contents: write"),
+            (release_permissions, "contents: read", "contents: write"),
             (
-                read_only_problems,
+                release_permissions,
                 "  contents: read\n",
                 "  contents: read\n  id-token: write\n",
             ),
             (
-                read_only_problems,
+                release_permissions,
                 "  contents: read\n",
                 "  contents: read\n  actions: read\n",
             ),
             (
-                read_only_problems,
+                release_permissions,
                 "permissions:\n  contents: read\n",
                 "",
             ),
             (
-                read_only_problems,
+                release_permissions,
                 call,
                 "    uses: ./.github/workflows/build-release.yml\n    permissions:\n      contents: read\n",
             ),
             (
-                read_only_problems,
+                release_permissions,
                 "          persist-credentials: false\n",
                 "",
             ),
-            // Secrets, the token, an environment, any expression.
-            (secret_problems, step, "        K: ${{ secrets.X }}\n"),
-            (secret_problems, step, "        K: ${{ github.token }}\n"),
-            (secret_problems, step, "      - run: echo \"$GITHUB_TOKEN\"\n"),
+            // The publish job may write contents, and nothing else may write.
             (
-                secret_problems,
+                release_permissions,
+                "    timeout-minutes: 5\n",
+                "    timeout-minutes: 5\n    permissions:\n      contents: write\n",
+            ),
+            (
+                release_permissions,
+                call,
+                "    uses: ./.github/workflows/build-release.yml\n    permissions:\n      contents: write\n",
+            ),
+            (
+                release_permissions,
+                "      contents: write\n",
+                "      contents: write\n      id-token: write\n",
+            ),
+            (
+                release_permissions,
+                "      contents: write\n",
+                "      contents: write\n      attestations: write\n",
+            ),
+            (
+                release_permissions,
+                "      contents: write\n",
+                "      contents: write\n      packages: write\n",
+            ),
+            (
+                release_permissions,
+                "    permissions:\n      contents: write\n",
+                "    permissions: write-all\n",
+            ),
+            (release_permissions, "    permissions:\n      contents: write\n", ""),
+            // Secrets, the token, an environment, any expression.
+            (release_secrets, step, "        K: ${{ secrets.X }}\n"),
+            (release_secrets, step, "        K: ${{ github.token }}\n"),
+            (release_secrets, step, "      - run: echo \"$GITHUB_TOKEN\"\n"),
+            (
+                release_secrets,
+                "      GH_REPO: bluelang1/cosmea\n",
+                "      GH_REPO: bluelang1/cosmea\n      GH_TOKEN: ${{ github.token }}\n",
+            ),
+            (
+                release_secrets,
+                "        env:\n          GH_TOKEN: ${{ github.token }}\n",
+                "",
+            ),
+            (
+                release_secrets,
+                "          GH_TOKEN: ${{ github.token }}\n",
+                "          GH_TOKEN: ${{ secrets.OWNER_TOKEN }}\n",
+            ),
+            (
+                release_expressions,
+                "      TAG: ${{ github.ref_name }}\n",
+                "      TAG: ${{ github.event.head_commit.message }}\n",
+            ),
+            (
+                release_secrets,
                 call,
                 "    uses: ./.github/workflows/build-release.yml\n    secrets: inherit\n",
             ),
@@ -2155,9 +2620,56 @@ fn the_checkers_bite_on_the_release() {
                 "    environment: release\n",
             ),
             (
-                release_form,
+                release_publish,
                 "    timeout-minutes: 5\n",
                 "    if: always()\n",
+            ),
+            // The head of the publish job: who starts it, after what.
+            (
+                release_publish,
+                " && github.repository == 'bluelang1/cosmea'",
+                "",
+            ),
+            (
+                release_publish,
+                "github.event_name == 'push'",
+                "github.event_name == 'pull_request'",
+            ),
+            (
+                release_publish,
+                "startsWith(github.ref, 'refs/tags/v')",
+                "startsWith(github.ref, 'refs/')",
+            ),
+            (
+                release_publish,
+                "    if: github.event_name == 'push'",
+                "    if: always() || github.event_name == 'push'",
+            ),
+            (
+                release_publish,
+                "needs: [secret-scan, version, build]",
+                "needs: [secret-scan, version]",
+            ),
+            (
+                release_publish,
+                "needs: [secret-scan, version, build]",
+                "needs: build",
+            ),
+            (
+                release_publish,
+                "      GH_REPO: bluelang1/cosmea\n",
+                "      GH_REPO: other/cosmea\n",
+            ),
+            (
+                release_publish,
+                "path: in/sums",
+                "path: in/wrappers",
+            ),
+            (release_publish, "name: SHA256SUMS\n", "name: build-darwin\n"),
+            (
+                release_publish,
+                "by hand\" >> \"$GITHUB_STEP_SUMMARY\"\n",
+                "by hand\" >> \"$GITHUB_STEP_SUMMARY\"\n  late:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n",
             ),
             (
                 release_form,
@@ -2261,28 +2773,218 @@ fn the_checkers_bite_on_the_release() {
             (release_scan, step, "      - run: docker run alpine\n"),
             (release_scripts, "--full-history HEAD", "-1 HEAD"),
             // Publishing and restoring.
-            (never_problems, step, "      - run: gh release create v1\n"),
+            (release_gh, step, "      - run: gh release create v1\n"),
             (
-                never_problems,
+                release_gh,
+                step,
+                "      - run: gh release create v1 --draft --verify-tag\n",
+            ),
+            (
+                release_never,
                 step,
                 "      - uses: softprops/action-gh-release@v2\n",
             ),
             (
-                never_problems,
+                release_never,
                 step,
                 "      - uses: actions/upload-release-asset@v1\n",
             ),
-            (never_problems, step, "      - run: git push origin x\n"),
-            (never_problems, step, "      - run: docker push x\n"),
-            (never_problems, step, "      - run: cargo publish\n"),
-            (never_problems, step, "      - run: npm publish\n"),
+            (release_never, step, "      - run: git push origin x\n"),
+            (release_never, step, "      - run: docker push x\n"),
+            (release_never, step, "      - run: cargo publish\n"),
+            (release_never, step, "      - run: npm publish\n"),
             (
-                never_problems,
+                release_never,
                 step,
                 "      - run: curl -T x https://uploads.github.com/x\n",
             ),
-            (never_problems, step, "      - uses: actions/attest@v4\n"),
-            (never_problems, step, "      - uses: actions/cache@v4\n"),
+            (release_never, step, "      - uses: actions/attest@v4\n"),
+            (release_never, step, "      - uses: actions/cache@v4\n"),
+            (release_never, "          mapfile", "          gh api x\n          mapfile"),
+            // The one `gh release create`: a draft of a tag that exists, in the publish job.
+            (release_gh, "--draft --prerelease", "--prerelease"),
+            (release_gh, "--draft --prerelease", "--draft=false --prerelease"),
+            (release_gh, "--draft --prerelease", "--draft false --prerelease"),
+            (release_gh, " --verify-tag", ""),
+            (release_gh, "--verify-tag", "--verify-tag --clobber"),
+            (release_gh, "gh release create", "gh release upload"),
+            (release_gh, "gh release create", "gh  release   upload"),
+            (
+                release_gh,
+                "          mapfile",
+                "          gh release create \"$TAG\" --draft --verify-tag\n          mapfile",
+            ),
+            (
+                release_gh,
+                "          mapfile",
+                "          gh release edit \"$TAG\" --draft=false\n          mapfile",
+            ),
+            (
+                release_gh,
+                "          mapfile",
+                "          gh release delete \"$TAG\" --yes\n          mapfile",
+            ),
+            (release_gh, "          mapfile", "          gh repo view\n          mapfile"),
+            (
+                release_gh,
+                "gh release list --limit",
+                "gh release view --limit",
+            ),
+            // The checks before the draft.
+            (release_scripts, "          sha256sum --strict -c SHA256SUMS\n", ""),
+            (
+                release_scripts,
+                "          diff -u -- \"$RUNNER_TEMP/summed\" \"$RUNNER_TEMP/attached\"\n",
+                "",
+            ),
+            (
+                release_scripts,
+                "          diff -u -- \"$RUNNER_TEMP/expected\" \"$RUNNER_TEMP/parts\"\n",
+                "",
+            ),
+            (
+                release_scripts,
+                "            diff -u -- \"$RUNNER_TEMP/expected\" \"$RUNNER_TEMP/present\"\n",
+                "            cmp -s -- \"$RUNNER_TEMP/expected\" \"$RUNNER_TEMP/present\" || true\n",
+            ),
+            (
+                release_scripts,
+                "'%y %P\\n' | LC_ALL=C sort > \"$RUNNER_TEMP/attached\"",
+                "'%P\\n' | LC_ALL=C sort > \"$RUNNER_TEMP/attached\"",
+            ),
+            (release_scripts, " | cmp - in/sums/SHA256SUMS", ""),
+            (release_scripts, "-eq 11\n", "-ge 1\n"),
+            // `set -u` in every script of the publish job; the file names never read as options.
+            (release_scripts, "          set -u\n", ""),
+            (
+                release_scripts,
+                "--notes-file \"$RUNNER_TEMP/notes.md\" -- ",
+                "--notes-file \"$RUNNER_TEMP/notes.md\" ",
+            ),
+            (release_scripts, "-printf './%P\\n'", "-printf '%P\\n'"),
+            (release_scripts, "cp -- in/darwin/", "cp in/darwin/"),
+            // The form of the tag, in the version job before the build and again before the draft.
+            (
+                release_scripts,
+                "[[ ! \"$GITHUB_REF_NAME\" =~ ^v0\\.",
+                "[[ ! \"$GITHUB_REF_NAME\" =~ ^v[0-9]+\\.",
+            ),
+            (release_scripts, "[[ ! \"$TAG\" =~ ^v0\\.", "[[ ! \"$TAG\" =~ ^v[0-9]+\\."),
+            // The tag still names the built commit, an annotated tag through its `^{}` line.
+            (
+                release_scripts,
+                "          if [ \"$tagged\" != \"$GITHUB_SHA\" ]; then\n",
+                "          if false; then\n",
+            ),
+            (release_scripts, " \"refs/tags/$TAG^{}\")\"", ")\""),
+            (release_scripts, "tagged=\"${peeled:-$direct}\"", "tagged=\"$direct\""),
+            (
+                release_scripts,
+                "\"$GITHUB_SERVER_URL/$GH_REPO\"",
+                "\"$GITHUB_SERVER_URL/$GITHUB_ACTOR/cosmea\"",
+            ),
+            (
+                release_scripts,
+                "          if grep -Fxq -- \"$TAG\" <<< \"$releases\"; then\n",
+                "          if false; then\n",
+            ),
+            (release_scripts, "'Pre-release: interfaces may change.'", "'Stable.'"),
+            (release_scripts, "--draft --prerelease", "--draft"),
+            (
+                release_scripts,
+                "\"refs/tags/$TAG\" ]",
+                "\"refs/tags/$TAG\" -o x ]",
+            ),
+            (
+                script_problems,
+                "gh release create \"$TAG\"",
+                "gh release create \"${{ github.ref_name }}\"",
+            ),
+            (
+                release_uses,
+                "      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+                "      - uses: actions/download-artifact@v8",
+            ),
+            (
+                release_uses,
+                step,
+                "      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333\n",
+            ),
+            (
+                release_uses,
+                "      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+                "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+            ),
+        ],
+    );
+}
+
+/// `gh release` and image pushes in the build and in ci.yml, where neither has a place.
+#[test]
+fn the_release_and_image_checkers_bite_on_the_other_workflows() {
+    let ci_steps = "    steps:\n";
+    let draft = "      - run: gh release create v1 --draft --verify-tag\n";
+    bites(
+        BUILD,
+        &[
+            (|t| gh_release_problems(BUILD, t), STEP, draft),
+            (
+                |t| gh_release_problems(BUILD, t),
+                STEP,
+                "      - run: gh release list\n",
+            ),
+            (image_push_problems, STEP, "      - run: docker push x\n"),
+            (
+                image_push_problems,
+                STEP,
+                "      - run: docker buildx build --push .\n",
+            ),
+            (
+                image_push_problems,
+                STEP,
+                "      - run: echo x | docker login -u y --password-stdin\n",
+            ),
+        ],
+    );
+    bites(
+        CI,
+        &[
+            (
+                |t| gh_release_problems(CI, t),
+                ci_steps,
+                "    steps:\n      - run: gh release create v1 --draft --verify-tag\n",
+            ),
+            (image_push_problems, "          push: false\n", "          push: true\n"),
+            (
+                image_push_problems,
+                ci_steps,
+                "    steps:\n      - uses: docker/login-action@v3\n",
+            ),
+            (
+                image_push_problems,
+                ci_steps,
+                "    steps:\n      - run: skopeo copy a b\n",
+            ),
+            (
+                image_push_problems,
+                ci_steps,
+                "    steps:\n      - run: echo x\n        env:\n          OUT: type=registry,push=true\n",
+            ),
+        ],
+    );
+    bites(
+        RELEASE,
+        &[
+            (
+                image_push_problems,
+                "      - name: Create the draft release\n",
+                "      - run: podman push x\n      - name: Create the draft release\n",
+            ),
+            (
+                image_push_problems,
+                "      - name: Create the draft release\n",
+                "      - run: buildah push x\n      - name: Create the draft release\n",
+            ),
         ],
     );
 }

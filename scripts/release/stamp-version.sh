@@ -1,6 +1,7 @@
 #!/bin/sh
 # Writes the program's version (client/Cargo.toml, the one source) into every wrapper file that
-# repeats it. client/tests/wrappers.rs fails while one differs.
+# repeats it. client/tests/wrappers.rs fails while one differs. `--check` also compares the
+# server's version (server/Cargo.toml), which is not stamped.
 #
 #   sh scripts/release/stamp-version.sh           write the version into every place
 #   sh scripts/release/stamp-version.sh --check   write nothing, name each place that differs
@@ -125,19 +126,33 @@ case "$#" in
 *) usage ;;
 esac
 
-package=''
-if [ -f "$root/client/Cargo.toml" ]; then
-    package=$(sed -n '/^\[package\]$/,/^\[/p' "$root/client/Cargo.toml")
-fi
-line=$(printf '%s\n' "$package" | grep '^[[:space:]]*version[[:space:]]*=' || true)
-# Two lines never pass: the count is of all lines, the form is of one.
-if [ "$(printf '%s\n' "$line" | wc -l | tr -d ' ')" != 1 ] ||
-    ! printf '%s\n' "$line" |
-    grep -E -q '^version = "[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}"$'; then
-    say 'client/Cargo.toml does not hold exactly one line version = "N.N.N" in [package]'
-    exit 1
-fi
-version=$(printf '%s\n' "$line" | sed 's/^version = "\(.*\)"$/\1/')
+# Sets `found` to the version in the [package] table of a Cargo.toml. Returns 1, after one line
+# on stderr, when the file or its folder is behind a link, or unless the file holds exactly one
+# line version = "N.N.N" there. A `version` line of a later table is not read.
+package_version() {
+    folder=$(dirname -- "$root/$1")
+    if [ -L "$root/$1" ] || [ ! -f "$root/$1" ]; then
+        say "$1 is not a regular file"
+        return 1
+    fi
+    if [ "$(cd -- "$folder" && pwd -P)" != "$folder" ]; then
+        say "$1 is behind a link"
+        return 1
+    fi
+    package=$(sed -n '/^\[package\]$/,/^\[/p' "$root/$1")
+    line=$(printf '%s\n' "$package" | grep '^[[:space:]]*version[[:space:]]*=' || true)
+    # Two lines never pass: the count is of all lines, the form is of one.
+    if [ "$(printf '%s\n' "$line" | wc -l | tr -d ' ')" != 1 ] ||
+        ! printf '%s\n' "$line" |
+        grep -E -q '^version = "[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}"$'; then
+        say "$1 does not hold exactly one line version = \"N.N.N\" in [package]"
+        return 1
+    fi
+    found=$(printf '%s\n' "$line" | sed 's/^version = "\(.*\)"$/\1/')
+}
+
+package_version client/Cargo.toml || exit 1
+version=$found
 
 failed=0
 case "$mode" in
@@ -146,6 +161,14 @@ print)
     ;;
 check)
     each_place check_place
+    # The server is built from the same tag: one tag, one version. It is written by hand, as
+    # client/Cargo.toml is, so stamping leaves it alone and only the check reads it.
+    if ! package_version server/Cargo.toml; then
+        failed=1
+    elif [ "$found" != "$version" ]; then
+        say "server/Cargo.toml has version $found, client/Cargo.toml has $version"
+        failed=1
+    fi
     # The marketplace files hold no version, so they can never disagree.
     for marketplace in .claude-plugin/marketplace.json .agents/plugins/marketplace.json; do
         if [ ! -f "$root/$marketplace" ]; then

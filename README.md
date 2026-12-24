@@ -138,6 +138,7 @@ Source-available under FSL-1.1-ALv2; `plugins/` and `skill/` under the Apache Li
 | `plugins/` | wrappers for Claude Code, Codex and Gemini CLI |
 
 Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md). Security reports: [`SECURITY.md`](SECURITY.md).
+Making a release: [`RELEASING.md`](RELEASING.md).
 
 # Reference: runner settings and status
 

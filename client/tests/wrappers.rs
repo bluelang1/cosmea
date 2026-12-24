@@ -1862,6 +1862,8 @@ mod release_scripts {
     use std::process::Command;
 
     const CARGO: &str = "client/Cargo.toml";
+    /// Not stamped: `--check` only compares it, so one tag cannot ship two versions.
+    const SERVER: &str = "server/Cargo.toml";
     const MANIFEST: &str = "plugins/claude/.claude-plugin/plugin.json";
     const ARGUMENTS: &str = "plugins/claude/.mcp.json";
     const MARKETPLACE: &str = ".claude-plugin/marketplace.json";
@@ -1957,6 +1959,7 @@ mod release_scripts {
                 ".claude-plugin",
                 ".agents",
                 CARGO,
+                SERVER,
                 NOTICES[0],
                 NOTICES[1],
             ] {
@@ -2005,6 +2008,11 @@ mod release_scripts {
             self.change(CARGO, &line(OUR_VERSION), &line(version));
         }
 
+        fn set_server_version(&self, version: &str) {
+            let line = |v: &str| format!("\nversion = \"{v}\"\n");
+            self.change(SERVER, &line(OUR_VERSION), &line(version));
+        }
+
         /// The script must fail with 1 and say `what` on stderr.
         fn assert_refused(&self, script: &str, args: &[&str], what: &str) {
             let run = self.run(script, args);
@@ -2049,8 +2057,9 @@ mod release_scripts {
     fn a_version_that_differs_in_one_place_stops_the_release() {
         let quoted = format!("\"{OUR_VERSION}\"");
         let other = format!("\"{OTHER}\"");
-        let cases: [(&str, &str, &str); 9] = [
+        let cases: [(&str, &str, &str); 10] = [
             (CARGO, &quoted, &other),
+            (SERVER, &quoted, &other),
             (MANIFEST, &quoted, &other),
             (ARGUMENTS, &quoted, &other),
             (CODEX_MANIFEST, &quoted, &other),
@@ -2081,6 +2090,8 @@ mod release_scripts {
             let bench = Bench::new();
             if file == CARGO {
                 bench.set_program_version(OTHER);
+            } else if file == SERVER {
+                bench.set_server_version(OTHER);
             } else {
                 bench.change(file, from, to);
             }
@@ -2110,6 +2121,8 @@ mod release_scripts {
         assert_eq!(tree(&bench.repo()), agreeing, "nothing to stamp");
 
         bench.set_program_version(OTHER);
+        // The server's version is written by hand, beside the program's.
+        bench.set_server_version(OTHER);
         let mut wanted = tree(&bench.repo());
         for place in PLACES {
             let bytes = wanted.get_mut(place).unwrap().1.as_mut().unwrap();
@@ -2188,6 +2201,88 @@ mod release_scripts {
             }
             assert!(tree(&bench.repo()) == before, "{version:?}: it wrote");
         }
+    }
+
+    /// The server's version line is read as strictly as the program's, and only by `--check`:
+    /// stamping and printing do not depend on it.
+    #[test]
+    fn a_server_version_of_another_form_or_missing_is_refused() {
+        for version in ["1.2", "1.2.3-rc1", "", "1.2.3\"\nversion = \"1.2.3"] {
+            let bench = Bench::new();
+            bench.set_server_version(version);
+            let before = tree(&bench.repo());
+            bench.assert_refused(STAMP, &["--check"], SERVER);
+            assert_eq!(bench.run(STAMP, &["--print"]).code, 0, "{version:?}");
+            assert!(tree(&bench.repo()) == before, "{version:?}: it wrote");
+        }
+        let bench = Bench::new();
+        std::fs::remove_file(bench.repo().join(SERVER)).unwrap();
+        bench.assert_refused(STAMP, &["--check"], SERVER);
+        let bench = Bench::new();
+        let path = bench.repo().join(SERVER);
+        let outside = bench.0.join("outside.toml");
+        std::fs::rename(&path, &outside).unwrap();
+        symlink(&outside, &path).unwrap();
+        bench.assert_refused(STAMP, &["--check"], SERVER);
+    }
+
+    /// A Cargo.toml whose folder is a link is refused as the file itself is, as for the places.
+    #[test]
+    fn a_cargo_toml_behind_a_linked_folder_is_refused() {
+        for (folder, file) in [("client", CARGO), ("server", SERVER)] {
+            let bench = Bench::new();
+            let path = bench.repo().join(folder);
+            let outside = bench.0.join("outside");
+            std::fs::rename(&path, &outside).unwrap();
+            symlink(&outside, &path).unwrap();
+            let before = tree(&bench.0.join("outside"));
+            bench.assert_refused(STAMP, &["--check"], &format!("{file} is behind a link"));
+            if file == CARGO {
+                // The program's version is read first, by every mode.
+                bench.assert_refused(STAMP, &[], &format!("{file} is behind a link"));
+                bench.assert_refused(STAMP, &["--print"], &format!("{file} is behind a link"));
+            }
+            assert!(tree(&outside) == before, "{file}: it wrote");
+            assert!(path.is_symlink(), "{file}: the link was replaced");
+        }
+    }
+
+    /// `version.workspace = true` holds no version of its own: refused, never followed.
+    #[test]
+    fn a_workspace_version_is_refused() {
+        let ours = format!("\nversion = \"{OUR_VERSION}\"\n");
+        let workspace = "\nversion.workspace = true\n";
+        let bench = Bench::new();
+        bench.change(CARGO, &ours, workspace);
+        for args in [&[][..], &["--check"], &["--print"]] {
+            bench.assert_refused(STAMP, args, CARGO);
+        }
+        let bench = Bench::new();
+        bench.change(SERVER, &ours, workspace);
+        bench.assert_refused(STAMP, &["--check"], SERVER);
+    }
+
+    /// Only the [package] table is read: a `version =` line of a later table changes nothing.
+    #[test]
+    fn a_version_line_in_a_later_table_is_ignored() {
+        let bench = Bench::new();
+        for file in [CARGO, SERVER] {
+            let path = bench.repo().join(file);
+            let text =
+                read(&path) + &format!("\n[package.metadata.other]\nversion = \"{OTHER}\"\n");
+            std::fs::write(&path, text).unwrap();
+        }
+        let check = bench.run(STAMP, &["--check"]);
+        assert_eq!((check.code, check.stderr.as_str()), (0, ""));
+        let print = bench.run(STAMP, &["--print"]);
+        assert_eq!((print.code, print.stdout), (0, format!("{OUR_VERSION}\n")));
+        // A second line in [package] itself is still refused.
+        bench.change(
+            CARGO,
+            &format!("\nversion = \"{OUR_VERSION}\"\n"),
+            &format!("\nversion = \"{OUR_VERSION}\"\nversion = \"{OTHER}\"\n"),
+        );
+        bench.assert_refused(STAMP, &["--print"], CARGO);
     }
 
     /// Stamping never writes through a link, to a file or to a folder.
@@ -2439,7 +2534,10 @@ mod release_scripts {
             assert!(text.starts_with("#!/bin/sh\n"), "{script}");
             assert!(text.contains("\nset -eu\n"), "{script}");
             // The file that holds the version, not the command `cargo`.
-            let commands = text.replace("client/Cargo.toml", "");
+            let commands = text
+                .replace("client/Cargo.toml", "")
+                .replace("server/Cargo.toml", "")
+                .replace("a Cargo.toml", "");
             for word in [
                 "eval", "curl", "wget", "sudo", "python", "python3", "perl", "jq", "gh", "git",
                 "docker", "cargo", "npm",
