@@ -57,9 +57,10 @@ tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 # The fake identity provider in tests/signin.rs signs ID tokens with ring (a normal dependency
 # above), with keys made at run time.
-# An RSA key made at test time for the RS256 ID token test (ring cannot generate RSA keys, it
-# signs with this one); no key is ever written to the repository.
-rsa = "0.10"
+# RSA keys made at test time for the RS256 ID token tests (ring cannot generate RSA keys, nor
+# sign with one under 2048 bits), and PKCS#1 v1.5 signing with them (the `pkcs1v15` feature
+# pulls in no other crate); no key is ever written to the repository.
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 
 [lints.rust]
 unsafe_code = "forbid"

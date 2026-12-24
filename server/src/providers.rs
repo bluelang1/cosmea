@@ -367,6 +367,11 @@ pub struct OidcProvider {
 /// deserialize and is refused, whatever the JWT library makes of it.
 #[derive(Debug, Deserialize)]
 struct IdClaims {
+    /// Read only for its type: OpenID Connect makes `iss` a single string, and the library
+    /// alone would accept an array holding the configured issuer. Its value is checked by the
+    /// library against the configured issuer.
+    #[allow(dead_code)]
+    iss: String,
     sub: String,
     aud: Value,
     exp: i64,
@@ -397,9 +402,10 @@ fn decode_id_claims(
     issuer: &str,
     client_id: &str,
 ) -> Result<IdClaims, Failure> {
-    if !crate::jwt_ring::install() {
+    // Installed once at start-up (`SignIn::from_config`); without it, nothing is accepted.
+    if !crate::jwt_ring::installed() {
         return Err(Failure::Upstream(
-            "another JWT crypto provider is installed".into(),
+            "the JWT verifier is not installed".into(),
         ));
     }
     let mut v = Validation::new(alg);
@@ -647,16 +653,7 @@ impl OidcProvider {
             &self.cfg.issuer,
             &self.cfg.client_id,
         )?;
-        let now = now.timestamp();
-        if c.exp + LEEWAY_SECS <= now {
-            return Err(reject("the ID token has expired"));
-        }
-        if c.iat > now + LEEWAY_SECS || c.iat < now - MAX_ID_TOKEN_AGE_SECS {
-            return Err(reject("the ID token's issue time is too far from now"));
-        }
-        if c.nbf.is_some_and(|nbf| nbf > now + LEEWAY_SECS) {
-            return Err(reject("the ID token is not valid yet"));
-        }
+        check_times(&c, now.timestamp()).map_err(reject)?;
         let several_audiences = c.aud.as_array().is_some_and(|a| a.len() > 1);
         match c.azp.as_deref() {
             Some(azp) if azp != self.cfg.client_id => {
@@ -688,6 +685,25 @@ impl OidcProvider {
         }
         Ok(c)
     }
+}
+
+/// The ID token's `exp`, `iat` and `nbf` against `now` (Unix seconds), with `LEEWAY_SECS` of
+/// clock skew. Saturating arithmetic: claims at the ends of the i64 range are judged, never
+/// overflowed.
+fn check_times(c: &IdClaims, now: i64) -> Result<(), &'static str> {
+    if c.exp.saturating_add(LEEWAY_SECS) <= now {
+        return Err("the ID token has expired");
+    }
+    if c.iat > now.saturating_add(LEEWAY_SECS) || c.iat < now.saturating_sub(MAX_ID_TOKEN_AGE_SECS)
+    {
+        return Err("the ID token's issue time is too far from now");
+    }
+    if c.nbf
+        .is_some_and(|nbf| nbf > now.saturating_add(LEEWAY_SECS))
+    {
+        return Err("the ID token is not valid yet");
+    }
+    Ok(())
 }
 
 /// An endpoint named by a discovery document: https, or plain http only when the issuer
@@ -788,35 +804,36 @@ mod tests {
             "iss": "https://idp.example", "aud": "client", "sub": "s1",
             "iat": now, "exp": now + 300,
         });
-        let decode = |c: &Value| {
-            let (token, key) = es256_token(c);
-            decode_id_claims(
-                &token,
-                &key,
-                Algorithm::ES256,
-                "https://idp.example",
-                "client",
-            )
-        };
+        let decode = |c: &Value| decode_es256(c);
         let c = decode(&good).expect("a well-typed token decodes");
         assert_eq!((c.exp, c.iat, c.nbf), (now + 300, now, None));
         let mut with_nbf = good.clone();
         with_nbf["nbf"] = serde_json::json!(now);
         assert_eq!(decode(&with_nbf).unwrap().nbf, Some(now));
 
-        // jsonwebtoken 10.3 counts a mistyped `exp` as present and, with its own time checks
-        // off, would let it through: `IdClaims`' integer types are what refuse it.
+        // Of these, jsonwebtoken 10.3 by itself counts only a float `exp` as present (a
+        // string, null, object or negative `exp` is a missing required claim to it), and with
+        // its own time checks off it would let that float through. In practice `IdClaims`
+        // refuses first: the library deserialises the claims type before it validates, and
+        // `IdClaims`' integer types refuse every one of these.
         let want = "the ID token was refused: a claim is missing or has the wrong type";
         let cases = [
             ("exp", Some(serde_json::json!((now + 300).to_string()))),
             ("exp", Some(Value::Null)),
             ("exp", Some(serde_json::json!((now + 300) as f64 + 0.5))),
+            ("exp", Some(serde_json::json!({ "at": now + 300 }))),
             ("exp", None),
             ("nbf", Some(serde_json::json!((now + 600).to_string()))),
             ("nbf", Some(Value::Null)),
             ("nbf", Some(serde_json::json!({ "at": now + 600 }))),
+            ("nbf", Some(serde_json::json!(now as f64 + 0.5))),
             ("iat", Some(serde_json::json!(now.to_string()))),
+            ("iat", Some(Value::Null)),
+            ("iat", Some(serde_json::json!(now as f64 + 0.5))),
+            ("iat", Some(serde_json::json!({ "at": now }))),
             ("iat", None),
+            // OpenID Connect: `iss` is one string, even an array holding the right issuer.
+            ("iss", Some(serde_json::json!(["https://idp.example"]))),
         ];
         for (claim, value) in cases {
             let mut c = good.clone();
@@ -829,6 +846,71 @@ mod tests {
                 Err(e) => panic!("{claim} = {value:?}: {e:?}"),
                 Ok(_) => panic!("{claim} = {value:?}: accepted"),
             }
+        }
+    }
+
+    /// Decode an ES256 token over `claims` for issuer `https://idp.example`, client `client`.
+    fn decode_es256(claims: &Value) -> Result<IdClaims, Failure> {
+        assert!(crate::jwt_ring::install());
+        let (token, key) = es256_token(claims);
+        decode_id_claims(
+            &token,
+            &key,
+            Algorithm::ES256,
+            "https://idp.example",
+            "client",
+        )
+    }
+
+    #[test]
+    fn time_claims_at_the_ends_of_the_range_are_judged_without_overflow() {
+        let now = chrono::Utc::now().timestamp();
+        let claims = |exp: i64, iat: i64, nbf: Option<i64>| {
+            let mut c = serde_json::json!({
+                "iss": "https://idp.example", "aud": "client", "sub": "s1",
+                "iat": iat, "exp": exp,
+            });
+            if let Some(nbf) = nbf {
+                c["nbf"] = serde_json::json!(nbf);
+            }
+            // Straight into `IdClaims`: the library refuses a negative `exp` itself.
+            serde_json::from_value::<IdClaims>(c).expect("well-typed claims")
+        };
+        assert_eq!(check_times(&claims(now + 300, now, Some(now)), now), Ok(()));
+        // An `exp` at i64::MAX is far in the future: not expired. Through the library too.
+        assert_eq!(check_times(&claims(i64::MAX, now, None), now), Ok(()));
+        let through = decode_es256(&serde_json::json!({
+            "iss": "https://idp.example", "aud": "client", "sub": "s1",
+            "iat": now, "exp": i64::MAX, "nbf": i64::MAX,
+        }))
+        .expect("decodes");
+        assert_eq!(
+            check_times(&through, now),
+            Err("the ID token is not valid yet")
+        );
+        assert_eq!(
+            check_times(&claims(i64::MIN, now, None), now),
+            Err("the ID token has expired")
+        );
+        assert_eq!(
+            check_times(&claims(now + 300, now, Some(i64::MAX)), now),
+            Err("the ID token is not valid yet")
+        );
+        assert_eq!(
+            check_times(&claims(now + 300, now, Some(i64::MIN)), now),
+            Ok(())
+        );
+        for iat in [i64::MIN, i64::MAX] {
+            assert_eq!(
+                check_times(&claims(now + 300, iat, None), now),
+                Err("the ID token's issue time is too far from now"),
+                "iat = {iat}"
+            );
+        }
+        // A clock at the ends of the range does not overflow either.
+        for clock in [i64::MIN, i64::MAX] {
+            let _ = check_times(&claims(i64::MAX, now, Some(i64::MAX)), clock);
+            let _ = check_times(&claims(i64::MIN, i64::MIN, Some(i64::MIN)), clock);
         }
     }
 
