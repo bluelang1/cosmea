@@ -456,10 +456,14 @@ pub fn foreign_policy(
     if windows {
         return refused("other accounts' tasks are not taken on Windows (not verified there)");
     }
+    // A plan kind not read counts as consumer. `same_company` changes nothing here.
     let consumer = plan.unwrap_or(PlanKind::Consumer) == PlanKind::Consumer;
-    if consumer && !a.same_company {
+    if consumer && a.same_company {
+        return refused(SAME_COMPANY_PERSONAL);
+    }
+    if consumer {
         return refused(
-            "consumer plan: other accounts' tasks refused (an API key, cloud credentials or a Team/Enterprise plan may take them; see [accept] same_company)",
+            "consumer plan: other accounts' tasks refused (an API key, cloud credentials or a Team/Enterprise plan may take them)",
         );
     }
     if a.same_company && !server_has_company {
@@ -497,6 +501,10 @@ pub fn foreign_policy(
     }
     f
 }
+
+/// Why a runner on a personal subscription (or one whose sign-in kind could not be read) with
+/// `same_company = true` takes no other account's task.
+pub const SAME_COMPANY_PERSONAL: &str = "consumer plan: same_company = true has no effect: this setting is not available with a personal subscription, so other accounts' tasks are refused (a sign-in kind that cannot be read counts as a personal subscription)";
 
 /// Stage M4k C-W4 review item 3: why a container runner takes no other account's code task.
 pub const CONTAINER_NO_CODE: &str =
@@ -1157,20 +1165,30 @@ mod tests {
                     .starts_with("consumer plan: other accounts' tasks refused"));
             }
         }
-        // Consumer with the switch: refused while the server cannot filter by company...
-        let f = foreign_policy(&company, Some(PlanKind::Consumer), false, true, false);
-        assert!(!f.any());
-        assert!(f
-            .refused
-            .unwrap()
-            .contains("cannot offer same-company tasks only yet"));
-        // ...company-only once it can.
-        let f = foreign_policy(&company, Some(PlanKind::Consumer), true, true, false);
-        assert!(f.read && f.company_only && f.refused.is_none());
-        // The switch on another plan also narrows to the same company.
-        let f = foreign_policy(&company, Some(PlanKind::ApiKey), true, true, false);
-        assert!(f.company_only);
-        assert!(!foreign_policy(&company, Some(PlanKind::ApiKey), false, true, false).any());
+        // Consumer (or not read) with the switch: nothing, whatever the server knows.
+        for plan in [Some(PlanKind::Consumer), None] {
+            for co in [false, true] {
+                let f = foreign_policy(&company, plan, co, true, false);
+                assert!(!f.any(), "{plan:?}");
+                assert_eq!(
+                    f.refused.as_deref(),
+                    Some(SAME_COMPANY_PERSONAL),
+                    "{plan:?}"
+                );
+            }
+        }
+        // The switch on another plan narrows to the same company; refused while the server
+        // cannot filter by company.
+        for kind in [PlanKind::ApiKey, PlanKind::Cloud, PlanKind::Company] {
+            let f = foreign_policy(&company, Some(kind), true, true, false);
+            assert!(f.read && f.company_only && f.refused.is_none(), "{kind:?}");
+            let f = foreign_policy(&company, Some(kind), false, true, false);
+            assert!(!f.any());
+            assert!(f
+                .refused
+                .unwrap()
+                .contains("cannot offer same-company tasks only yet"));
+        }
         // Windows: refused with a fixed reason.
         let f = foreign_policy(&both, Some(PlanKind::ApiKey), true, true, true);
         assert_eq!(
@@ -1398,6 +1416,40 @@ mod tests {
         let own = decide_with(&task(), &s, &co, true).unwrap();
         assert!(!own.foreign);
         assert_eq!(own, decide(&task(), &s).unwrap());
+    }
+
+    /// `same_company = true` is not available with a personal subscription: such a runner
+    /// takes no other account's task, even one the board marks as the same company; a plan
+    /// kind that could not be read counts as a personal subscription. Own tasks and the other
+    /// plan kinds are unchanged.
+    #[test]
+    fn same_company_takes_nothing_on_a_personal_subscription() {
+        let mut s = serves();
+        s.types.insert("research".into());
+        let company = opt_in(true, true, true);
+        let mut t = foreign_task("read", Some("none"));
+        t.kind = "research".into();
+        t.same_company = Some(true);
+        for plan in [Some(PlanKind::Consumer), None] {
+            for co in [false, true] {
+                let f = foreign_policy(&company, plan, co, true, false);
+                assert!(!f.any() && !f.company_only, "{plan:?} {co}: {f:?}");
+                let why = decide_with(&t, &s, &f, true).unwrap_err().to_string();
+                assert!(why.contains(SAME_COMPANY_PERSONAL), "{plan:?} {co}: {why}");
+                // Not offered to the server either: no `accepts`.
+                let (acc, _) = super::super::presence::accepts_of(&f, plan, co);
+                assert!(acc.is_none(), "{plan:?} {co}");
+                // The same account's own task is still taken.
+                let own = decide_with(&task(), &s, &f, true).unwrap();
+                assert!(!own.foreign);
+            }
+        }
+        // An API key, cloud credentials or a company plan: same-company tasks as before.
+        for kind in [PlanKind::ApiKey, PlanKind::Cloud, PlanKind::Company] {
+            let f = foreign_policy(&company, Some(kind), true, true, false);
+            assert!(f.read && f.company_only && f.refused.is_none(), "{kind:?}");
+            assert!(decide_with(&t, &s, &f, true).unwrap().foreign, "{kind:?}");
+        }
     }
 
     #[test]
