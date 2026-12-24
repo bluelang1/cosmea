@@ -309,7 +309,7 @@ By default a runner takes only its own account's tasks and its presence report c
 [accept]
 scope = "any"            # own (default) | any
 classes = ["read"]       # read and/or code; secrets is refused
-same_company = false     # see the warning below
+same_company = false     # same company only; no effect on a consumer plan (below)
 # daily_max_tokens = 2000000
 # daily_max_cost_usd = 5.0
 ```
@@ -339,14 +339,16 @@ same_company = false     # see the warning below
   an API key → `api_key`; cloud credentials → `cloud`; a Team or Enterprise plan → `company`;
   anything else, or anything it cannot read → `consumer` (values compared whole). It reads it again every hour and just before claiming another account's task. Only the
   kind is logged, never the output (it can hold an email address or an organisation name).
-- A `consumer` plan takes no other account's task unless `same_company = true`; then it offers
-  itself only for tasks of accounts of the same company. **The server cannot do that yet**, so
-  until it can, such a runner takes no other account's task at all (the status says why).
+- A `consumer` plan (or one the runner cannot read) takes no other account's task, whatever
+  `same_company` says. Its own account's tasks are unaffected.
+- `same_company = true` narrows an `api_key`, `cloud` or `company` runner to tasks of accounts
+  of the same company (the server decides that from verified email domains). This setting is
+  not available with a personal subscription: on a `consumer` plan it has no effect, and the
+  status and the log say so.
 - **Your provider's terms.** You are responsible for following your AI provider's terms for
-  every task your workers take, including other accounts' tasks and the use of
-  `same_company = true`. Nothing in Cosmea grants permission to share an account or
-  subscription; your provider's terms decide. The setting only changes which tasks the runner
-  offers to take.
+  every task your workers take, including other accounts' tasks. Nothing in Cosmea grants
+  permission to share an account or subscription; your provider's terms decide. The setting
+  only changes which tasks the runner offers to take.
 - `daily_max_tokens` / `daily_max_cost_usd` are sent with `accepts`; the server enforces them for
   other accounts' work. The runner does not count them itself.
 - Windows: other accounts' tasks are refused ("not verified there").

@@ -203,18 +203,16 @@
 //! # `none` task needs `read` here. The runner reads its model sign-in with
 //! # `claude auth status`: an API key, cloud credentials or a company plan (Team,
 //! # Enterprise) may take other accounts' tasks; any other plan (or one it cannot read)
-//! # takes none unless `same_company = true`.
+//! # takes none, whatever `same_company` says.
 //! #
-//! # WARNING (consumer plans): the model provider's consumer terms have no sentence that
-//! # allows running other people's work on a personal subscription. `same_company = true` is
-//! # your own decision and risk; the provider's route for shared work is a Team or Enterprise
-//! # plan, or an API key. With it the runner only offers itself for tasks of accounts of the
-//! # same company (the server decides that from verified email domains); while the server
-//! # cannot do that yet, it takes no other account's task at all.
+//! # `same_company = true` narrows such a runner to tasks of accounts of the same company
+//! # (the server decides that from verified email domains). This setting is not available
+//! # with a personal subscription: on a consumer plan it has no effect (the status and the
+//! # log say so).
 //! [accept]
 //! scope = "own"                   # own | any
 //! classes = []                    # with scope = "any": "read" and/or "code"
-//! same_company = false            # only accounts of the same company (see the warning)
+//! same_company = false            # only accounts of the same company (not on a consumer plan)
 //! # daily_max_tokens = 2000000    # optional: most tokens a day (UTC) for other accounts
 //! # daily_max_cost_usd = 5.0      # optional: the same in dollars (the server enforces both)
 //!

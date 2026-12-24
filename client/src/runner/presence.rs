@@ -16,7 +16,8 @@ use crate::Token;
 /// Stage M4j C-W1: whether the server takes presence `accepts.companyOnly` and `planKind`
 /// (step S-W2; the server refuses unknown fields). Flipped to true by step C-W4 (S-W2 is
 /// merged). While false neither field is sent, and a runner that would need `companyOnly`
-/// (`[accept] same_company = true`) takes no other account's task at all.
+/// (`[accept] same_company = true`) takes no other account's task at all. A consumer plan
+/// never sends `companyOnly` ([`super::matching::SAME_COMPANY_PERSONAL`]).
 pub const SERVER_HAS_COMPANY_FIELDS: bool = true;
 
 /// Stage M4j C-W1: the `accepts` object and `planKind` for what this runner takes from other
@@ -489,8 +490,8 @@ mod tests {
         let (a, p) = accepts_of(&f, Some(PlanKind::ApiKey), true);
         assert_eq!(a.unwrap()["companyOnly"], false);
         assert_eq!(p, Some("api_key"));
-        // Consumer with the switch: nothing declared (scope own) while the server cannot
-        // filter by company; companyOnly once it can.
+        // Consumer with the switch: nothing declared (scope own), under both server values
+        // (the switch is not available with a personal subscription); planKind is still sent.
         let sc = with("scope = \"any\"\nclasses = [\"read\"]\nsame_company = true");
         for built in [false, true] {
             let f = foreign_policy(&sc.accept, Some(PlanKind::Consumer), false, built, false);
@@ -499,13 +500,19 @@ mod tests {
                 (None, None)
             );
             let f = foreign_policy(&sc.accept, Some(PlanKind::Consumer), true, built, false);
-            let (a, p) = accepts_of(&f, Some(PlanKind::Consumer), true);
             assert_eq!(
-                a.unwrap(),
-                json!({ "scope": "any", "classes": ["read"], "writeOnly": false, "companyOnly": true })
+                accepts_of(&f, Some(PlanKind::Consumer), true),
+                (None, Some("consumer"))
             );
-            assert_eq!(p, Some("consumer"));
         }
+        // Another plan with the switch: companyOnly once the server can filter by company.
+        let f = foreign_policy(&sc.accept, Some(PlanKind::Company), true, true, false);
+        let (a, p) = accepts_of(&f, Some(PlanKind::Company), true);
+        assert_eq!(
+            a.unwrap(),
+            json!({ "scope": "any", "classes": ["read"], "writeOnly": false, "companyOnly": true })
+        );
+        assert_eq!(p, Some("company"));
         // Consumer without the switch: nothing, under both server values.
         let r = with("scope = \"any\"\nclasses = [\"read\"]");
         for co in [false, true] {

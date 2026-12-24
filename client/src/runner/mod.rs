@@ -3014,4 +3014,38 @@ mod accept_status_tests {
         assert!(apply_plan(&any, consumer, &status, &log));
         assert!(!status.lock().unwrap().foreign.any());
     }
+
+    /// `same_company = true` on a personal subscription: the status and the log say it has no
+    /// effect and why; nothing from other accounts is taken.
+    #[test]
+    fn the_status_and_log_say_same_company_has_no_effect_on_a_personal_subscription() {
+        let company = settings::Accept {
+            any: true,
+            read: true,
+            same_company: true,
+            ..settings::Accept::default()
+        };
+        let consumer = plan::PlanRead {
+            kind: plan::PlanKind::Consumer,
+            how: "read (no API key, cloud or company plan named)",
+        };
+        let status: SharedStatus = Arc::new(Mutex::new(Status::default()));
+        let (log, buf) = Log::buffer(true);
+        apply_plan(&company, consumer, &status, &log);
+        let st = status.lock().unwrap();
+        assert!(!st.foreign.any() && !st.foreign.company_only);
+        assert_eq!(st.accepts.takes, "own account's tasks only");
+        assert_eq!(
+            st.accepts.not_taken,
+            vec![matching::SAME_COMPANY_PERSONAL.to_string()]
+        );
+        let text = buf.text();
+        assert!(
+            text.contains(&format!(
+                "other accounts' tasks: {}",
+                matching::SAME_COMPANY_PERSONAL
+            )),
+            "{text}"
+        );
+    }
 }
