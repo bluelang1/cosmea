@@ -208,7 +208,10 @@ other `/v1` routes.
     or `lead:<account uid>` (an active account; `group:<name>` is refused: not yet). Approve,
     reject, reopen, retry past `maxAttempts`, cancel of someone else's task, edit of a finished
     task or of someone else's, changing `review`: only the task's decider, and never the account
-    whose work it is (no self-approval from any runner or session). When the decider itself did
+    whose work it is (no self-approval from any runner or session). One exception: the issuer's
+    account, when it is also the decider (`issuer`, `any_lead`, or `lead:` naming itself), may
+    approve, reject, reopen and retry past `maxAttempts` its own account's work, recorded as
+    `selfDecided` and earning no gravity for anyone. When the decider itself did
     the submitted work, approve and reject (only those) fall to any other active account,
     recorded as `deciderFallback`. `type`: the issuer or the decider, not the owner while it holds
     the task; `decider`: the issuer or the named lead. Tasks from before v6 have type `other` and
