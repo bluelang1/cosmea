@@ -771,9 +771,9 @@ async fn a_session_or_another_runner_of_the_submitter_cannot_approve() {
         &ta,
         "POST",
         "/v1/teams/theta/tasks",
-        // M1e: decider any_lead (A both adds and works it; with the default `issuer` decider
-        // nobody but A could approve, and A may not).
-        Some(json!({ "title": "x", "review": true, "decider": "any_lead" })),
+        // A both adds and works it. Decider carol: A is not the decider, so it may not decide
+        // on its own work (as the issuer and decider it could: `issuer` or `any_lead`).
+        Some(json!({ "title": "x", "review": true, "decider": format!("lead:{}", c.uid) })),
     )
     .await;
     call(
@@ -852,7 +852,7 @@ async fn a_session_or_another_runner_of_the_submitter_cannot_approve() {
     )
     .await;
     assert_eq!(r.status, 200, "{}", r.body);
-    // M1e: reopening a done task is the decider's (any_lead here), never the worker's own.
+    // M1e: reopening a done task is the decider's (carol here), never the worker's own.
     let r = send(
         &t.app,
         "POST",
