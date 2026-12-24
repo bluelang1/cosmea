@@ -52,8 +52,11 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
       # Known exceptions, each with its reason, are in .cargo/audit.toml and nowhere else.
+      # A plain `cargo audit` fails on vulnerabilities only; `--deny yanked` also fails the
+      # build on a yanked version in Cargo.lock. Unmaintained crates stay warnings: some have no
+      # replacement release to move to.
       - name: Audit Cargo.lock
-        run: cargo audit
+        run: cargo audit --deny yanked
       # The wrappers job (it needs this one) ships THIRD_PARTY_LICENSES.md: it must list every
       # package the binaries are built with. Regenerate: sh scripts/release/third-party-licenses.sh
       - name: THIRD_PARTY_LICENSES.md matches the dependency graph

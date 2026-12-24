@@ -129,7 +129,7 @@ mkdir audit-bin
 tar -xzf cargo-audit.tgz -C audit-bin --strip-components 1 "$name/cargo-audit"
 echo "$RUNNER_TEMP/audit-bin" >> "$GITHUB_PATH"
 rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
-cargo audit
+cargo audit --deny yanked
 cargo test -p cosmea --test release_files the_third_party_notices_match_the_dependency_graph --locked"##,
     ),
     (
@@ -924,8 +924,9 @@ fn build_checksums(text: &str) -> Vec<String> {
     problems
 }
 
-/// `cargo-audit` is checked against a SHA-256 kept in the workflow, and then runs plainly: the
-/// exceptions are in `.cargo/audit.toml`, with reasons, and nowhere else.
+/// `cargo-audit` is checked against a SHA-256 kept in the workflow, and then runs with
+/// `--deny yanked` only (a yanked version in Cargo.lock fails the build): the exceptions are in
+/// `.cargo/audit.toml`, with reasons, and nowhere else.
 fn build_audit(text: &str) -> Vec<String> {
     let audit = job(text, "audit");
     let pin: Vec<_> = entries(&audit)
@@ -941,9 +942,12 @@ fn build_audit(text: &str) -> Vec<String> {
     let shell = shell_lines(&audit);
     let line = |wanted: &str| shell.iter().position(|line| line == wanted);
     let compare = line("echo \"$SHA256  cargo-audit.tgz\" | sha256sum -c -");
-    let run = line("cargo audit");
+    let run = line("cargo audit --deny yanked");
     if compare.is_none() || run.is_none() || compare > run {
-        problems.push("cargo-audit is compared with its SHA-256, then `cargo audit` runs".into());
+        problems.push(
+            "cargo-audit is compared with its SHA-256, then `cargo audit --deny yanked` runs"
+                .into(),
+        );
     }
     problems
 }
@@ -1351,7 +1355,7 @@ fn checksums_are_made_where_the_files_are_built() {
 }
 
 #[test]
-fn every_build_waits_for_a_plain_audit() {
+fn every_build_waits_for_an_audit_that_denies_yanked_versions() {
     none(build_audit(&read(BUILD)));
 }
 
@@ -1486,7 +1490,7 @@ fn bites(file: &str, samples: &[(Checker, &str, &str)]) {
     }
 }
 
-const STEP: &str = "      - name: Audit Cargo.lock\n        run: cargo audit\n";
+const STEP: &str = "      - name: Audit Cargo.lock\n        run: cargo audit --deny yanked\n";
 const UPLOAD: &str = "uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9";
 
 #[test]
@@ -1624,7 +1628,16 @@ fn the_checkers_bite_on_the_build() {
                 "          mkdir out\n",
                 "          mkdir out\n          curl -T out x\n",
             ),
-            (build_scripts, "run: cargo audit", "run: cargo audit || true"),
+            (
+                build_scripts,
+                "run: cargo audit --deny yanked",
+                "run: cargo audit --deny yanked || true",
+            ),
+            (
+                build_scripts,
+                "run: cargo audit --deny yanked",
+                "run: cargo audit",
+            ),
             (
                 build_scripts,
                 "          cat in/*/SHA256SUMS.* > out/SHA256SUMS\n",
@@ -1722,8 +1735,8 @@ fn the_checkers_bite_on_the_build() {
             // Failures that would not count.
             (
                 ignored_failure_problems,
-                "run: cargo audit",
-                "run: cargo audit || true",
+                "run: cargo audit --deny yanked",
+                "run: cargo audit --deny yanked || true",
             ),
             (
                 ignored_failure_problems,
@@ -1732,8 +1745,8 @@ fn the_checkers_bite_on_the_build() {
             ),
             (
                 ignored_failure_problems,
-                "run: cargo audit",
-                "continue-on-error: true\n        run: cargo audit",
+                "run: cargo audit --deny yanked",
+                "continue-on-error: true\n        run: cargo audit --deny yanked",
             ),
             (
                 ignored_failure_problems,
@@ -1811,11 +1824,31 @@ fn the_checkers_bite_on_the_build() {
             (build_audit, "SHA256: 4f01c74e", "SHA256: "),
             (build_audit, "SHA256: 4f01c74e", "SHA256: 00000000"),
             (build_audit, "VERSION: 0.23.0", "VERSION: 0.22.0"),
-            (build_audit, "run: cargo audit", "run: cargo audit || true"),
             (
                 build_audit,
+                "run: cargo audit --deny yanked",
+                "run: cargo audit --deny yanked || true",
+            ),
+            (
+                build_audit,
+                "run: cargo audit --deny yanked",
+                "run: cargo audit --deny yanked --ignore RUSTSEC-2026-0001",
+            ),
+            // A yanked version in Cargo.lock must fail the build, not only warn.
+            (
+                build_audit,
+                "run: cargo audit --deny yanked",
                 "run: cargo audit",
-                "run: cargo audit --ignore RUSTSEC-2026-0001",
+            ),
+            (
+                build_audit,
+                "run: cargo audit --deny yanked",
+                "run: cargo audit --deny unsound",
+            ),
+            (
+                build_audit,
+                "run: cargo audit --deny yanked",
+                "run: cargo audit --no-yanked --deny yanked",
             ),
             // The static check and the build image.
             (
