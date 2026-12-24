@@ -2493,7 +2493,7 @@ pub(crate) async fn task_write(
             if name == "claim" {
                 write_only = claim_gate(db, c, who, t).await?;
             }
-            granted = meta::rights(&name, &op, ext, t, who.account)?;
+            granted = meta::rights(&name, &op, ext, t, who.account, who.lead_channel)?;
             granted.write_only = write_only;
             if name == "edit" {
                 // Stage M4a (review fix): only the issuer widens who may run the task.

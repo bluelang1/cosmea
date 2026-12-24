@@ -315,12 +315,28 @@ async fn same_account_approvals_and_approvals_after_a_rejection_add_nothing() {
     );
     assert_eq!(rules(&v2)[2].1, "same_account");
     // The issuer deciding on its own runner's work (rejected, then approved at the second
-    // submission) earns its account nothing and lifts no probation.
+    // submission, from its browser session) earns its account nothing and lifts no probation.
+    let cookie = session(db, &f.alice.0, "browser").await;
+    let h = vec![
+        ("cookie", cookie.clone()),
+        ("content-type", "application/json".into()),
+        ("origin", ORIGIN.into()),
+        ("x-csrf-token", csrf_of(&cookie)),
+    ];
     let n = add(app, ta, tm, json!({})).await;
-    submit(app, ta, tm, n).await;
-    decide(app, ta, tm, n, "reject").await;
-    submit(app, ta, tm, n).await;
-    decide(app, ta, tm, n, "approve").await;
+    for verb in ["reject", "approve"] {
+        submit(app, ta, tm, n).await;
+        let path = format!("/v1/teams/{tm}/tasks/{n}/{verb}");
+        let r = send(
+            app,
+            "POST",
+            &path,
+            &h,
+            Some(json!({ "reason": "x" }).to_string()),
+        )
+        .await;
+        assert_eq!(r.status, 200, "{verb}: {}", r.body);
+    }
     let alice = format!("account:{}", f.alice.0.uid);
     let va = subject(app, ta, &alice).await;
     assert_eq!(

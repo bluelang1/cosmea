@@ -176,7 +176,7 @@ pub(crate) async fn supervise(
                     t.state
                 )));
             }
-            granted = meta::judge_review(&t, me, "supervise")?;
+            granted = meta::judge_review(&t, me, "supervise", who.lead_channel)?;
             if let Some(s) = &t.supervisor {
                 if s.account == me {
                     return Err(conflict(format!(
@@ -226,7 +226,7 @@ pub(crate) async fn supervise(
         Action::Renew => {
             let e = need_epoch()?;
             // The lease only excludes others: the holder still needs the right itself.
-            granted = meta::judge_review(&t, me, "supervise")?;
+            granted = meta::judge_review(&t, me, "supervise", who.lead_channel)?;
             let s = match &t.supervisor {
                 Some(s) if s.account != me => {
                     return Err(meta::supervised_by_other(n, s, verb).into())

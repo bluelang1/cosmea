@@ -34,6 +34,21 @@ fn session_headers(cookie: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// One MCP tool call (a lead agent's channel) with `tok`; returns the call's result.
+async fn tool(app: &Router, tok: &str, name: &str, args: Value) -> Value {
+    let h = vec![
+        ("authorization", format!("Bearer {tok}")),
+        ("content-type", "application/json".into()),
+        ("accept", "application/json, text/event-stream".into()),
+        ("mcp-protocol-version", "2025-11-25".into()),
+    ];
+    let body = json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+        "params": { "name": name, "arguments": args } });
+    let r = send(app, "POST", "/mcp", &h, Some(body.to_string())).await;
+    assert_eq!(r.status, 200, "{name}: {}", r.body);
+    r.json()["result"].clone()
+}
+
 /// Add a task; returns its number.
 async fn add(app: &Router, tok: &str, team: &str, body: Value) -> i64 {
     let r = call(
@@ -468,8 +483,18 @@ async fn self_approval_is_refused_in_every_shape() {
             .status,
         403
     );
-    // The issuer (its own decider) reopens what its own account did, marked as such.
+    // The issuer (its own decider) reopens what its own account did, marked as such: from its
+    // browser session, not with its runner's token on the plain API.
     let r = op(app, ta, tm, n_self, "reopen", json!({})).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    let r = send(
+        app,
+        "POST",
+        &format!("/v1/teams/{tm}/tasks/{n_self}/reopen"),
+        &session_headers(&sa),
+        None,
+    )
+    .await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.json()["selfDecided"], true, "{}", r.body);
 }
@@ -501,7 +526,7 @@ async fn the_issuer_decides_on_its_own_accounts_work() {
         }
     };
     for decider in ["issuer", "any_lead", &format!("lead:{}", alice.uid)] {
-        // One account: it issued the task, its runner did the work, its runner's token rejects.
+        // One account: it issued the task and its runner did the work.
         let n = add(
             app,
             ta,
@@ -510,10 +535,32 @@ async fn the_issuer_decides_on_its_own_accounts_work() {
         )
         .await;
         work(app, ta, tm, n).await;
-        // Another account's worker is not involved; bob is not the decider of an issuer task.
-        let r = op(app, ta, tm, n, "reject", json!({ "reason": "redo" })).await;
-        assert_eq!(r.status, 200, "{decider}: {}", r.body);
-        assert_eq!(r.json()["selfDecided"], true, "{}", r.body);
+        // The runner's token on the plain API: the old refusal, for every decision verb.
+        for (verb, body) in [
+            ("approve", json!({})),
+            ("reject", json!({ "reason": "x" })),
+            ("supervise", json!({ "action": "take" })),
+        ] {
+            let r = op(app, ta, tm, n, verb, body).await;
+            assert_eq!(r.status, 403, "{decider} {verb}: {}", r.body);
+            assert!(
+                r.json()["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("your own work"),
+                "{}",
+                r.body
+            );
+        }
+        // The same token through the MCP endpoint (a lead agent's call) rejects.
+        let r = tool(
+            app,
+            ta,
+            "task_reject",
+            json!({ "team": tm, "seq": n, "reason": "redo" }),
+        )
+        .await;
+        assert_eq!(r["isError"], false, "{decider}: {r}");
         assert_eq!(show(app, ta, tm, n).await["state"], "open");
         let (detail, audit) = marks(&t.db, "work_rejected").await;
         assert_eq!(detail["selfDecided"], true, "{detail}");
@@ -529,11 +576,44 @@ async fn the_issuer_decides_on_its_own_accounts_work() {
         )
         .await;
         assert_eq!(r.status, 200, "{decider}: {}", r.body);
+        assert_eq!(r.json()["selfDecided"], true, "{}", r.body);
         assert_eq!(show(app, ta, tm, n).await["state"], "done");
         let (detail, audit) = marks(&t.db, "work_approved").await;
         assert_eq!(detail["selfDecided"], true, "{detail}");
         assert_eq!(audit["selfDecided"], true, "{audit}");
+        // The store's event names the account, never its "person": the flag that passes the
+        // store's own-work check is not stored (a store change that stores it fails here).
+        let (id, name): (String, Option<String>) = sqlx::query_as(&t.db.s(
+            "SELECT e.actor_id, e.actor_name FROM @@.task_events e JOIN @@.task_meta m ON m.task_uid = e.task_id
+             WHERE m.team = $1 AND m.seq = $2 AND e.action = 'approve' ORDER BY e.ts DESC LIMIT 1",
+        ))
+        .bind(tm)
+        .bind(n)
+        .fetch_one(&t.db.pool)
+        .await
+        .unwrap();
+        assert_eq!(id, alice.uid.to_string());
+        assert_eq!(name.as_deref(), Some("alice"));
     }
+    // Supervision on the lead channel is marked too.
+    let n = add(app, ta, tm, json!({ "title": "watched", "review": true })).await;
+    work(app, ta, tm, n).await;
+    let r = send(
+        app,
+        "POST",
+        &format!("/v1/teams/{tm}/tasks/{n}/supervise"),
+        &session_headers(&sa),
+        Some(json!({ "action": "take" }).to_string()),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let audit: Value = sqlx::query_scalar(&t.db.s(
+        "SELECT detail FROM @@.audit_log WHERE action = 'board.task.supervise' ORDER BY id DESC LIMIT 1",
+    ))
+    .fetch_one(&t.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(audit["selfDecided"], true, "{audit}");
     // A foreign worker never decides on what it did for the issuer: the old refusal.
     let n = add(
         app,

@@ -1128,8 +1128,17 @@ impl Target {
     /// its decider (`issuer`, `any_lead`, or `lead:` naming the issuer's own account), and is
     /// the account whose work is judged (the task's owner). An account that is not the issuer
     /// never decides on its own work.
-    pub fn issuer_decides_own(&self, account: Uuid) -> bool {
-        self.issuer == Some(account) && self.is_decider(account) && self.owner_is(account)
+    ///
+    /// `lead_channel` ([`crate::board::Who::lead_channel`]): only a person's browser session
+    /// or a call through the MCP endpoint qualifies, never a runner's token on the plain
+    /// `/v1/...` API (the same channel rule as the issuer's answer, [`judge_answer`]). The MCP
+    /// endpoint accepts the runner's token too: this keeps runner programs out by default, it
+    /// is not a boundary against a stolen token.
+    pub fn issuer_decides_own(&self, account: Uuid, lead_channel: bool) -> bool {
+        lead_channel
+            && self.issuer == Some(account)
+            && self.is_decider(account)
+            && self.owner_is(account)
     }
 
     pub fn is_decider(&self, account: Uuid) -> bool {
@@ -1360,9 +1369,10 @@ fn judge(t: &Target, account: Uuid, verb: &str) -> R<()> {
 /// The decider rule for an outcome decision (reopen, retry of a discarded task or past its
 /// limit, force-release), with the orphan fallback of stage M3c: a task decided by its issuer
 /// may be decided by any other lead once the issuer is silent. The issuer also decides on its
-/// own account's work ([`Target::issuer_decides_own`]): reopening or retrying it.
-fn judge_outcome(t: &Target, account: Uuid, verb: &str) -> R<Granted> {
-    if t.issuer_decides_own(account) {
+/// own account's work ([`Target::issuer_decides_own`], on the lead channel only): reopening or
+/// retrying it.
+fn judge_outcome(t: &Target, account: Uuid, verb: &str, lead_channel: bool) -> R<Granted> {
+    if t.issuer_decides_own(account, lead_channel) {
         return Ok(SELF_DECIDED);
     }
     if !t.is_decider(account) && t.orphan_for(account) {
@@ -1375,10 +1385,12 @@ fn judge_outcome(t: &Target, account: Uuid, verb: &str) -> R<Granted> {
 /// widenings: when the decider (the issuer or the named lead) is the account whose submitted
 /// work is in review, any other account may approve or reject that submission; and when the
 /// issuer decides and is silent, any other lead (the orphan fallback). Never the worker, except
-/// the issuer deciding on its own account's work ([`Target::issuer_decides_own`]).
-pub fn judge_review(t: &Target, account: Uuid, verb: &str) -> R<Granted> {
+/// the issuer deciding on its own account's work ([`Target::issuer_decides_own`]), and that only
+/// on the lead channel (`lead_channel`: a browser session or an MCP call, never a runner's token
+/// on the plain API, which gets the "your own work" refusal).
+pub fn judge_review(t: &Target, account: Uuid, verb: &str, lead_channel: bool) -> R<Granted> {
     if t.owner_is(account) {
-        if t.issuer_decides_own(account) {
+        if t.issuer_decides_own(account, lead_channel) {
             return Ok(SELF_DECIDED);
         }
         return Err(own_work(t.seq));
@@ -1407,7 +1419,8 @@ pub fn judge_force_release(t: &Target, account: Uuid) -> R<Granted> {
             t.seq
         )));
     }
-    judge_outcome(t, account, "force-release")
+    // The owner was refused above, so the issuer exception never applies here.
+    judge_outcome(t, account, "force-release", false)
 }
 
 /// Stage M3d: who may answer a worker's question about the task: its decider (with the
@@ -1499,7 +1512,10 @@ pub fn supervision_gate(
 pub fn holder_ineligible(t: &Target) -> bool {
     t.supervisor
         .as_ref()
-        .is_some_and(|s| judge_review(t, s.account, "supervise").is_err())
+        // The holder took the lease through its own rights check, the channel included (an
+        // issuer's own-work lease is taken only on the lead channel): here only the task's
+        // facts can have changed.
+        .is_some_and(|s| judge_review(t, s.account, "supervise", true).is_err())
 }
 
 /// The note the store records with a decision made through the orphan fallback: the caller's
@@ -1610,6 +1626,7 @@ pub fn rights(
     ext: &TaskExt,
     t: &Target,
     account: Uuid,
+    lead_channel: bool,
 ) -> R<Granted> {
     let n = t.seq;
     let finished = matches!(t.state.as_str(), "done" | "failed" | "cancelled");
@@ -1617,10 +1634,10 @@ pub fn rights(
     let creator = t.creator_is(account);
     let owner_held = t.owner_is(account) && held;
     match op {
-        "approve" => judge_review(t, account, "approve"),
-        "reject" => judge_review(t, account, "reject"),
+        "approve" => judge_review(t, account, "approve", lead_channel),
+        "reject" => judge_review(t, account, "reject", lead_channel),
         "reopen" if t.state == "done" => {
-            judge_outcome(t, account, "reopen").map(|g| Granted { root: true, ..g })
+            judge_outcome(t, account, "reopen", lead_channel).map(|g| Granted { root: true, ..g })
         }
         // Stage M3b: a discarded task opens again only by its decider's retry. Recovery: when
         // the decider is the account whose work failed (the store's owner after `fail`), the
@@ -1636,11 +1653,14 @@ pub fn rights(
                     ..Granted::default()
                 });
             }
-            judge_outcome(t, account, "retry a discarded task like")
+            // With decider `any_lead` (no one account named, so the recovery above does not
+            // apply) the issuer whose own runner failed it retries through the issuer exception
+            // (lead channel only); before it, nobody could.
+            judge_outcome(t, account, "retry a discarded task like", lead_channel)
                 .map(|g| Granted { root: true, ..g })
         }
         "retry" if t.state == "failed" && t.attempt >= t.max_attempts => {
-            judge_outcome(t, account, "retry past its attempt limit")
+            judge_outcome(t, account, "retry past its attempt limit", lead_channel)
                 .map(|g| Granted { root: true, ..g })
         }
         "cancel" if !creator && !matches!(t.state.as_str(), "done" | "cancelled") => {
@@ -5203,32 +5223,52 @@ mod tests {
         // One account: it issued the task and its runner did the work.
         for decider in [Decider::Issuer, Decider::Lead(me), Decider::AnyLead] {
             let t = in_review(me, me, decider.clone());
-            for verb in ["approve", "reject"] {
-                let g = judge_review(&t, me, verb)
+            for verb in ["approve", "reject", "supervise"] {
+                let g = judge_review(&t, me, verb, true)
                     .unwrap_or_else(|e| panic!("{decider:?} {verb}: {e:?}"));
-                assert!(!g.fallback && !g.orphan, "{decider:?} {verb}");
+                assert!(
+                    g.self_decided && !g.fallback && !g.orphan,
+                    "{decider:?} {verb}"
+                );
+                // A runner's token on the plain API: the old refusal.
+                let e = judge_review(&t, me, verb, false).unwrap_err();
+                assert!(format!("{e:?}").contains("your own work"), "{e:?}");
             }
         }
-        // Another account's worker never decides on what it did for the issuer.
+        // Another account's worker never decides on what it did for the issuer, on any channel.
         for decider in [Decider::Issuer, Decider::Lead(other), Decider::AnyLead] {
             let t = in_review(me, other, decider.clone());
-            let e = judge_review(&t, other, "approve").unwrap_err();
-            assert!(
-                format!("{e:?}").contains("your own work"),
-                "{decider:?}: {e:?}"
-            );
+            for lead_channel in [true, false] {
+                let e = judge_review(&t, other, "approve", lead_channel).unwrap_err();
+                assert!(
+                    format!("{e:?}").contains("your own work"),
+                    "{decider:?}: {e:?}"
+                );
+            }
         }
         // A named lead that is not the issuer: the issuer did the work, the lead decides; the
         // issuer is not the decider, so it may not decide on its own work.
         let t = in_review(me, me, Decider::Lead(other));
-        let e = judge_review(&t, me, "approve").unwrap_err();
+        let e = judge_review(&t, me, "approve", true).unwrap_err();
         assert!(format!("{e:?}").contains("your own work"), "{e:?}");
-        assert!(judge_review(&t, other, "approve").is_ok());
+        let g = judge_review(&t, other, "approve", false).unwrap();
+        assert!(!g.self_decided);
         // A named lead that is not the issuer and did the work: the existing fallback (anyone
         // else, the issuer included), never the lead itself.
         let t = in_review(me, other, Decider::Lead(other));
-        assert!(judge_review(&t, me, "approve").unwrap().fallback);
-        assert!(judge_review(&t, other, "approve").is_err());
+        assert!(judge_review(&t, me, "approve", false).unwrap().fallback);
+        assert!(judge_review(&t, other, "approve", true).is_err());
+        // The orphan fallback when the silent issuer is also the owner: the issuer itself is
+        // self-decided (lead channel only); another lead gets the decider-is-worker fallback,
+        // never the orphan one.
+        let t = Target {
+            issuer_silent: true,
+            ..in_review(me, me, Decider::Issuer)
+        };
+        assert!(judge_review(&t, me, "approve", true).unwrap().self_decided);
+        assert!(judge_review(&t, me, "approve", false).is_err());
+        let g = judge_review(&t, other, "approve", false).unwrap();
+        assert!(g.fallback && !g.orphan && !g.self_decided);
     }
 
     #[test]
@@ -5244,22 +5284,50 @@ mod tests {
             state: "done".into(),
             ..in_review(me, me, Decider::Issuer)
         };
-        let g = rights("reopen", &op(1), &ext, &done, me).unwrap();
-        assert!(g.root);
+        let g = rights("reopen", &op(1), &ext, &done, me, true).unwrap();
+        assert!(g.root && g.self_decided);
+        assert!(rights("reopen", &op(1), &ext, &done, me, false).is_err());
         let failed = Target {
             state: "failed".into(),
             attempt: 3,
             max_attempts: 3,
             ..in_review(me, me, Decider::Issuer)
         };
-        let g = rights("retry", &op(1), &ext, &failed, me).unwrap();
-        assert!(g.root);
+        let g = rights("retry", &op(1), &ext, &failed, me, true).unwrap();
+        assert!(g.root && g.self_decided);
+        assert!(rights("retry", &op(1), &ext, &failed, me, false).is_err());
+        // A discarded task its own runner failed, decider any_lead: the issuer retries it
+        // through the exception (lead channel only).
+        let discarded = Target {
+            discard_mark: true,
+            ..Target {
+                decider: Decider::AnyLead,
+                ..failed.clone()
+            }
+        };
+        let g = rights("retry", &op(1), &ext, &discarded, me, true).unwrap();
+        assert!(g.root && g.self_decided);
+        assert!(rights("retry", &op(1), &ext, &discarded, me, false).is_err());
+        // The issuer with decider lead:<other> may neither reopen nor retry past the limit
+        // what its own account did, on any channel.
+        for lead_channel in [true, false] {
+            let done = Target {
+                state: "done".into(),
+                ..in_review(me, me, Decider::Lead(other))
+            };
+            assert!(rights("reopen", &op(1), &ext, &done, me, lead_channel).is_err());
+            let failed = Target {
+                decider: Decider::Lead(other),
+                ..failed.clone()
+            };
+            assert!(rights("retry", &op(1), &ext, &failed, me, lead_channel).is_err());
+        }
         // A foreign worker still cannot reopen or retry what it did for someone else.
         let done = Target {
             state: "done".into(),
             ..in_review(me, other, Decider::AnyLead)
         };
-        assert!(rights("reopen", &op(1), &ext, &done, other).is_err());
+        assert!(rights("reopen", &op(1), &ext, &done, other, true).is_err());
         // Force-release keeps its own answer: the holder releases with its leaseEpoch.
         let held = Target {
             state: "claimed".into(),
