@@ -10,6 +10,9 @@ accepted = [
     "Zlib",
     "Unicode-3.0",
     "CDLA-Permissive-2.0",
+    # Boost Software License: permissive, no notice needed in binaries. Only two Windows-only
+    # packages under rustyline (clipboard-win, error-code) use it; no release target builds them.
+    "BSL-1.0",
 ]
 # Only what is built into the binaries: test-only packages are not shipped.
 ignore-dev-dependencies = true

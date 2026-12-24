@@ -140,9 +140,14 @@ that one, and says so when it is out of date.
 
 `--dry-run` prints every step and asks, sends, starts and writes nothing.
 
-Answers are read as plain lines, without line editing: arrow keys do not move the cursor
-(Backspace and Ctrl-U work), and an answer with control characters or bytes that are not UTF-8
-is asked again, three times in all.
+When both the input and the output are terminals, answers are typed with line editing: the
+arrow keys, Home/End and Ctrl-A/Ctrl-E move the cursor, Backspace and Delete erase a whole
+character (also a Korean or other wide one), Ctrl-U, Ctrl-K and Ctrl-W erase parts of the line,
+and pasting works. Nothing typed is kept or written anywhere (no history). Ctrl-C at a question
+stops `init` with an error; the steps it shows as done stay done. Otherwise (a pipe or a file,
+`TERM=dumb`, or a terminal the editor cannot use), answers are read as plain lines, without line
+editing: arrow keys do not move the cursor (Backspace and Ctrl-U work), and an answer with
+control characters or bytes that are not UTF-8 is asked again, three times in all.
 
 An option answers its question. When the input is not a terminal, `init` refuses to start unless
 `--yes` is given, and `--yes` needs **every** choice as an option: `--server`, `--workers`,

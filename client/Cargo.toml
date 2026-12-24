@@ -29,6 +29,10 @@ hmac = "0.12"
 sha2 = "0.10"
 # Stage M3m: the key file is opened with O_NOFOLLOW (the flag only; no unsafe code).
 libc = "0.2"
+# Line editing at `init`'s questions on a terminal (cursor keys, erasing whole characters):
+# no default features, so no history file and no completion helpers. The one crate here that
+# the server does not bring: it adds nix, unicode-segmentation and unicode-width (pure Rust).
+rustyline = { version = "19", default-features = false }
 
 [dev-dependencies]
 # The integration test runs a real Barycenter in-process against PostgreSQL.

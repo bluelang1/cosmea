@@ -68,6 +68,12 @@ pub const OTHER_PRODUCTS: [&str; 2] = ["codex", "gemini"];
 pub const NOT_A_TERMINAL: &str = "init asks questions and the input is not a terminal: run it in a terminal, or name every choice as an option (see `cosmea init --help`); nothing was done";
 pub const INPUT_ENDED: &str =
     "the input ended before the question was answered; run `cosmea init` again (what is done already is skipped)";
+/// Ctrl-C at a question (with the line editor; without it, the signal ends the process). The
+/// steps shown as done stay done: nothing half-written remains, as a step writes after its
+/// questions.
+pub const STOPPED: &str =
+    "stopped at a question (Ctrl-C); run `cosmea init` again (what is done already is skipped)";
+pub const ANSWER_TOO_LONG: &str = "the answer is too long";
 pub const NO_USABLE_ANSWER: &str =
     "no usable answer; run `cosmea init` again (what is done already is skipped)";
 /// Said when a typed answer is not UTF-8 text; the question is then asked again.
@@ -187,13 +193,124 @@ pub trait Ask {
     fn ask(&mut self, q: Question, prompt: &str) -> Result<String, String>;
 }
 
-/// The question on stdout, the answer from stdin.
-struct Terminal;
+/// The question on stdout, the answer from stdin. When both are terminals, a line editor reads
+/// the answer (cursor keys, erasing whole characters); otherwise, or when the editor cannot run
+/// here, the plain reader ([`ask_line`]) does.
+struct Terminal {
+    /// Whether the line editor reads the next answer.
+    editing: bool,
+}
+
+impl Terminal {
+    fn new() -> Self {
+        let term = std::env::var("TERM").ok();
+        let (stdin, stdout) = (
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+        );
+        Terminal {
+            editing: editor_wanted(stdin, stdout, term.as_deref()),
+        }
+    }
+}
 
 impl Ask for Terminal {
     fn ask(&mut self, _: Question, prompt: &str) -> Result<String, String> {
-        ask_line(&mut std::io::stdin().lock(), &mut std::io::stdout(), prompt)
+        let mut out = std::io::stdout();
+        if !self.editing {
+            return ask_line(&mut std::io::stdin().lock(), &mut out, prompt);
+        }
+        let mut plain = || read_answer(&mut std::io::stdin().lock());
+        ask_edited(
+            &mut out,
+            prompt,
+            &mut self.editing,
+            &mut edit_line,
+            &mut plain,
+        )
     }
+}
+
+/// The terminals the line editor does not drive (as the editor itself judges `TERM`).
+const NO_EDITING_TERMS: [&str; 3] = ["dumb", "cons25", "emacs"];
+
+/// Whether the line editor reads answers: only when both stdin and stdout are terminals and
+/// `TERM` (None: unset or not text) is not one it cannot drive.
+fn editor_wanted(stdin: bool, stdout: bool, term: Option<&str>) -> bool {
+    let unsupported =
+        term.is_some_and(|t| NO_EDITING_TERMS.iter().any(|n| n.eq_ignore_ascii_case(t)));
+    stdin && stdout && !unsupported
+}
+
+/// One line as [`read_answer`] gives it: the line (None: not UTF-8 text), or why `init` stops.
+type LineRead = Result<Option<String>, String>;
+
+/// What the line editor made of one question.
+#[derive(Debug, PartialEq, Eq)]
+enum Edited {
+    /// The line, or why `init` stops.
+    Line(LineRead),
+    /// The editor could not run here: the plain reader takes over, also for later questions.
+    Unavailable,
+}
+
+/// One line from the line editor, which owns the terminal only while it reads it. Nothing is
+/// kept between questions or written anywhere (no history, no completion), and no colour.
+fn edit_line(prompt: &str) -> Edited {
+    let config = rustyline::Config::builder()
+        .auto_add_history(false)
+        .color_mode(rustyline::ColorMode::Disabled)
+        .behavior(rustyline::Behavior::Stdio)
+        .enable_signals(false)
+        .build();
+    match rustyline::DefaultEditor::with_config(config) {
+        Ok(mut editor) => edited(editor.readline(prompt)),
+        Err(_) => Edited::Unavailable,
+    }
+}
+
+/// The editor's result as `init`'s: Ctrl-C stops `init` ([`STOPPED`]), Ctrl-D on an empty line
+/// is the end of the input, an answer of [`ANSWER_MAX`] bytes or more is too long (as from the
+/// plain reader), and an error of the terminal hands the question to the plain reader.
+fn edited(result: rustyline::Result<String>) -> Edited {
+    use rustyline::error::{ReadlineError, Signal};
+    match result {
+        Ok(l) if l.len() as u64 >= ANSWER_MAX => Edited::Line(Err(ANSWER_TOO_LONG.into())),
+        Ok(l) => Edited::Line(Ok(Some(l))),
+        Err(ReadlineError::Interrupted) => Edited::Line(Err(STOPPED.into())),
+        Err(ReadlineError::Signal(s)) if !matches!(s, Signal::Resize) => {
+            Edited::Line(Err(STOPPED.into()))
+        }
+        Err(ReadlineError::Eof) => Edited::Line(Err(INPUT_ENDED.into())),
+        Err(_) => Edited::Unavailable,
+    }
+}
+
+/// `prompt` with the line editor `edit`: the lines before its last one are printed as they are
+/// and the editor shows the last one, so the bytes on the terminal are those of [`ask_line`].
+/// Asked again as there. When the editor is unavailable, `editing` turns false and `plain` reads
+/// the answer after the rest of the prompt.
+fn ask_edited(
+    out: &mut dyn Write,
+    prompt: &str,
+    editing: &mut bool,
+    edit: &mut dyn FnMut(&str) -> Edited,
+    plain: &mut dyn FnMut() -> LineRead,
+) -> Result<String, String> {
+    let (head, last) = prompt.split_at(prompt.rfind('\n').map_or(0, |i| i + 1));
+    ask_until_plain(out, &mut |out| {
+        let _ = write!(out, "{head}");
+        let _ = out.flush();
+        if *editing {
+            match edit(last) {
+                Edited::Line(l) => return l,
+                Edited::Unavailable => *editing = false,
+            }
+        }
+        let _ = write!(out, "{last}");
+        let _ = out.flush();
+        plain()
+    })
 }
 
 /// `prompt`, then one line from `input`. A line that is not UTF-8 text does not end `init`: an
@@ -203,11 +320,22 @@ impl Ask for Terminal {
 /// arrow key puts ESC `[` `D` (and the like) into it. A tab is kept: every answer is trimmed or
 /// split on white space.
 fn ask_line(input: &mut dyn BufRead, out: &mut dyn Write, prompt: &str) -> Result<String, String> {
-    let (mut left, mut not_text, mut control) = (TRIES, false, false);
-    loop {
+    ask_until_plain(out, &mut |out| {
         let _ = write!(out, "{prompt}");
         let _ = out.flush();
-        match read_answer(input) {
+        read_answer(input)
+    })
+}
+
+/// `read` (which asks and reads one line; None: not UTF-8 text) until the line is text without
+/// control characters other than a tab, [`TRIES`] times in all, as [`ask_line`] says.
+fn ask_until_plain(
+    out: &mut dyn Write,
+    read: &mut dyn FnMut(&mut dyn Write) -> LineRead,
+) -> Result<String, String> {
+    let (mut left, mut not_text, mut control) = (TRIES, false, false);
+    loop {
+        match read(out) {
             Ok(Some(answer)) if !answer.chars().any(|c| c.is_control() && c != '\t') => {
                 return Ok(answer)
             }
@@ -250,7 +378,7 @@ fn read_answer(input: &mut dyn BufRead) -> Result<Option<String>, String> {
         .map_err(|e| unreadable(&e))?;
     let Some(l) = line.strip_suffix(b"\n") else {
         return Err(if line.len() as u64 >= ANSWER_MAX {
-            "the answer is too long".into()
+            ANSWER_TOO_LONG.into()
         } else {
             INPUT_ENDED.into()
         });
@@ -1133,7 +1261,7 @@ pub async fn command(
     };
     run(
         o,
-        &mut Terminal,
+        &mut Terminal::new(),
         &mut browser,
         &mut std::io::stdout(),
         tokio::time::sleep,
@@ -1559,6 +1687,119 @@ mod tests {
         let mut out = Vec::new();
         let answer = ask_line(input, &mut out, "Which? ");
         (answer, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn the_line_editor_reads_only_when_both_ends_are_terminals() {
+        assert!(editor_wanted(true, true, Some("xterm-256color")));
+        assert!(editor_wanted(true, true, None), "TERM unset");
+        assert!(!editor_wanted(false, true, Some("xterm")), "piped input");
+        assert!(
+            !editor_wanted(true, false, Some("xterm")),
+            "output to a file"
+        );
+        assert!(!editor_wanted(false, false, None));
+        for term in ["dumb", "DUMB", "cons25", "emacs"] {
+            assert!(!editor_wanted(true, true, Some(term)), "{term}");
+        }
+    }
+
+    #[test]
+    fn the_editors_results_are_inits() {
+        use rustyline::error::{ReadlineError, Signal};
+        let line = |s: &str| Edited::Line(Ok(Some(s.into())));
+        assert_eq!(edited(Ok("가나 b".into())), line("가나 b"));
+        let longest = "x".repeat(ANSWER_MAX as usize - 1);
+        assert_eq!(edited(Ok(longest.clone())), line(&longest));
+        let long = "x".repeat(ANSWER_MAX as usize);
+        assert_eq!(edited(Ok(long)), Edited::Line(Err(ANSWER_TOO_LONG.into())));
+        let stopped = Edited::Line(Err(STOPPED.into()));
+        assert_eq!(edited(Err(ReadlineError::Interrupted)), stopped);
+        assert_eq!(
+            edited(Err(ReadlineError::Signal(Signal::Interrupt))),
+            stopped
+        );
+        assert_eq!(
+            edited(Err(ReadlineError::Eof)),
+            Edited::Line(Err(INPUT_ENDED.into()))
+        );
+        let io = std::io::Error::other("no tty");
+        assert_eq!(edited(Err(ReadlineError::Io(io))), Edited::Unavailable);
+        assert_eq!(
+            edited(Err(ReadlineError::Signal(Signal::Resize))),
+            Edited::Unavailable
+        );
+    }
+
+    /// The prompt the editor was shown, and what it then answers, in turn.
+    fn editor(
+        answers: Vec<Edited>,
+    ) -> (
+        impl FnMut(&str) -> Edited,
+        std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+    ) {
+        let shown = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (seen, mut answers) = (shown.clone(), answers.into_iter());
+        let edit = move |p: &str| {
+            seen.borrow_mut().push(p.to_string());
+            answers.next().expect("asked once too often")
+        };
+        (edit, shown)
+    }
+
+    #[test]
+    fn the_editor_shows_the_last_line_of_the_prompt_and_asks_again() {
+        let (mut edit, shown) = editor(vec![
+            Edited::Line(Ok(Some("a\u{1b}[Db".into()))),
+            Edited::Line(Ok(Some("aXb".into()))),
+        ]);
+        let (mut out, mut editing) = (Vec::new(), true);
+        let mut plain = || -> Result<Option<String>, String> { panic!("the plain reader read") };
+        let prompt = "Teams:\n  1. one\nWhich? ";
+        let answer = ask_edited(&mut out, prompt, &mut editing, &mut edit, &mut plain);
+        assert_eq!(answer, Ok("aXb".into()));
+        assert!(editing);
+        assert_eq!(*shown.borrow(), ["Which? ", "Which? "]);
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(
+            out,
+            format!("Teams:\n  1. one\n{CONTROL_CHARS}\nTeams:\n  1. one\n")
+        );
+    }
+
+    #[test]
+    fn the_editors_stop_and_end_reach_init() {
+        for (result, want) in [
+            (STOPPED, STOPPED),
+            (INPUT_ENDED, INPUT_ENDED),
+            (ANSWER_TOO_LONG, ANSWER_TOO_LONG),
+        ] {
+            let (mut edit, _) = editor(vec![Edited::Line(Err(result.into()))]);
+            let (mut out, mut editing) = (Vec::new(), true);
+            let mut plain =
+                || -> Result<Option<String>, String> { panic!("the plain reader read") };
+            let answer = ask_edited(&mut out, "Which? ", &mut editing, &mut edit, &mut plain);
+            assert_eq!(answer, Err(want.into()));
+            assert_eq!(
+                String::from_utf8(out).unwrap(),
+                "\n",
+                "the message on a line of its own"
+            );
+        }
+    }
+
+    #[test]
+    fn without_the_editor_the_plain_reader_answers_with_the_same_prompt() {
+        let (mut edit, shown) = editor(vec![Edited::Unavailable]);
+        let (mut out, mut editing) = (Vec::new(), true);
+        let mut input: &[u8] = b"\xed\x95\nyes\n";
+        let mut plain = || read_answer(&mut input);
+        let answer = ask_edited(&mut out, "A\nWhich? ", &mut editing, &mut edit, &mut plain);
+        assert_eq!(answer, Ok("yes".into()));
+        assert!(!editing, "the plain reader takes over for later questions");
+        assert_eq!(shown.borrow().len(), 1, "the editor was tried once");
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(out, format!("A\nWhich? {NOT_TEXT}\nA\nWhich? "));
     }
 
     #[test]
