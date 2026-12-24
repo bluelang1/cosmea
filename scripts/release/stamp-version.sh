@@ -127,12 +127,19 @@ case "$#" in
 esac
 
 # Sets `found` to the version in the [package] table of a Cargo.toml. Returns 1, after one line
-# on stderr, unless the file holds exactly one line version = "N.N.N" there.
+# on stderr, when the file or its folder is behind a link, or unless the file holds exactly one
+# line version = "N.N.N" there. A `version` line of a later table is not read.
 package_version() {
-    package=''
-    if [ -f "$root/$1" ] && [ ! -L "$root/$1" ]; then
-        package=$(sed -n '/^\[package\]$/,/^\[/p' "$root/$1")
+    folder=$(dirname -- "$root/$1")
+    if [ -L "$root/$1" ] || [ ! -f "$root/$1" ]; then
+        say "$1 is not a regular file"
+        return 1
     fi
+    if [ "$(cd -- "$folder" && pwd -P)" != "$folder" ]; then
+        say "$1 is behind a link"
+        return 1
+    fi
+    package=$(sed -n '/^\[package\]$/,/^\[/p' "$root/$1")
     line=$(printf '%s\n' "$package" | grep '^[[:space:]]*version[[:space:]]*=' || true)
     # Two lines never pass: the count is of all lines, the form is of one.
     if [ "$(printf '%s\n' "$line" | wc -l | tr -d ' ')" != 1 ] ||

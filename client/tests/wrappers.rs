@@ -2226,6 +2226,65 @@ mod release_scripts {
         bench.assert_refused(STAMP, &["--check"], SERVER);
     }
 
+    /// A Cargo.toml whose folder is a link is refused as the file itself is, as for the places.
+    #[test]
+    fn a_cargo_toml_behind_a_linked_folder_is_refused() {
+        for (folder, file) in [("client", CARGO), ("server", SERVER)] {
+            let bench = Bench::new();
+            let path = bench.repo().join(folder);
+            let outside = bench.0.join("outside");
+            std::fs::rename(&path, &outside).unwrap();
+            symlink(&outside, &path).unwrap();
+            let before = tree(&bench.0.join("outside"));
+            bench.assert_refused(STAMP, &["--check"], &format!("{file} is behind a link"));
+            if file == CARGO {
+                // The program's version is read first, by every mode.
+                bench.assert_refused(STAMP, &[], &format!("{file} is behind a link"));
+                bench.assert_refused(STAMP, &["--print"], &format!("{file} is behind a link"));
+            }
+            assert!(tree(&outside) == before, "{file}: it wrote");
+            assert!(path.is_symlink(), "{file}: the link was replaced");
+        }
+    }
+
+    /// `version.workspace = true` holds no version of its own: refused, never followed.
+    #[test]
+    fn a_workspace_version_is_refused() {
+        let ours = format!("\nversion = \"{OUR_VERSION}\"\n");
+        let workspace = "\nversion.workspace = true\n";
+        let bench = Bench::new();
+        bench.change(CARGO, &ours, workspace);
+        for args in [&[][..], &["--check"], &["--print"]] {
+            bench.assert_refused(STAMP, args, CARGO);
+        }
+        let bench = Bench::new();
+        bench.change(SERVER, &ours, workspace);
+        bench.assert_refused(STAMP, &["--check"], SERVER);
+    }
+
+    /// Only the [package] table is read: a `version =` line of a later table changes nothing.
+    #[test]
+    fn a_version_line_in_a_later_table_is_ignored() {
+        let bench = Bench::new();
+        for file in [CARGO, SERVER] {
+            let path = bench.repo().join(file);
+            let text =
+                read(&path) + &format!("\n[package.metadata.other]\nversion = \"{OTHER}\"\n");
+            std::fs::write(&path, text).unwrap();
+        }
+        let check = bench.run(STAMP, &["--check"]);
+        assert_eq!((check.code, check.stderr.as_str()), (0, ""));
+        let print = bench.run(STAMP, &["--print"]);
+        assert_eq!((print.code, print.stdout), (0, format!("{OUR_VERSION}\n")));
+        // A second line in [package] itself is still refused.
+        bench.change(
+            CARGO,
+            &format!("\nversion = \"{OUR_VERSION}\"\n"),
+            &format!("\nversion = \"{OUR_VERSION}\"\nversion = \"{OTHER}\"\n"),
+        );
+        bench.assert_refused(STAMP, &["--print"], CARGO);
+    }
+
     /// Stamping never writes through a link, to a file or to a folder.
     #[test]
     fn a_place_behind_a_link_is_refused() {
