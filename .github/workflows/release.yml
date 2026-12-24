@@ -1,9 +1,11 @@
-# The release run (stage M5k2): the owner pushes a `v*` tag, and this
-# builds the tagged commit. It is the only run whose artifacts may be released. The artifacts of
-# a pull-request run never may: they are built from a test merge nobody reviewed.
+# The release run: the owner pushes a `v*` tag, and this builds the tagged commit. It is the only
+# run whose artifacts may be released. The artifacts of a pull-request run never may: they are
+# built from a test merge nobody reviewed.
 #
-# It publishes nothing and holds no secret: a build needs neither, and a run that holds no key
-# cannot leak one. The owner downloads the artifacts and publishes them by hand.
+# It holds no key but the run's own token. Every job reads the source only, except the last one:
+# it may write releases, and it makes a DRAFT release of the checked files. A draft is seen by
+# the owner alone; the owner reviews it and publishes it by hand. Nothing here publishes, no
+# image is pushed anywhere. See RELEASING.md.
 #
 # client/tests/release_files.rs reads this file and fails when anything not listed there appears.
 name: Release
@@ -60,3 +62,121 @@ jobs:
     name: Build
     needs: [secret-scan, version]
     uses: ./.github/workflows/build-release.yml
+
+  # The one job that may write: a draft release of exactly the files the build checked. `build`
+  # is the whole called workflow, its checksum job included. Only a tag push in this repository
+  # gets here: a fork that runs this file makes nothing. It never replaces a release that exists.
+  publish:
+    name: Draft release (the owner publishes it by hand)
+    needs: [secret-scan, version, build]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'bluelang1/cosmea'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_REPO: bluelang1/cosmea
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: build-darwin
+          path: in/darwin
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: build-linux-arm64
+          path: in/linux-arm64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: build-linux-x64
+          path: in/linux-x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: build-wrappers
+          path: in/wrappers
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: SHA256SUMS
+          path: in/sums
+      # The same checks as the build's checksum job, again, on the files about to be attached:
+      # each artifact holds its files and nothing else, the one SHA256SUMS is the parts joined,
+      # every file matches it, and the attached set is the checksummed set plus SHA256SUMS.
+      - name: The files are the ones the build checked, and nothing else
+        run: |
+          check() {
+            part="$1"; shift
+            present="$(find "in/$part" -mindepth 1 -printf '%y %P\n' | LC_ALL=C sort | xargs)"
+            expected="$(printf 'f %s\n' "$@" | LC_ALL=C sort | xargs)"
+            echo "$part: $present"
+            test "$present" = "$expected"
+          }
+          test "$(find in -mindepth 1 -maxdepth 1 -printf '%P\n' | LC_ALL=C sort | xargs)" = "darwin linux-arm64 linux-x64 sums wrappers"
+          check darwin cosmea-darwin-arm64 cosmea-darwin-x64 SHA256SUMS.darwin
+          check linux-arm64 cosmea-linux-arm64 SHA256SUMS.linux-arm64
+          check linux-x64 cosmea-linux-x64 SHA256SUMS.linux-x64
+          check wrappers cosmea-claude-plugin.tar.gz cosmea-codex-plugin.tar.gz cosmea-gemini-plugin.tar.gz cosmea-skill.tar.gz LICENSE.md THIRD_PARTY_LICENSES.md SHA256SUMS.wrappers
+          check sums SHA256SUMS
+          cat in/darwin/SHA256SUMS.darwin in/linux-arm64/SHA256SUMS.linux-arm64 in/linux-x64/SHA256SUMS.linux-x64 in/wrappers/SHA256SUMS.wrappers | cmp - in/sums/SHA256SUMS
+          mkdir out
+          cp in/darwin/cosmea-* in/linux-arm64/cosmea-* in/linux-x64/cosmea-* in/wrappers/cosmea-* out/
+          cp in/wrappers/LICENSE.md in/wrappers/THIRD_PARTY_LICENSES.md in/sums/SHA256SUMS out/
+          cd out
+          sha256sum --strict -c SHA256SUMS
+          attached="$(LC_ALL=C ls -A | xargs)"
+          summed="$({ sed 's/^[0-9a-f]\{64\}  //' SHA256SUMS; echo SHA256SUMS; } | LC_ALL=C sort | xargs)"
+          echo "attached: $attached"
+          test "$attached" = "$summed"
+          test "$(wc -w <<< "$attached")" -eq 11
+      # Every release is a pre-release until 1.0.0; a later version stops here until the flag
+      # and the notes are looked at again.
+      - name: The tag is a 0.N.N version tag
+        run: |
+          if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+            echo "the ref is '$GITHUB_REF', not the tag '$TAG'" >&2; exit 1
+          fi
+          if [[ ! "$TAG" =~ ^v0\.[0-9]+\.[0-9]+$ ]]; then
+            echo "'$TAG' is not v0.N.N: from 1.0.0 on, look at --prerelease and the notes again" >&2; exit 1
+          fi
+      # Made here from the checked SHA256SUMS: nothing is fetched, no change log is invented.
+      - name: Make the release notes
+        working-directory: out
+        run: |
+          {
+            echo "cosmea ${TAG#v}"
+            echo
+            echo 'Pre-release: interfaces may change.'
+            echo
+            echo '## Files and their SHA-256'
+            echo
+            while read -r sum name; do
+              printf -- '- `%s`  `%s`\n' "$name" "$sum"
+            done < SHA256SUMS
+            echo
+            echo '## Verify'
+            echo
+            echo 'Download the files and SHA256SUMS into one folder and run there `sha256sum -c SHA256SUMS` (Linux) or `shasum -a 256 -c SHA256SUMS` (macOS). Every line must say OK.'
+            echo
+            echo '## Not in this release'
+            echo
+            echo 'The worker container image is not distributed: you build it yourself from `client/worker-image/Dockerfile`.'
+            echo
+            echo '## License'
+            echo
+            echo 'FSL-1.1-ALv2 (`LICENSE.md`); the plugins and the skill: Apache-2.0. Third-party notices: `THIRD_PARTY_LICENSES.md`.'
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+      # A draft only, for a tag that exists already, and never over a release of the same tag
+      # (a draft included): nothing is replaced, nothing becomes public without the owner.
+      - name: Create the draft release
+        working-directory: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          releases="$(gh release list --limit 1000 --json tagName --jq '.[].tagName')"
+          if grep -Fxq -- "$TAG" <<< "$releases"; then
+            echo "a release of $TAG exists already; nothing is changed" >&2; exit 1
+          fi
+          mapfile -t files < <(LC_ALL=C ls -A)
+          test "${#files[@]}" -eq 11
+          gh release create "$TAG" --draft --prerelease --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" "${files[@]}"
+          echo "- Draft release $TAG created with ${#files[@]} files: review it and publish it by hand" >> "$GITHUB_STEP_SUMMARY"
