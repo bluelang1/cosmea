@@ -333,14 +333,18 @@ const GITLEAKS: &str = "zricethezav/gitleaks:v8.24.3@sha256:e1b35e12a8c6fa8901f0
 const RELEASE_SCRIPTS: [(&str, &str); 3] = [
     (
         "publish",
-        r###"check() {
+        r###"set -u
+check() {
 part="$1"; shift
-present="$(find "in/$part" -mindepth 1 -printf '%y %P\n' | LC_ALL=C sort | xargs)"
-expected="$(printf 'f %s\n' "$@" | LC_ALL=C sort | xargs)"
-echo "$part: $present"
-test "$present" = "$expected"
+find "in/$part" -mindepth 1 -printf '%y %P\n' | LC_ALL=C sort > "$RUNNER_TEMP/present"
+printf 'f %s\n' "$@" | LC_ALL=C sort > "$RUNNER_TEMP/expected"
+echo "$part:"
+cat "$RUNNER_TEMP/present"
+diff -u -- "$RUNNER_TEMP/expected" "$RUNNER_TEMP/present"
 }
-test "$(find in -mindepth 1 -maxdepth 1 -printf '%P\n' | LC_ALL=C sort | xargs)" = "darwin linux-arm64 linux-x64 sums wrappers"
+find in -mindepth 1 -maxdepth 1 -printf '%y %P\n' | LC_ALL=C sort > "$RUNNER_TEMP/parts"
+printf 'd %s\n' darwin linux-arm64 linux-x64 sums wrappers > "$RUNNER_TEMP/expected"
+diff -u -- "$RUNNER_TEMP/expected" "$RUNNER_TEMP/parts"
 check darwin cosmea-darwin-arm64 cosmea-darwin-x64 SHA256SUMS.darwin
 check linux-arm64 cosmea-linux-arm64 SHA256SUMS.linux-arm64
 check linux-x64 cosmea-linux-x64 SHA256SUMS.linux-x64
@@ -348,21 +352,33 @@ check wrappers cosmea-claude-plugin.tar.gz cosmea-codex-plugin.tar.gz cosmea-gem
 check sums SHA256SUMS
 cat in/darwin/SHA256SUMS.darwin in/linux-arm64/SHA256SUMS.linux-arm64 in/linux-x64/SHA256SUMS.linux-x64 in/wrappers/SHA256SUMS.wrappers | cmp - in/sums/SHA256SUMS
 mkdir out
-cp in/darwin/cosmea-* in/linux-arm64/cosmea-* in/linux-x64/cosmea-* in/wrappers/cosmea-* out/
-cp in/wrappers/LICENSE.md in/wrappers/THIRD_PARTY_LICENSES.md in/sums/SHA256SUMS out/
+cp -- in/darwin/cosmea-* in/linux-arm64/cosmea-* in/linux-x64/cosmea-* in/wrappers/cosmea-* out/
+cp -- in/wrappers/LICENSE.md in/wrappers/THIRD_PARTY_LICENSES.md in/sums/SHA256SUMS out/
 cd out
 sha256sum --strict -c SHA256SUMS
-attached="$(LC_ALL=C ls -A | xargs)"
-summed="$({ sed 's/^[0-9a-f]\{64\}  //' SHA256SUMS; echo SHA256SUMS; } | LC_ALL=C sort | xargs)"
-echo "attached: $attached"
-test "$attached" = "$summed"
-test "$(wc -w <<< "$attached")" -eq 11
+find . -mindepth 1 -printf '%y %P\n' | LC_ALL=C sort > "$RUNNER_TEMP/attached"
+{ sed 's/^[0-9a-f]\{64\}  /f /' SHA256SUMS; echo 'f SHA256SUMS'; } | LC_ALL=C sort > "$RUNNER_TEMP/summed"
+echo 'attached:'
+cat "$RUNNER_TEMP/attached"
+diff -u -- "$RUNNER_TEMP/summed" "$RUNNER_TEMP/attached"
+test "$(wc -l < "$RUNNER_TEMP/attached")" -eq 11
+set -u
 if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
 echo "the ref is '$GITHUB_REF', not the tag '$TAG'" >&2; exit 1
 fi
 if [[ ! "$TAG" =~ ^v0\.[0-9]+\.[0-9]+$ ]]; then
 echo "'$TAG' is not v0.N.N: from 1.0.0 on, look at --prerelease and the notes again" >&2; exit 1
 fi
+set -u
+remote="$(git ls-remote "$GITHUB_SERVER_URL/$GH_REPO" "refs/tags/$TAG" "refs/tags/$TAG^{}")"
+echo "$remote"
+direct="$(awk -v ref="refs/tags/$TAG" '$2 == ref { print $1 }' <<< "$remote")"
+peeled="$(awk -v ref="refs/tags/$TAG^{}" '$2 == ref { print $1 }' <<< "$remote")"
+tagged="${peeled:-$direct}"
+if [ "$tagged" != "$GITHUB_SHA" ]; then
+echo "the tag $TAG names '$tagged' in $GH_REPO, not the built commit $GITHUB_SHA" >&2; exit 1
+fi
+set -u
 {
 echo "cosmea ${TAG#v}"
 echo
@@ -378,6 +394,8 @@ echo '## Verify'
 echo
 echo 'Download the files and SHA256SUMS into one folder and run there `sha256sum -c SHA256SUMS` (Linux) or `shasum -a 256 -c SHA256SUMS` (macOS). Every line must say OK.'
 echo
+echo 'If you downloaded only some of the files, add `--ignore-missing` to either command: it skips the files that are not in the folder, and still checks every file that is.'
+echo
 echo '## Not in this release'
 echo
 echo 'The worker container image is not distributed: you build it yourself from `client/worker-image/Dockerfile`.'
@@ -387,13 +405,14 @@ echo
 echo 'FSL-1.1-ALv2 (`LICENSE.md`); the plugins and the skill: Apache-2.0. Third-party notices: `THIRD_PARTY_LICENSES.md`.'
 } > "$RUNNER_TEMP/notes.md"
 cat "$RUNNER_TEMP/notes.md"
+set -u
 releases="$(gh release list --limit 1000 --json tagName --jq '.[].tagName')"
 if grep -Fxq -- "$TAG" <<< "$releases"; then
 echo "a release of $TAG exists already; nothing is changed" >&2; exit 1
 fi
-mapfile -t files < <(LC_ALL=C ls -A)
+mapfile -t files < <(find . -mindepth 1 -maxdepth 1 -printf './%P\n' | LC_ALL=C sort)
 test "${#files[@]}" -eq 11
-gh release create "$TAG" --draft --prerelease --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" "${files[@]}"
+gh release create "$TAG" --draft --prerelease --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" -- "${files[@]}"
 echo "- Draft release $TAG created with ${#files[@]} files: review it and publish it by hand" >> "$GITHUB_STEP_SUMMARY""###,
     ),
     (
@@ -402,7 +421,10 @@ echo "- Draft release $TAG created with ${#files[@]} files: review it and publis
     ),
     (
         "version",
-        r##"scripts/release/stamp-version.sh --check
+        r##"if [[ ! "$GITHUB_REF_NAME" =~ ^v0\.[0-9]+\.[0-9]+$ ]]; then
+echo "'$GITHUB_REF_NAME' is not v0.N.N: from 1.0.0 on, look at --prerelease and the notes again" >&2; exit 1
+fi
+scripts/release/stamp-version.sh --check
 version="$(scripts/release/stamp-version.sh --print)"
 if [ "$GITHUB_REF_NAME" != "v$version" ]; then
 echo "the tag is '$GITHUB_REF_NAME', client/Cargo.toml says 'v$version'" >&2; exit 1
@@ -480,6 +502,9 @@ const NEVER: [&str; 24] = [
     "npm publish",
     "git push",
     "git tag",
+    // Not yet: without it a user checks a file against SHA256SUMS but not that this workflow
+    // built it from this commit; with it, a public transparency log keeps an entry for good,
+    // even for a draft never published. RELEASING.md, "What it does not do".
     "attest",
     "id-token",
     "gh workflow",
@@ -2807,9 +2832,57 @@ fn the_checkers_bite_on_the_release() {
             ),
             // The checks before the draft.
             (release_scripts, "          sha256sum --strict -c SHA256SUMS\n", ""),
-            (release_scripts, "          test \"$attached\" = \"$summed\"\n", ""),
+            (
+                release_scripts,
+                "          diff -u -- \"$RUNNER_TEMP/summed\" \"$RUNNER_TEMP/attached\"\n",
+                "",
+            ),
+            (
+                release_scripts,
+                "          diff -u -- \"$RUNNER_TEMP/expected\" \"$RUNNER_TEMP/parts\"\n",
+                "",
+            ),
+            (
+                release_scripts,
+                "            diff -u -- \"$RUNNER_TEMP/expected\" \"$RUNNER_TEMP/present\"\n",
+                "            cmp -s -- \"$RUNNER_TEMP/expected\" \"$RUNNER_TEMP/present\" || true\n",
+            ),
+            (
+                release_scripts,
+                "'%y %P\\n' | LC_ALL=C sort > \"$RUNNER_TEMP/attached\"",
+                "'%P\\n' | LC_ALL=C sort > \"$RUNNER_TEMP/attached\"",
+            ),
             (release_scripts, " | cmp - in/sums/SHA256SUMS", ""),
             (release_scripts, "-eq 11\n", "-ge 1\n"),
+            // `set -u` in every script of the publish job; the file names never read as options.
+            (release_scripts, "          set -u\n", ""),
+            (
+                release_scripts,
+                "--notes-file \"$RUNNER_TEMP/notes.md\" -- ",
+                "--notes-file \"$RUNNER_TEMP/notes.md\" ",
+            ),
+            (release_scripts, "-printf './%P\\n'", "-printf '%P\\n'"),
+            (release_scripts, "cp -- in/darwin/", "cp in/darwin/"),
+            // The form of the tag, in the version job before the build and again before the draft.
+            (
+                release_scripts,
+                "[[ ! \"$GITHUB_REF_NAME\" =~ ^v0\\.",
+                "[[ ! \"$GITHUB_REF_NAME\" =~ ^v[0-9]+\\.",
+            ),
+            (release_scripts, "[[ ! \"$TAG\" =~ ^v0\\.", "[[ ! \"$TAG\" =~ ^v[0-9]+\\."),
+            // The tag still names the built commit, an annotated tag through its `^{}` line.
+            (
+                release_scripts,
+                "          if [ \"$tagged\" != \"$GITHUB_SHA\" ]; then\n",
+                "          if false; then\n",
+            ),
+            (release_scripts, " \"refs/tags/$TAG^{}\")\"", ")\""),
+            (release_scripts, "tagged=\"${peeled:-$direct}\"", "tagged=\"$direct\""),
+            (
+                release_scripts,
+                "\"$GITHUB_SERVER_URL/$GH_REPO\"",
+                "\"$GITHUB_SERVER_URL/$GITHUB_ACTOR/cosmea\"",
+            ),
             (
                 release_scripts,
                 "          if grep -Fxq -- \"$TAG\" <<< \"$releases\"; then\n",

@@ -3,9 +3,11 @@
 # built from a test merge nobody reviewed.
 #
 # It holds no key but the run's own token. Every job reads the source only, except the last one:
-# it may write releases, and it makes a DRAFT release of the checked files. A draft is seen by
-# the owner alone; the owner reviews it and publishes it by hand. Nothing here publishes, no
-# image is pushed anywhere. See RELEASING.md.
+# it may write releases, and it makes a DRAFT release of the checked files. Only the release
+# page stays private until the owner publishes it by hand. The rest of the run is public, as the
+# repository is: anyone can read its logs, which print every SHA-256 and the release notes, and
+# any signed-in GitHub user can download its artifacts, every built file, until they expire
+# (14 days). Nothing here publishes a release, no image is pushed anywhere. See RELEASING.md.
 #
 # client/tests/release_files.rs reads this file and fails when anything not listed there appears.
 name: Release
@@ -52,6 +54,11 @@ jobs:
           persist-credentials: false
       - name: Compare the tag with the version
         run: |
+          # First, before anything is built: a tag cannot be moved or deleted, so a wrong one
+          # should fail in seconds. The publish job checks the form again.
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v0\.[0-9]+\.[0-9]+$ ]]; then
+            echo "'$GITHUB_REF_NAME' is not v0.N.N: from 1.0.0 on, look at --prerelease and the notes again" >&2; exit 1
+          fi
           scripts/release/stamp-version.sh --check
           version="$(scripts/release/stamp-version.sh --print)"
           if [ "$GITHUB_REF_NAME" != "v$version" ]; then
@@ -66,6 +73,7 @@ jobs:
   # The one job that may write: a draft release of exactly the files the build checked. `build`
   # is the whole called workflow, its checksum job included. Only a tag push in this repository
   # gets here: a fork that runs this file makes nothing. It never replaces a release that exists.
+  # No signed build provenance is made yet; RELEASING.md says what that leaves out.
   publish:
     name: Draft release (the owner publishes it by hand)
     needs: [secret-scan, version, build]
@@ -101,16 +109,22 @@ jobs:
       # The same checks as the build's checksum job, again, on the files about to be attached:
       # each artifact holds its files and nothing else, the one SHA256SUMS is the parts joined,
       # every file matches it, and the attached set is the checksummed set plus SHA256SUMS.
+      # Each set is a sorted list, one type and name per line, compared whole with `diff`: no
+      # name is split at a space or joined with the next one.
       - name: The files are the ones the build checked, and nothing else
         run: |
+          set -u
           check() {
             part="$1"; shift
-            present="$(find "in/$part" -mindepth 1 -printf '%y %P\n' | LC_ALL=C sort | xargs)"
-            expected="$(printf 'f %s\n' "$@" | LC_ALL=C sort | xargs)"
-            echo "$part: $present"
-            test "$present" = "$expected"
+            find "in/$part" -mindepth 1 -printf '%y %P\n' | LC_ALL=C sort > "$RUNNER_TEMP/present"
+            printf 'f %s\n' "$@" | LC_ALL=C sort > "$RUNNER_TEMP/expected"
+            echo "$part:"
+            cat "$RUNNER_TEMP/present"
+            diff -u -- "$RUNNER_TEMP/expected" "$RUNNER_TEMP/present"
           }
-          test "$(find in -mindepth 1 -maxdepth 1 -printf '%P\n' | LC_ALL=C sort | xargs)" = "darwin linux-arm64 linux-x64 sums wrappers"
+          find in -mindepth 1 -maxdepth 1 -printf '%y %P\n' | LC_ALL=C sort > "$RUNNER_TEMP/parts"
+          printf 'd %s\n' darwin linux-arm64 linux-x64 sums wrappers > "$RUNNER_TEMP/expected"
+          diff -u -- "$RUNNER_TEMP/expected" "$RUNNER_TEMP/parts"
           check darwin cosmea-darwin-arm64 cosmea-darwin-x64 SHA256SUMS.darwin
           check linux-arm64 cosmea-linux-arm64 SHA256SUMS.linux-arm64
           check linux-x64 cosmea-linux-x64 SHA256SUMS.linux-x64
@@ -118,29 +132,48 @@ jobs:
           check sums SHA256SUMS
           cat in/darwin/SHA256SUMS.darwin in/linux-arm64/SHA256SUMS.linux-arm64 in/linux-x64/SHA256SUMS.linux-x64 in/wrappers/SHA256SUMS.wrappers | cmp - in/sums/SHA256SUMS
           mkdir out
-          cp in/darwin/cosmea-* in/linux-arm64/cosmea-* in/linux-x64/cosmea-* in/wrappers/cosmea-* out/
-          cp in/wrappers/LICENSE.md in/wrappers/THIRD_PARTY_LICENSES.md in/sums/SHA256SUMS out/
+          cp -- in/darwin/cosmea-* in/linux-arm64/cosmea-* in/linux-x64/cosmea-* in/wrappers/cosmea-* out/
+          cp -- in/wrappers/LICENSE.md in/wrappers/THIRD_PARTY_LICENSES.md in/sums/SHA256SUMS out/
           cd out
           sha256sum --strict -c SHA256SUMS
-          attached="$(LC_ALL=C ls -A | xargs)"
-          summed="$({ sed 's/^[0-9a-f]\{64\}  //' SHA256SUMS; echo SHA256SUMS; } | LC_ALL=C sort | xargs)"
-          echo "attached: $attached"
-          test "$attached" = "$summed"
-          test "$(wc -w <<< "$attached")" -eq 11
+          find . -mindepth 1 -printf '%y %P\n' | LC_ALL=C sort > "$RUNNER_TEMP/attached"
+          { sed 's/^[0-9a-f]\{64\}  /f /' SHA256SUMS; echo 'f SHA256SUMS'; } | LC_ALL=C sort > "$RUNNER_TEMP/summed"
+          echo 'attached:'
+          cat "$RUNNER_TEMP/attached"
+          diff -u -- "$RUNNER_TEMP/summed" "$RUNNER_TEMP/attached"
+          test "$(wc -l < "$RUNNER_TEMP/attached")" -eq 11
       # Every release is a pre-release until 1.0.0; a later version stops here until the flag
-      # and the notes are looked at again.
+      # and the notes are looked at again. The version job checked the form already, before the
+      # build; this is the same check where the tag is used.
       - name: The tag is a 0.N.N version tag
         run: |
+          set -u
           if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
             echo "the ref is '$GITHUB_REF', not the tag '$TAG'" >&2; exit 1
           fi
           if [[ ! "$TAG" =~ ^v0\.[0-9]+\.[0-9]+$ ]]; then
             echo "'$TAG' is not v0.N.N: from 1.0.0 on, look at --prerelease and the notes again" >&2; exit 1
           fi
+      # `--verify-tag` below only asks whether the tag exists. This asks the repository the draft
+      # goes to where the tag points now: it must still be the commit this run built. Reading the
+      # remote refs needs no checkout and no token, the repository being public. The `^{}` line,
+      # there only for an annotated tag, is the commit that tag names.
+      - name: The tag still names the built commit
+        run: |
+          set -u
+          remote="$(git ls-remote "$GITHUB_SERVER_URL/$GH_REPO" "refs/tags/$TAG" "refs/tags/$TAG^{}")"
+          echo "$remote"
+          direct="$(awk -v ref="refs/tags/$TAG" '$2 == ref { print $1 }' <<< "$remote")"
+          peeled="$(awk -v ref="refs/tags/$TAG^{}" '$2 == ref { print $1 }' <<< "$remote")"
+          tagged="${peeled:-$direct}"
+          if [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "the tag $TAG names '$tagged' in $GH_REPO, not the built commit $GITHUB_SHA" >&2; exit 1
+          fi
       # Made here from the checked SHA256SUMS: nothing is fetched, no change log is invented.
       - name: Make the release notes
         working-directory: out
         run: |
+          set -u
           {
             echo "cosmea ${TAG#v}"
             echo
@@ -156,6 +189,8 @@ jobs:
             echo
             echo 'Download the files and SHA256SUMS into one folder and run there `sha256sum -c SHA256SUMS` (Linux) or `shasum -a 256 -c SHA256SUMS` (macOS). Every line must say OK.'
             echo
+            echo 'If you downloaded only some of the files, add `--ignore-missing` to either command: it skips the files that are not in the folder, and still checks every file that is.'
+            echo
             echo '## Not in this release'
             echo
             echo 'The worker container image is not distributed: you build it yourself from `client/worker-image/Dockerfile`.'
@@ -166,17 +201,20 @@ jobs:
           } > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
       # A draft only, for a tag that exists already, and never over a release of the same tag
-      # (a draft included): nothing is replaced, nothing becomes public without the owner.
+      # (a draft included): nothing is replaced, and the release page stays private until the
+      # owner publishes it. A draft left by a create that died halfway is refused too; RELEASING.md
+      # says how to recover. The files are passed as `./name` after `--`: none is read as an option.
       - name: Create the draft release
         working-directory: out
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -u
           releases="$(gh release list --limit 1000 --json tagName --jq '.[].tagName')"
           if grep -Fxq -- "$TAG" <<< "$releases"; then
             echo "a release of $TAG exists already; nothing is changed" >&2; exit 1
           fi
-          mapfile -t files < <(LC_ALL=C ls -A)
+          mapfile -t files < <(find . -mindepth 1 -maxdepth 1 -printf './%P\n' | LC_ALL=C sort)
           test "${#files[@]}" -eq 11
-          gh release create "$TAG" --draft --prerelease --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" "${files[@]}"
+          gh release create "$TAG" --draft --prerelease --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" -- "${files[@]}"
           echo "- Draft release $TAG created with ${#files[@]} files: review it and publish it by hand" >> "$GITHUB_STEP_SUMMARY"
