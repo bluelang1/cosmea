@@ -650,6 +650,154 @@ async fn the_issuer_decides_on_its_own_accounts_work() {
 }
 
 #[tokio::test]
+async fn the_issuer_retries_its_own_work_on_the_lead_channel_within_the_other_rules() {
+    let Some(url) = pg_url() else { return };
+    let t = setup_open_with(&url, "bc_m1e", "", |cfg| {
+        cfg.supervise_lease_secs = 600;
+        cfg.supervise_hold_max_secs = 1200;
+    })
+    .await;
+    let f = four(&t).await;
+    let app = &t.app;
+    let (alice, ta) = (&f.alice.0, &f.alice.1);
+    let tm = "solo2";
+    let sa = session(&t.db, alice, "browser").await;
+    let as_session = |verb: &'static str, n: i64, body: Value| {
+        let (app, h) = (app.clone(), session_headers(&sa));
+        async move {
+            let path = format!("/v1/teams/{tm}/tasks/{n}/{verb}");
+            send(&app, "POST", &path, &h, Some(body.to_string())).await
+        }
+    };
+    let fail = |n: i64, e: i64| {
+        let app = app.clone();
+        let ta = ta.clone();
+        async move {
+            let r = op(
+                &app,
+                &ta,
+                tm,
+                n,
+                "fail",
+                json!({ "error": "broke", "leaseEpoch": e }),
+            )
+            .await;
+            assert_eq!(r.status, 200, "{}", r.body);
+        }
+    };
+
+    // Retry past maxAttempts over HTTP: two rejections use the attempts, then a failure.
+    let n = add(
+        app,
+        ta,
+        tm,
+        json!({ "title": "twice", "review": true, "maxAttempts": 2 }),
+    )
+    .await;
+    for _ in 0..2 {
+        work(app, ta, tm, n).await;
+        let r = as_session("reject", n, json!({ "reason": "redo" })).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    let e = claim(app, ta, tm, n).await;
+    fail(n, e).await;
+    let s = show(app, ta, tm, n).await;
+    assert_eq!(
+        (s["state"].as_str(), s["discarded"].is_null()),
+        (Some("failed"), true),
+        "{s}"
+    );
+    let r = op(app, ta, tm, n, "retry", json!({})).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(r.body.contains("your own work"), "{}", r.body);
+    let r = as_session("retry", n, json!({})).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["selfDecided"], true, "{}", r.body);
+
+    // A discarded task its own runner failed, decider any_lead: the store keeps the owner on
+    // a failed task, so only the issuer exception lets the single account retry it.
+    let n = add(
+        app,
+        ta,
+        tm,
+        json!({ "title": "once", "maxAttempts": 1, "decider": "any_lead" }),
+    )
+    .await;
+    let e = claim(app, ta, tm, n).await;
+    fail(n, e).await;
+    let s = show(app, ta, tm, n).await;
+    assert_eq!(s["state"], "discarded", "{s}");
+    assert!(!s["discarded"].is_null(), "{s}");
+    assert_eq!(s["owner"]["id"], alice.uid.to_string(), "{s}");
+    let r = op(app, ta, tm, n, "retry", json!({})).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    let r = as_session("retry", n, json!({})).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["selfDecided"], true, "{}", r.body);
+
+    // The issuer's own supervision lease is bounded by the hold limit like any other.
+    let n = add(app, ta, tm, json!({ "title": "held", "review": true })).await;
+    work(app, ta, tm, n).await;
+    let r = as_session("supervise", n, json!({ "action": "take" })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let e = r.json()["supervisorEpoch"].as_i64().unwrap();
+    sqlx::query(&t.db.s(
+        "UPDATE @@.task_meta SET supervisor_taken_at = clock_timestamp() - make_interval(secs => 1300)
+         WHERE team = $1 AND seq = $2",
+    ))
+    .bind(tm)
+    .bind(n)
+    .execute(&t.db.pool)
+    .await
+    .unwrap();
+    let r = as_session(
+        "supervise",
+        n,
+        json!({ "action": "renew", "supervisorEpoch": e }),
+    )
+    .await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(r.body.contains("limit"), "{}", r.body);
+
+    // A suspended account decides nothing, its own work included (auth refuses it first).
+    let n = add(app, ta, tm, json!({ "title": "late", "review": true })).await;
+    work(app, ta, tm, n).await;
+    let admin = account(&t.db, "root-admin", true).await;
+    let until = chrono::Utc::now() + chrono::Duration::hours(1);
+    let who = alice.uid;
+    tx(&t.db, move |db, c, ctx| {
+        Box::pin(async move {
+            accounts::suspend(
+                db,
+                c,
+                ctx,
+                Actor {
+                    account: Some(admin.uid),
+                    runner: None,
+                },
+                who,
+                until,
+                "testing",
+            )
+            .await
+        })
+    })
+    .await;
+    let r = as_session("approve", n, json!({})).await;
+    assert!(r.status.is_client_error(), "{}", r.body);
+    assert_eq!(r.json()["selfDecided"], Value::Null, "{}", r.body);
+    let state: String = sqlx::query_scalar(&t.db.s(
+        "SELECT t.state FROM @@.tasks t JOIN @@.task_meta m ON m.task_uid = t.id WHERE m.team = $1 AND m.seq = $2",
+    ))
+    .bind(tm)
+    .bind(n)
+    .fetch_one(&t.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(state, "review");
+}
+
+#[tokio::test]
 async fn a_stale_epoch_is_lease_lost_and_writes_nothing() {
     let Some(url) = pg_url() else { return };
     let t = setup_open(&url, "bc_m1e", "").await;
