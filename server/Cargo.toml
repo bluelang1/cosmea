@@ -56,7 +56,7 @@ http-body-util = "0.1"
 ring = "0.17"
 # An RSA key made at test time for the RS256 ID token test (ring cannot generate RSA keys);
 # no key is ever written to the repository.
-rsa = "0.9"
+rsa = "0.10"
 
 [lints.rust]
 unsafe_code = "forbid"
