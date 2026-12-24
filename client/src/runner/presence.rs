@@ -16,7 +16,8 @@ use crate::Token;
 /// Stage M4j C-W1: whether the server takes presence `accepts.companyOnly` and `planKind`
 /// (step S-W2; the server refuses unknown fields). Flipped to true by step C-W4 (S-W2 is
 /// merged). While false neither field is sent, and a runner that would need `companyOnly`
-/// (`[accept] same_company = true`) takes no other account's task at all.
+/// (`[accept] same_company = true`) takes no other account's task at all. A consumer plan
+/// never sends `companyOnly` ([`super::matching::SAME_COMPANY_PERSONAL`]).
 pub const SERVER_HAS_COMPANY_FIELDS: bool = true;
 
 /// Stage M4j C-W1: the `accepts` object and `planKind` for what this runner takes from other
