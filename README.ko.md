@@ -122,6 +122,12 @@ TOML 파일(`[[oidc]]`, `BARYCENTER_CONFIG`)이 필요한데, 이 compose 파일
     shasum -a 256 -c SHA256SUMS --ignore-missing    # macOS
     sha256sum -c SHA256SUMS --ignore-missing        # Linux
 
+선택 사항이며 0.1.1 다음 릴리스부터 해당합니다(0.1.1에는 없습니다): 각 파일에는 서명된 빌드
+출처 증명(attestation)이 있어, 그 파일을 이 저장소의 릴리스 워크플로가 빌드했음을 알려 줍니다.
+GitHub CLI로 확인합니다:
+
+    gh attestation verify cosmea-darwin-arm64 --repo bluelang1/cosmea
+
 그런 다음 `cosmea`라는 이름으로 설치합니다(업데이트도 같은 명령입니다. 파일 이름은 내려받은 파일로,
 폴더는 `PATH`에 있는 다른 폴더로 바꿔도 됩니다):
 

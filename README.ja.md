@@ -128,6 +128,12 @@ compose" を参照):
     shasum -a 256 -c SHA256SUMS --ignore-missing    # macOS
     sha256sum -c SHA256SUMS --ignore-missing        # Linux
 
+任意の手順で、0.1.1 より後のリリースが対象です(0.1.1 にはありません): 各ファイルには署名付きの
+ビルド来歴の証明(attestation)があり、そのファイルがこのリポジトリのリリースワークフローで
+ビルドされたことを示します。GitHub CLI で確認します:
+
+    gh attestation verify cosmea-darwin-arm64 --repo bluelang1/cosmea
+
 続いて `cosmea` という名前でインストールします(更新も同じコマンドです。ファイル名はダウンロード
 したものに、フォルダーは `PATH` 上の別のフォルダーに置き換えてもかまいません):
 
