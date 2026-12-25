@@ -41,6 +41,7 @@ Only `team` and `title` are required, but a task without a body is rarely worth 
 - `capability` can also be `secrets`, for work that needs credentials. Such a task never runs on another account's runner.
 - `repository` and `baseRef`: the repository the work is in, by name, and the branch or tag it starts from.
 - `workspace`: where the work happens. `local` (the default), `git`, `none` (no repository) or `bundle`.
+- A `local` task needs a `repository` that a runner lists under `[[repositories]]` in its settings. Without one the board still adds it, with a `warning` in the reply, but no runner takes it. Work that needs no files goes with `none`.
 - `budget`: limits for each attempt, `maxTokens` and `maxCostUsd`. A task does not have a budget of its own unless you give it one.
 - `labels`, `priority` (higher first), `parent` and `maxAttempts`: for sorting and for limiting repeated attempts.
 

@@ -522,7 +522,7 @@ fn task_fields() -> Map<String, Value> {
         "decider": s("issuer (default), any_lead or lead:<account uid>"),
         "product": s("The agent product the task wants (claude, codex, …); empty on edit: any"),
         "repository": s("The repository the task works in: a name or a remote URL without credentials; empty on edit: none"),
-        "workspace": json!({ "type": "string", "enum": ["local", "git", "none", "bundle", ""], "description": "Where the work happens: local (a repository on the runner's computer, the default), git (cloned from repository), none (no repository), bundle (the issuer's runner uploads the code to the server's artifact store; only when the server has one); empty on edit: local" }),
+        "workspace": json!({ "type": "string", "enum": ["local", "git", "none", "bundle", ""], "description": "Where the work happens: local (a repository on the runner's computer, the default; name it in repository, or no runner takes the task), git (cloned from repository), none (no repository), bundle (the issuer's runner uploads the code to the server's artifact store; only when the server has one); empty on edit: local" }),
         "baseRef": s("The ref the work starts from (a branch or tag name, e.g. main); empty on edit: none"),
         "budget": json!({ "type": "object", "additionalProperties": false, "description": "The task's own limits per attempt; on edit it replaces the budget ({} removes it)",
             "properties": { "maxTokens": { "type": "integer", "minimum": 1, "description": "Tokens of every kind together" }, "maxCostUsd": { "type": "number", "description": "Dollars" } } }),
