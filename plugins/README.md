@@ -4,12 +4,12 @@ One folder per agent product. A wrapper holds no program and no logic: it tells 
 start `cosmea mcp` (the board over stdin and stdout, lead side only) and gives it the skill. The
 program itself is not included and must be on `PATH`; the wrapper does not download it.
 
-No binaries or packages are published. Build the program from a checkout of this repository and
-copy it to a folder on your `PATH`, then sign the computer in:
+Install the program first: from the latest release or from a checkout of this repository (see
+the top-level [README](../README.md), "Quick start"). From a checkout:
 
 ```
 cargo build --release -p cosmea --locked
-cp target/release/cosmea ~/.local/bin/    # or any other folder on your PATH
+cp target/release/cosmea ~/.local/bin/cosmea.new && mv ~/.local/bin/cosmea.new ~/.local/bin/cosmea
 cosmea login --server <board address>
 ```
 
@@ -33,8 +33,10 @@ not the real products:
 | Codex | `codex mcp add cosmea -- <program> mcp` (the MCP server, not the plugin) | `codex plugin marketplace add`, `codex plugin add` |
 | Gemini CLI | `gemini extensions install <folder>/plugins/gemini --consent --skip-settings` | the same command without `--consent --skip-settings` |
 
-Installing any wrapper into the real product has not been tested yet, and neither has adding this
-repository as a marketplace or extension source by its address.
+Tried by hand with the real product: the Claude Code plugin only, installed from a local checkout
+through `cosmea init` on macOS and used to post, review and approve tasks. Not tried yet: the
+Codex and Gemini CLI wrappers with the real products, and adding this repository as a marketplace
+or extension source by its address.
 
 ## `claude/`: the Claude Code plugin
 
