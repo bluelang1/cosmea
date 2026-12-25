@@ -327,8 +327,9 @@ same_company = false     # same company only; no effect on a consumer plan (belo
 - Another account's `read` task is taken only with workspace `none` (no repository; the
   generated settings and the hook deny every shell tool; the result is text). The top-level `none_workspace` switch is for own tasks only.
 - Another account's `code` task is taken only in write-only mode (workspace `bundle`, its base
-  stored on the board). **Not built yet**: such tasks are skipped with "write-only jobs are not
-  built yet", and presence declares neither `code` nor `writeOnly`.
+  stored on the board) and only when `classes` lists `code`; presence then declares the class
+  `code` and `writeOnly`. A runner with `[isolation] mode = "container"` neither takes nor
+  declares it (write-only jobs do not run in a container).
 - Write-only jobs: a worker that changed nothing hands in its summary as a
   no-changes result (the task goes to review; nothing is uploaded). Another account's bundle
   task without review is skipped (the server would refuse the claim with `review_required`).
@@ -340,8 +341,11 @@ same_company = false     # same company only; no effect on a consumer plan (belo
   match the server's `foreign_hold_max_secs`) − `check_submit_margin_secs` (default 1200), so
   the worker can still submit; with less than 5 minutes left before that, `run_checks` is
   refused and the worker is told to submit now. The output reaches the
-  worker only as quoted data. **The issuer's side that runs checks is not built yet**:
-  until it is, every request simply expires on the server and the worker is told so.
+  worker only as quoted data. The issuer's runner runs a requested check in a throwaway
+  container (limits from `[checks]`) only when the task's `[[remote]]` entry names `check` and
+  `check_image`; otherwise it refuses the request ("no check is configured for this
+  repository"). When checks are off on the issuer's runner, the request expires on the server
+  and the worker is told so.
 - `secrets` is never taken for another account. A foreign attempt never asks for approvals and
   its result is never pushed to a `[[remote]]`.
 - Before it offers anything, the runner runs `claude auth status` (the `[claude] command`, with
@@ -520,6 +524,17 @@ the agent CLI and its sandbox on your computer. Limits already stated in this fi
   before a push is a safety net, not a guarantee.
 - The checks of the wrapper files (`plugins/README.md`) catch mistakes in this repository's
   files; they do not show that a plugin someone installed is this project's.
+- A task's issuer (when it is also the task's decider) may approve or reject its own account's
+  work only from a browser session or through the MCP endpoint (`/mcp`); a runner program
+  calling the plain `/v1/...` API is refused. This keeps runner programs out by default; it is
+  not a boundary against someone who holds the account's token, since the MCP endpoint accepts
+  that token too. Such a decision is recorded as `selfDecided` and earns no gravity for anyone
+  (see `server/README.md`).
+- On macOS with `token_store = "keychain"`, a program running as your user may be able to read
+  the token from the secure store. The hook refuses the store's command-line tool (`security`)
+  by name, but code that an allowed command runs (a build script) is not covered. A runner
+  whose repository entries allow `commands` on code you do not trust is safer with the `file`
+  token store: the credentials directory is in the sandbox's `denyRead`.
 
 The software comes with no warranty; see [`LICENSE.md`](../LICENSE.md).
 
