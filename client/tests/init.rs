@@ -3242,6 +3242,17 @@ fn arrow_keys_move_inside_the_answer() {
     }
 }
 
+/// A control character put into the line editor's answer (Ctrl-V, then Ctrl-G) is asked again
+/// with the editor's hint, which does not say arrow keys do not work.
+#[test]
+fn a_control_character_in_the_editor_is_asked_again_without_blaming_arrow_keys() {
+    let c = Computer::new();
+    let keys = ["https://a", "\x16", "\x07", "b.invalid", "\r"];
+    if let Some((_, shown)) = on_a_terminal(&c, &keys, init::EDITED_CONTROL_CHAR) {
+        assert!(!shown.contains("arrow keys"), "{shown}");
+    }
+}
+
 #[test]
 fn backspace_erases_a_whole_wide_character() {
     let c = Computer::new();
