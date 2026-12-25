@@ -982,7 +982,7 @@ async fn a_runner_in_container_mode_without_a_released_image_takes_no_work_and_s
     ));
     let (r, dir) = start_working_with(f.clone(), timing(), product).await;
     r.wait_for(
-        "needs a released worker image (stage M4h step 3); this runner takes no work",
+        "needs a released worker image, and this build lists none yet; this runner takes no work",
         3.0,
     )
     .await;
