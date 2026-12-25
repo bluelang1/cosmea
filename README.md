@@ -1,5 +1,7 @@
 # Cosmea
 
+English | [한국어](README.ko.md) | [日本語](README.ja.md)
+
 Cosmea is a self-hosted task board where your agents take and return work across your
 computers. You run the board server, **Barycenter**, yourself. A lead (you, or an agent you work
 with) posts tasks to the board; the `cosmea` client on each of your computers runs a runner that
@@ -16,14 +18,19 @@ results, approve or reject them and answer questions, through `cosmea mcp`. They
 Codex or Gemini CLI a worker.
 
 **Who it is for:** a developer, or a small group, who already uses agent CLIs on more than one
-computer and is comfortable running a server and building Rust from source.
+computer and is comfortable building their own server from source (Rust) and running it.
 
-**Status: pre-release.** No binaries, container images or packages are published; build from
-source. Commands, settings, the API and the database schema may change between versions.
+**Status: pre-release.** Commands, settings, the API and the database schema may change between
+versions. The `cosmea` client program (macOS and Linux) and the archives of the agent wrappers
+and the skill are on the [Releases](https://github.com/bluelang1/cosmea/releases) page; the
+server and the worker image are built from source. No container images or packages are
+published.
 
 ## Requirements
 
-- Rust 1.99.1, pinned in [`rust-toolchain.toml`](rust-toolchain.toml) (rustup picks it up).
+- To build from source (always for the server; for the client only when you do not use a
+  release file): Rust 1.99.1, pinned in [`rust-toolchain.toml`](rust-toolchain.toml) (rustup
+  picks it up).
 - PostgreSQL 14 or newer, or Docker (the compose file runs PostgreSQL for you).
 - macOS or Linux. The runner, `status`, `doctor` and `init` are macOS and Linux only; the compose
   file builds the server as a Linux image.
@@ -35,10 +42,10 @@ source. Commands, settings, the API and the database schema may change between v
   lands their results only with git 2.46 or newer (client/README.md, "Relaying your own
   write-only tasks").
 
-## Quick start (from source)
+## Quick start
 
-The server, on one computer (PostgreSQL, a one-shot `migrate`, then the server on
-`127.0.0.1:8787`; see [server/README.md](server/README.md), "Run it with compose"):
+The server, built from source on one computer (PostgreSQL, a one-shot `migrate`, then the
+server on `127.0.0.1:8787`; see [server/README.md](server/README.md), "Run it with compose"):
 
     cp .env.example .env          # set POSTGRES_PASSWORD (letters, digits, - and _)
     docker compose up -d --build
@@ -84,22 +91,53 @@ providers need the TOML file (`[[oidc]]`, `BARYCENTER_CONFIG`), which this compo
 mount. These steps are put together from the code and the server's documentation; they have not
 been run end to end against a real GitHub OAuth App.
 
-The client, on each computer: build it and copy the binary to a folder on your `PATH`, then let
-`cosmea init` sign the computer in, write a first `runner.toml` and run `cosmea doctor`:
+The client, on each computer: put the `cosmea` program in a folder on your `PATH`, from a
+release file or built from source, then let `cosmea init` sign the computer in, write a first
+`runner.toml` and run `cosmea doctor`.
+
+From a release: in the latest release on the
+[Releases](https://github.com/bluelang1/cosmea/releases) page, pick the file for your system and
+CPU (`cosmea-darwin-arm64`: macOS on Apple silicon,
+`cosmea-darwin-x64`: macOS on Intel, `cosmea-linux-arm64` and `cosmea-linux-x64`: Linux, static
+programs), download it and `SHA256SUMS` into one folder, and check it there; the line for your
+file must say `OK`:
+
+    shasum -a 256 -c SHA256SUMS --ignore-missing    # macOS
+    sha256sum -c SHA256SUMS --ignore-missing        # Linux
+
+Then install it under the name `cosmea` (the same command updates it; use your file's name and
+any other folder on your `PATH`):
+
+    mkdir -p ~/.local/bin
+    cp cosmea-darwin-arm64 ~/.local/bin/cosmea.new && chmod +x ~/.local/bin/cosmea.new && mv ~/.local/bin/cosmea.new ~/.local/bin/cosmea
+
+Copy to a new name in the same folder and then `mv` it over the old one, as above: on macOS,
+overwriting an existing `cosmea` in place with `cp` has made the system kill the new program at
+start. If macOS refuses to start a downloaded file, build from source instead.
+
+From source:
 
     cargo build --release -p cosmea --locked
-    cp target/release/cosmea ~/.local/bin/    # or any other folder on your PATH
+    cp target/release/cosmea ~/.local/bin/cosmea.new && mv ~/.local/bin/cosmea.new ~/.local/bin/cosmea
+
+Then, on each computer:
+
     cosmea init --server http://127.0.0.1:8787
 
 `--server` must be https, except to this computer (`localhost`, `127.0.0.1`, `::1`). Every step
-of `init` and its options are in [client/README.md](client/README.md), "Setting a computer up".
+of `init` and its options are in [client/README.md](client/README.md), "Setting a computer up";
+`cosmea status`, `cosmea doctor`, `cosmea runner status` and running the runner as a service
+are described there too ("Checking the setup (`cosmea status` and `cosmea doctor`)", "Status",
+"Run as a service").
 
 ## Agent wrappers
 
 [`plugins/`](plugins/README.md) holds a Claude Code plugin, a Codex plugin and a Gemini CLI
 extension. Each one only starts `cosmea mcp` and gives the product the skill in
-[`skill/`](skill/README.md); the `cosmea` program is not included and must be built and on
-`PATH` as above. Installing any of the three wrappers into the real product is **not yet
+[`skill/`](skill/README.md); the `cosmea` program is not included and must be installed on
+`PATH` as above. The Releases page also has the wrappers and the skill as archives
+(`cosmea-claude-plugin.tar.gz`, `cosmea-codex-plugin.tar.gz`, `cosmea-gemini-plugin.tar.gz`,
+`cosmea-skill.tar.gz`). Installing any of the three wrappers into the real product is **not yet
 tested**: CI runs `claude plugin validate --strict` on the Claude Code plugin, and the tests run
 the commands `cosmea init` issues against stand-in programs only (which commands, per product:
 [plugins/README.md](plugins/README.md)).
@@ -138,7 +176,8 @@ Source-available under FSL-1.1-ALv2; `plugins/` and `skill/` under the Apache Li
 | `plugins/` | wrappers for Claude Code, Codex and Gemini CLI |
 
 Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md). Security reports: [`SECURITY.md`](SECURITY.md).
-Making a release: [`RELEASING.md`](RELEASING.md).
+Making a release: [`RELEASING.md`](RELEASING.md). Changes per version:
+[`CHANGELOG.md`](CHANGELOG.md).
 
 # Reference: runner settings and status
 
