@@ -835,8 +835,17 @@ async fn run(cli: Cli) -> Result<(), String> {
     }
 }
 
+/// [`Cli::parse`], with the help text in the language `COSMEA_LANG` or the locale asks for
+/// (English by default). Parse errors stay English.
+fn parse_cli() -> Cli {
+    use clap::{CommandFactory, FromArgMatches};
+    let lang = cosmea::help_i18n::lang_from_env();
+    let mut matches = cosmea::help_i18n::localize(Cli::command(), lang).get_matches();
+    Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|e| e.format(&mut Cli::command()).exit())
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = parse_cli();
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -874,6 +883,33 @@ fn main() -> ExitCode {
                 return ExitCode::from(3);
             }
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::Cli;
+
+    /// Every command and argument with English help has Korean and Japanese text, and the
+    /// table names no command or argument that is gone: a new option cannot ship without them.
+    #[test]
+    fn every_help_text_is_translated() {
+        let problems = cosmea::help_i18n::untranslated(Cli::command());
+        assert!(
+            problems.is_empty(),
+            "help translations:\n{}",
+            problems.join("\n")
+        );
+    }
+
+    #[test]
+    fn the_cli_is_valid_in_every_language() {
+        use cosmea::help_i18n::{localize, Lang};
+        for lang in [Lang::En, Lang::Ko, Lang::Ja] {
+            localize(Cli::command(), lang).debug_assert();
         }
     }
 }
