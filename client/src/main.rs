@@ -359,9 +359,12 @@ mod runner_cli {
             retry_after: Duration::from_secs(600),
             commit_identity: w.commit_identity.clone(),
             // The credentials directory, Claude Code's own and gh's configuration where the
-            // environment moves them.
+            // environment moves them. The credentials directory is made absolute against the
+            // current directory (a relative `COSMEA_CONFIG_DIR` is where this runner reads it),
+            // so it is not dropped below.
             deny_dirs: {
-                let mut d = vec![store.dir.clone()];
+                let mut d =
+                    vec![std::path::absolute(&store.dir).unwrap_or_else(|_| store.dir.clone())];
                 if let Some(c) = std::env::var_os("CLAUDE_CONFIG_DIR") {
                     d.push(std::path::PathBuf::from(c));
                 }
