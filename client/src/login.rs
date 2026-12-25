@@ -76,10 +76,21 @@ pub const MAX_INTERVAL: u64 = 60;
 /// Network errors in a row while polling before the login gives up.
 pub const MAX_POLL_ERRORS: u32 = 5;
 
-/// `s` without control characters (C0, DEL, C1): what a server sends is printed to a
-/// terminal, where such characters could move the cursor or rewrite earlier lines.
+/// `s` without control characters (C0, DEL, C1) and without the bidirectional marks,
+/// embeddings, overrides and isolates (U+061C, U+200E, U+200F, U+202A-U+202E, U+2066-U+2069):
+/// what a server sends is printed to a terminal, where such characters could move the cursor,
+/// rewrite earlier lines or show a line in another order than it is read. Other format
+/// characters (zero-width joiners, which some scripts need) are kept.
 pub fn clean(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control()).collect()
+    s.chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(
+                    c,
+                    '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                )
+        })
+        .collect()
 }
 
 /// Whether the browser may be sent to `url`: it parses, is http or https, and has the same
@@ -488,6 +499,20 @@ mod tests {
             "ab[2Jcd31me"
         );
         assert_eq!(clean("BCDF-GHJK"), "BCDF-GHJK");
+    }
+
+    #[test]
+    fn bidirectional_characters_are_removed_and_joiners_kept() {
+        for c in [
+            '\u{61c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}',
+            '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+        ] {
+            assert_eq!(clean(&format!("a{c}b")), "ab", "U+{:04X}", c as u32);
+        }
+        assert_eq!(clean("BCDF\u{202e}KHJG"), "BCDFKHJG");
+        // Zero-width non-joiner and joiner stay: some scripts need them.
+        assert_eq!(clean("a\u{200c}b\u{200d}c"), "a\u{200c}b\u{200d}c");
+        assert_eq!(clean("\u{202d}\u{2069}"), "");
     }
 
     #[test]

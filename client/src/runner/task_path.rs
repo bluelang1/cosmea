@@ -28,9 +28,10 @@ pub fn parse_task(s: &str) -> Result<(String, i64), String> {
     let (team, seq) = s.trim().rsplit_once('#').ok_or_else(bad)?;
     let team_ok = !team.is_empty()
         && team.len() <= 100
-        && !team
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '?' | '#' | '%'));
+        && !matches!(team, "." | "..")
+        && !team.chars().any(|c| {
+            c.is_whitespace() || c.is_control() || matches!(c, '/' | '\\' | '?' | '#' | '%')
+        });
     match seq.parse::<i64>() {
         Ok(n) if team_ok && n > 0 && seq.chars().all(|c| c.is_ascii_digit()) => {
             Ok((team.to_string(), n))
@@ -234,6 +235,11 @@ mod tests {
             "a?b#1",
             "a%2f#1",
             "a\u{1b}#1",
+            "a\\b#1",
+            "\\#1",
+            ".#1",
+            "..#1",
+            " ..#1",
         ] {
             let e = parse_task(bad).unwrap_err();
             assert!(e.contains("<team>#<n>"), "{bad}: {e}");
