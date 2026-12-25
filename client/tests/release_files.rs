@@ -216,8 +216,13 @@ cat SHA256SUMS"##,
 ];
 
 /// Every key `release.yml` may use. Not here on purpose: what `KEYS` leaves out but `if`, and
-/// `workflow_dispatch`, `branches`, `id-token`, `attestations`, `outputs`.
-const RELEASE_KEYS: [&str; 30] = [
+/// `workflow_dispatch`, `branches`, `outputs`, and the provenance step's other inputs
+/// (`push-to-registry`, `predicate…`, `github-token`). `id-token` and `attestations` are there
+/// for the publish job alone (`release_permissions`).
+const RELEASE_KEYS: [&str; 33] = [
+    "id-token",
+    "attestations",
+    "subject-path",
     "publish",
     "if",
     "path",
@@ -260,9 +265,9 @@ const RELEASE_JOBS: [&str; 4] = [
 
 /// The head of the one job that may write, up to its steps: it starts only on a tag push in this
 /// repository (a fork makes nothing), only after the scan, the version check and the whole build
-/// with its checksum job, and it may write `contents` and nothing else. The tag reaches the
-/// scripts through `env:`.
-const PUBLISH_HEAD: [&str; 11] = [
+/// with its checksum job. It may write `contents`, and, for its provenance step, get the run's
+/// OIDC token and store attestations; nothing else. The tag reaches the scripts through `env:`.
+const PUBLISH_HEAD: [&str; 13] = [
     "name: Draft release (the owner publishes it by hand)",
     "needs: [secret-scan, version, build]",
     "if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'bluelang1/cosmea'",
@@ -270,6 +275,8 @@ const PUBLISH_HEAD: [&str; 11] = [
     "timeout-minutes: 15",
     "permissions:",
     "contents: write",
+    "id-token: write",
+    "attestations: write",
     "env:",
     "TAG: ${{ github.ref_name }}",
     "GH_REPO: bluelang1/cosmea",
@@ -285,6 +292,15 @@ const PUBLISH_DOWNLOADS: [&str; 5] = [
     "actions/download-artifact build-wrappers: in/wrappers",
     "actions/download-artifact SHA256SUMS: in/sums",
 ];
+
+/// The provenance action, by commit (`actions/attest`, which `actions/attest-build-provenance`
+/// now only wraps), and its one input: every file of `out/`, the folder the draft attaches whole.
+const ATTEST: &str = "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6";
+const ATTEST_WITH: [&str; 2] = ["with:", "subject-path: out/*"];
+
+/// The permissions of the publish job, all of them.
+const PUBLISH_PERMISSIONS: [&str; 3] =
+    ["contents: write", "id-token: write", "attestations: write"];
 
 /// The expressions of the publish job. The rest of `release.yml` has none.
 const PUBLISH_EXPRESSIONS: [&str; 2] = ["github.ref_name", "github.token"];
@@ -396,6 +412,10 @@ echo 'Download the files and SHA256SUMS into one folder and run there `sha256sum
 echo
 echo 'If you downloaded only some of the files, add `--ignore-missing` to either command: it skips the files that are not in the folder, and still checks every file that is.'
 echo
+echo '## Provenance'
+echo
+echo 'Each file has a signed build provenance attestation: it says the file was built by the release workflow of bluelang1/cosmea from the commit of this tag. With the GitHub CLI: `gh attestation verify <file> --repo bluelang1/cosmea`.'
+echo
 echo '## Not in this release'
 echo
 echo 'The worker container image is not distributed: you build it yourself from `client/worker-image/Dockerfile`.'
@@ -506,9 +526,9 @@ const NEVER: [&str; 24] = [
     "npm publish",
     "git push",
     "git tag",
-    // Not yet: without it a user checks a file against SHA256SUMS but not that this workflow
-    // built it from this commit; with it, a public transparency log keeps an entry for good,
-    // even for a draft never published. RELEASING.md, "What it does not do".
+    // Only in the publish job of `release.yml` (`release_never`, `release_attest`): there the
+    // released files get signed build provenance, which a public transparency log keeps for
+    // good, even for a draft never published. Nowhere else: not the build, not CI's dry run.
     "attest",
     "id-token",
     "gh workflow",
@@ -1507,8 +1527,8 @@ fn release_secrets(text: &str) -> Vec<String> {
     problems
 }
 
-/// `contents: read` at the top and in every job but `publish`, whose only permission is
-/// `contents: write`.
+/// `contents: read` at the top and in every job but `publish`, whose only permissions are
+/// `PUBLISH_PERMISSIONS`: `contents: write`, and what its provenance step needs.
 fn release_permissions(text: &str) -> Vec<String> {
     let mut problems = read_only_problems(&without_publish(text));
     let all = entries(&job(text, "publish"));
@@ -1523,19 +1543,20 @@ fn release_permissions(text: &str) -> Vec<String> {
         problems.extend(difference(
             "the permissions of the publish job",
             &lines,
-            &strings(&["contents: write"]),
+            &strings(&PUBLISH_PERMISSIONS),
         ));
     } else {
         problems.push("the publish job has exactly one `permissions:`".to_string());
     }
     let writes = all.iter().filter(|e| e.line.contains("write")).count();
-    if writes != 1 {
+    if writes != PUBLISH_PERMISSIONS.len() {
         problems.push(format!(
-            "`write` {writes} times in the publish job, not once"
+            "`write` {writes} times in the publish job, not {}",
+            PUBLISH_PERMISSIONS.len()
         ));
     }
     for entry in &all {
-        for word in ["id-token", "packages", "attestations", "-all"] {
+        for word in ["packages", "artifact-metadata", "-all"] {
             if entry.line.contains(word) {
                 problems.push(format!("`{word}` is not allowed here: {}", entry.line));
             }
@@ -1559,7 +1580,9 @@ fn release_publish(text: &str) -> Vec<String> {
         &strings(&PUBLISH_HEAD),
     );
     let mut downloads = Vec::new();
-    for (at, entry) in all.iter().enumerate().filter(|(_, e)| e.key == "uses") {
+    // Every action of the job but the provenance step, which `release_attest` rules.
+    let fetches = |e: &&Entry| e.key == "uses" && e.value != ATTEST;
+    for (at, entry) in all.iter().enumerate().filter(|(_, e)| fetches(e)) {
         let with: Vec<&Entry> = all[at + 1..].iter().take_while(|e| !e.item).collect();
         let value = |key: &str| {
             let found = with.iter().find(|e| e.key == key);
@@ -1585,9 +1608,61 @@ fn release_publish(text: &str) -> Vec<String> {
     problems
 }
 
-/// `NEVER` but `gh release`, which `gh_release_problems` rules.
+/// The provenance step: once in `release.yml`, in the publish job (the one gated on a tag
+/// pushed here), by commit, with `subject-path: out/*` and nothing else. It comes after the step
+/// that checks the files against SHA256SUMS and fills `out/`, and before the step that runs
+/// `gh release create` on every file of `out/`: a failed signature leaves no draft.
+fn release_attest(text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    let uses = text.matches("actions/attest").count();
+    if uses != 1 {
+        problems.push(format!(
+            "`actions/attest` {uses} times in release.yml, not once"
+        ));
+    }
+    let all = steps(&job(text, "publish"));
+    let at = |what: &str| all.iter().position(|step| step.contains(what));
+    let attest = at(&format!("uses: {ATTEST}"));
+    let checked = at("sha256sum --strict -c SHA256SUMS");
+    let create = at("gh release create ");
+    match (checked, attest, create) {
+        (Some(checked), Some(attest), Some(create)) if checked < attest && attest < create => {
+            let step = entries(&all[attest]);
+            let lines: Vec<String> = step
+                .iter()
+                .skip_while(|e| e.key != "with")
+                .map(|e| e.line.clone())
+                .collect();
+            problems.extend(difference(
+                "the inputs of the provenance step",
+                &lines,
+                &strings(&ATTEST_WITH),
+            ));
+            if !all[checked].contains("mkdir out") {
+                problems.push("the checked files are put in out/ by the checking step".into());
+            }
+            let folder = "working-directory: out";
+            let whole = "find . -mindepth 1 -maxdepth 1 -printf './%P\\n'";
+            if !all[create].contains(folder) || !all[create].contains(whole) {
+                problems.push("the draft attaches every file of out/, as the provenance step signs them".into());
+            }
+        }
+        _ => problems.push(format!(
+            "the provenance step `uses: {ATTEST}` is in the publish job, after the check of the files and before `gh release create`"
+        )),
+    }
+    problems
+}
+
+/// `NEVER` but `gh release`, which `gh_release_problems` rules. In the publish job, also
+/// `attest` and `id-token`: its provenance step (`release_attest`, `release_permissions`).
 fn release_never(text: &str) -> Vec<String> {
-    never_problems_but(text, &["gh release"])
+    let mut problems = never_problems_but(&without_publish(text), &["gh release"]);
+    problems.extend(never_problems_but(
+        &job(text, "publish"),
+        &["gh release", "attest", "id-token"],
+    ));
+    problems
 }
 
 fn release_gh(text: &str) -> Vec<String> {
@@ -1638,6 +1713,9 @@ fn gh_release_problems(file: &str, text: &str) -> Vec<String> {
                     }
                 }
                 ["release", "list"] if in_publish => {}
+                // Not a command: the release notes tell the user how to verify a file. The
+                // notes script is pinned whole (`RELEASE_SCRIPTS`).
+                ["attestation", "verify"] if in_publish && line.starts_with("echo '") => {}
                 _ => problems.push(format!(
                     "{file}: `gh` only as `gh release create` or `gh release list` in the publish job: {line}"
                 )),
@@ -1670,7 +1748,7 @@ fn release_uses(text: &str) -> Vec<String> {
     let call = RELEASE_BUILD[2];
     let (calls, others): (Vec<&str>, Vec<&str>) =
         text.lines().partition(|line| line.trim() == call);
-    let mut problems = uses_problems(&others.join("\n"), &[CHECKOUT, DOWNLOAD]);
+    let mut problems = uses_problems(&others.join("\n"), &[CHECKOUT, DOWNLOAD, ATTEST]);
     if calls.len() != 1 {
         problems.push(format!("`{call}` is there {} times, not once", calls.len()));
     }
@@ -1928,6 +2006,18 @@ fn the_release_writes_only_in_the_publish_job() {
 #[test]
 fn the_publish_job_starts_only_on_a_tag_here_after_the_whole_build() {
     none(release_publish(&read(RELEASE)));
+}
+
+#[test]
+fn only_the_publish_job_attests_the_attached_files_before_the_draft() {
+    none(release_attest(&read(RELEASE)));
+    // After the draft, it would sign files of a release that is already there.
+    let good = read(RELEASE);
+    let attest = "      - name: Attest the build provenance of the files\n        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2\n        with:\n          subject-path: out/*\n";
+    let last = "\" >> \"$GITHUB_STEP_SUMMARY\"\n";
+    assert!(good.contains(attest) && good.ends_with(last));
+    let late = format!("{}{attest}", good.replacen(attest, "", 1));
+    assert!(!release_attest(&late).is_empty());
 }
 
 #[test]
@@ -2681,13 +2771,52 @@ fn the_checkers_bite_on_the_release() {
             ),
             (
                 release_permissions,
-                "      contents: write\n",
-                "      contents: write\n      id-token: write\n",
+                "    timeout-minutes: 5\n",
+                "    timeout-minutes: 5\n    permissions:\n      id-token: write\n",
             ),
             (
                 release_permissions,
-                "      contents: write\n",
-                "      contents: write\n      attestations: write\n",
+                "    timeout-minutes: 5\n",
+                "    timeout-minutes: 5\n    permissions:\n      attestations: write\n",
+            ),
+            (
+                release_permissions,
+                "      attestations: write\n",
+                "      attestations: write\n      artifact-metadata: write\n",
+            ),
+            (release_permissions, "      id-token: write\n", ""),
+            (release_publish, "      attestations: write\n", ""),
+            // The provenance step: once, in the publish job, of the files of out/ only.
+            (
+                release_attest,
+                "          subject-path: out/*\n",
+                "          subject-path: out/cosmea-*\n",
+            ),
+            (
+                release_attest,
+                "          subject-path: out/*\n",
+                "          subject-path: out/*\n          push-to-registry: true\n",
+            ),
+            (
+                release_attest,
+                "        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6",
+                "        uses: actions/attest@v4",
+            ),
+            (
+                release_uses,
+                "        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6",
+                "        uses: actions/attest@v4",
+            ),
+            (
+                release_attest,
+                step,
+                "      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6\n        with:\n          subject-path: out/*\n",
+            ),
+            (release_attest, "      - name: Attest the build provenance of the files\n        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2\n        with:\n          subject-path: out/*\n", ""),
+            (
+                release_attest,
+                "          mapfile -t files < <(find . -mindepth 1 -maxdepth 1 -printf './%P\\n' | LC_ALL=C sort)\n",
+                "          mapfile -t files < <(find . -mindepth 1 -maxdepth 1 -name 'cosmea-*' -printf './%P\\n' | LC_ALL=C sort)\n",
             ),
             (
                 release_permissions,

@@ -7,7 +7,8 @@
 # page stays private until the owner publishes it by hand. The rest of the run is public, as the
 # repository is: anyone can read its logs, which print every SHA-256 and the release notes, and
 # any signed-in GitHub user can download its artifacts, every built file, until they expire
-# (14 days). Nothing here publishes a release, no image is pushed anywhere. See RELEASING.md.
+# (14 days). The signed build provenance of the last job is public as soon as it is made, draft
+# or not. Nothing here publishes a release, no image is pushed anywhere. See RELEASING.md.
 #
 # client/tests/release_files.rs reads this file and fails when anything not listed there appears.
 name: Release
@@ -73,7 +74,7 @@ jobs:
   # The one job that may write: a draft release of exactly the files the build checked. `build`
   # is the whole called workflow, its checksum job included. Only a tag push in this repository
   # gets here: a fork that runs this file makes nothing. It never replaces a release that exists.
-  # No signed build provenance is made yet; RELEASING.md says what that leaves out.
+  # Before the draft, it signs build provenance for every file it attaches (RELEASING.md).
   publish:
     name: Draft release (the owner publishes it by hand)
     needs: [secret-scan, version, build]
@@ -82,6 +83,10 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      # For the provenance step only: a token of this run to get a signing certificate, and
+      # the right to store the signed statements in this repository's attestations.
+      id-token: write
+      attestations: write
     env:
       TAG: ${{ github.ref_name }}
       GH_REPO: bluelang1/cosmea
@@ -191,6 +196,10 @@ jobs:
             echo
             echo 'If you downloaded only some of the files, add `--ignore-missing` to either command: it skips the files that are not in the folder, and still checks every file that is.'
             echo
+            echo '## Provenance'
+            echo
+            echo 'Each file has a signed build provenance attestation: it says the file was built by the release workflow of bluelang1/cosmea from the commit of this tag. With the GitHub CLI: `gh attestation verify <file> --repo bluelang1/cosmea`.'
+            echo
             echo '## Not in this release'
             echo
             echo 'The worker container image is not distributed: you build it yourself from `client/worker-image/Dockerfile`.'
@@ -200,6 +209,15 @@ jobs:
             echo 'FSL-1.1-ALv2 (`LICENSE.md`); the plugins and the skill: Apache-2.0. Third-party notices: `THIRD_PARTY_LICENSES.md`.'
           } > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
+      # Signed build provenance (SLSA) for every file in out/, the folder the next step attaches
+      # whole: the same files, by the same folder, and no second list. After every check above,
+      # before the draft: if signing fails there is no draft, and the job can be run again. The
+      # statements are public in the transparency log and the repository's attestations as soon
+      # as this step makes them, before the owner publishes the draft.
+      - name: Attest the build provenance of the files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: out/*
       # A draft only, for a tag that exists already, and never over a release of the same tag
       # (a draft included): nothing is replaced, and the release page stays private until the
       # owner publishes it. A draft left by a create that died halfway is refused too; RELEASING.md

@@ -9,6 +9,9 @@ commands, settings, the API and the database schema may change between versions.
 ### Added
 
 - **Install script.** `install.sh` installs or updates the client from a release (macOS, Linux).
+- **Build provenance.** Every file of a release gets a signed build provenance attestation from
+  the release workflow; check one with `gh attestation verify <file> --repo bluelang1/cosmea`.
+  0.1.1 has none.
 
 ### Security
 
