@@ -591,6 +591,22 @@ async fn blocks_and_pauses_still_apply_to_a_write_only_claim() {
     let r = op(app, tb, tm, n, "claim", json!({})).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.json()["writeOnly"], true, "{}", r.body);
+    // The write-only worker's account is not the issuer: it never decides on this work, on the
+    // plain API or through the MCP endpoint (the issuer exception is the issuer's only).
+    for verb in ["approve", "reject"] {
+        let r = op(app, tb, tm, n, verb, json!({ "reason": "x" })).await;
+        assert_eq!(r.status, 403, "{verb}: {}", r.body);
+        assert!(r.body.contains("your own work"), "{verb}: {}", r.body);
+        let r = mcp(
+            app,
+            tb,
+            &format!("task_{verb}"),
+            json!({ "team": tm, "seq": n, "reason": "x" }),
+        )
+        .await;
+        assert_eq!(r["isError"], true, "{verb}: {r}");
+        assert!(r.to_string().contains("your own work"), "{verb}: {r}");
+    }
     let _ = &f.alice;
 }
 

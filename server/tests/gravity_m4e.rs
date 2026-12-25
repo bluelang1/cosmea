@@ -314,6 +314,46 @@ async fn same_account_approvals_and_approvals_after_a_rejection_add_nothing() {
         "only the rejection is a scored event"
     );
     assert_eq!(rules(&v2)[2].1, "same_account");
+    // The issuer deciding on its own runner's work (rejected, then approved at the second
+    // submission, from its browser session) earns its account nothing and lifts no probation.
+    let cookie = session(db, &f.alice.0, "browser").await;
+    let h = vec![
+        ("cookie", cookie.clone()),
+        ("content-type", "application/json".into()),
+        ("origin", ORIGIN.into()),
+        ("x-csrf-token", csrf_of(&cookie)),
+    ];
+    let n = add(app, ta, tm, json!({})).await;
+    for verb in ["reject", "approve"] {
+        submit(app, ta, tm, n).await;
+        let path = format!("/v1/teams/{tm}/tasks/{n}/{verb}");
+        let r = send(
+            app,
+            "POST",
+            &path,
+            &h,
+            Some(json!({ "reason": "x" }).to_string()),
+        )
+        .await;
+        assert_eq!(r.status, 200, "{verb}: {}", r.body);
+    }
+    let alice = format!("account:{}", f.alice.0.uid);
+    let va = subject(app, ta, &alice).await;
+    assert_eq!(
+        rules(&va),
+        vec![
+            ("work_rejected".into(), "same_account_rejected".into()),
+            ("work_approved".into(), "same_account".into())
+        ],
+        "{va}"
+    );
+    assert_eq!(va["scoreMicros"].as_i64(), Some(0), "{va}");
+    assert_eq!(va["scoredEvents"], 0, "{va}");
+    // Bob's score is untouched by it.
+    same_score(
+        &subject(app, tb, &bob).await["scoreMicros"],
+        &v["scoreMicros"],
+    );
 }
 
 // ── 2. What lowers it, what does not ─────────────────────────────────────

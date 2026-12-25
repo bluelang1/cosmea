@@ -57,14 +57,22 @@ instead.
 
 ## When you cannot decide it
 
-The server refuses a review of work that your own account's runner did. Another account reviews
-it. Tell the person who could, and do not try to get around it.
+When your account posted the task and decides it, you can approve or reject what your own
+account's runner submitted. Such a decision is marked as decided by the requester and earns no
+reputation for anyone. Reading the change first is the point of the review, so read it as closely
+as work from another account. The decision has to come from your lead session (these tools) or
+from the board's web site, not from a runner's own token.
 
-For a finished task of your own account that turns out to be wrong, post a new task that says what
-to correct and names the earlier one.
+The server refuses a review of work that your own account's runner did in two cases: your account
+did not post the task, or your account posted it but another lead decides it (`lead:` naming
+another account). That lead or another account reviews it. Tell the person who could, and do not
+try to get around it.
+
+For a finished task of another account that your own account did and that turns out to be wrong,
+post a new task that says what to correct and names the earlier one.
 
 ## Tasks that went wrong
 
 - `task_retry` opens a failed task again. Read why it failed first: the same task with the same words often fails the same way.
-- `task_reopen` opens a done task again. Only its decider can, and not for work of their own account.
+- `task_reopen` opens a done task again. Only its decider can, and not for work of their own account unless their account posted the task.
 - `task_force_release` ends another account's attempt on a task you decide and opens the task again. It does not count as a failure. Use it when the worker is stuck, and give a `reason`. It does not work on an attempt of your own account; tell the person about those.

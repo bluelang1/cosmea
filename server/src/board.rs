@@ -2493,7 +2493,7 @@ pub(crate) async fn task_write(
             if name == "claim" {
                 write_only = claim_gate(db, c, who, t).await?;
             }
-            granted = meta::rights(&name, &op, ext, t, who.account)?;
+            granted = meta::rights(&name, &op, ext, t, who.account, who.lead_channel)?;
             granted.write_only = write_only;
             if name == "edit" {
                 // Stage M4a (review fix): only the issuer widens who may run the task.
@@ -2507,6 +2507,13 @@ pub(crate) async fn task_write(
                 }
             }
             actor.root = granted.root;
+            // The issuer deciding on its own account's work (checked above): the store refuses
+            // an owner's approve or reject unless the actor is its "person" (`root` does not
+            // pass it), and that flag is only read by the store's checks, never stored. Set
+            // for this one call, for approve and reject only.
+            if granted.self_decided && matches!(name.as_str(), "approve" | "reject") {
+                actor.human = true;
+            }
             // Stage M3c: while a supervision lease is held, only its holder decides.
             // The decider by right pre-empts a lease taken through the orphan fallback.
             if matches!(name.as_str(), "approve" | "reject")
@@ -2635,6 +2642,10 @@ pub(crate) async fn task_write(
     }
     if granted.orphan {
         detail["deciderFallback"] = json!("issuer_silent");
+    }
+    if granted.self_decided {
+        detail["selfDecided"] = json!(true);
+        v["selfDecided"] = json!(true);
     }
     if preempted {
         detail["supervisionPreempted"] = json!(true);

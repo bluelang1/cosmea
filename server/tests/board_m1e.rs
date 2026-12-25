@@ -34,6 +34,21 @@ fn session_headers(cookie: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// One MCP tool call (a lead agent's channel) with `tok`; returns the call's result.
+async fn tool(app: &Router, tok: &str, name: &str, args: Value) -> Value {
+    let h = vec![
+        ("authorization", format!("Bearer {tok}")),
+        ("content-type", "application/json".into()),
+        ("accept", "application/json, text/event-stream".into()),
+        ("mcp-protocol-version", "2025-11-25".into()),
+    ];
+    let body = json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+        "params": { "name": name, "arguments": args } });
+    let r = send(app, "POST", "/mcp", &h, Some(body.to_string())).await;
+    assert_eq!(r.status, 200, "{name}: {}", r.body);
+    r.json()["result"].clone()
+}
+
 /// Add a task; returns its number.
 async fn add(app: &Router, tok: &str, team: &str, body: Value) -> i64 {
     let r = call(
@@ -338,26 +353,11 @@ async fn self_approval_is_refused_in_every_shape() {
     let (bob, tb) = (&f.bob.0, &f.bob.1);
     let tm = "selfie";
 
-    // The issuer did the work itself (decider issuer): nobody may approve it.
+    // The issuer did the work itself (decider issuer): the issuer may decide on it (see
+    // `the_issuer_decides_on_its_own_accounts_work`); here another account takes the fallback.
     let n = add(app, ta, tm, json!({ "title": "mine", "review": true })).await;
     work(app, ta, tm, n).await;
-    let (_, ta2) = runner(&t.db, alice, "tablet").await;
     let sa = session(&t.db, alice, "browser").await;
-    assert_eq!(op(app, ta, tm, n, "approve", json!({})).await.status, 403);
-    assert_eq!(op(app, &ta2, tm, n, "approve", json!({})).await.status, 403);
-    let r = send(
-        app,
-        "POST",
-        &format!("/v1/teams/{tm}/tasks/{n}/approve"),
-        &session_headers(&sa),
-        None,
-    )
-    .await;
-    assert_eq!(r.status, 403, "{}", r.body);
-    assert!(r.json()["message"]
-        .as_str()
-        .unwrap()
-        .contains("your own work"));
     let n_self = n;
     // Others may not edit, cancel or change the decider of it (only approve/reject widen).
     for (o, body) in [
@@ -483,10 +483,318 @@ async fn self_approval_is_refused_in_every_shape() {
             .status,
         403
     );
+    // The issuer (its own decider) reopens what its own account did, marked as such: from its
+    // browser session, not with its runner's token on the plain API.
+    let r = op(app, ta, tm, n_self, "reopen", json!({})).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    let r = send(
+        app,
+        "POST",
+        &format!("/v1/teams/{tm}/tasks/{n_self}/reopen"),
+        &session_headers(&sa),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["selfDecided"], true, "{}", r.body);
+}
+
+#[tokio::test]
+async fn the_issuer_decides_on_its_own_accounts_work() {
+    let Some(url) = pg_url() else { return };
+    let t = setup_open(&url, "bc_m1e", "").await;
+    let f = four(&t).await;
+    let app = &t.app;
+    let (alice, ta) = (&f.alice.0, &f.alice.1);
+    let tb = &f.bob.1;
+    let tm = "solo";
+    let sa = session(&t.db, alice, "browser").await;
+    let marks = |db: &barycenter::db::Db, kind: &'static str| {
+        let q =
+            db.s(&format!(
+            "SELECT g.detail, (SELECT a.detail FROM @@.audit_log a WHERE a.action = 'board.task.{}'
+                               ORDER BY a.id DESC LIMIT 1)
+             FROM @@.gravity_events g WHERE g.kind = '{kind}' ORDER BY g.id DESC LIMIT 1",
+            if kind == "work_approved" { "approve" } else { "reject" }
+        ));
+        let pool = db.pool.clone();
+        async move {
+            sqlx::query_as::<_, (Value, Value)>(&q)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    for decider in ["issuer", "any_lead", &format!("lead:{}", alice.uid)] {
+        // One account: it issued the task and its runner did the work.
+        let n = add(
+            app,
+            ta,
+            tm,
+            json!({ "title": "mine", "review": true, "decider": decider }),
+        )
+        .await;
+        work(app, ta, tm, n).await;
+        // The runner's token on the plain API: the old refusal, for every decision verb.
+        for (verb, body) in [
+            ("approve", json!({})),
+            ("reject", json!({ "reason": "x" })),
+            ("supervise", json!({ "action": "take" })),
+        ] {
+            let r = op(app, ta, tm, n, verb, body).await;
+            assert_eq!(r.status, 403, "{decider} {verb}: {}", r.body);
+            assert!(
+                r.json()["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("your own work"),
+                "{}",
+                r.body
+            );
+        }
+        // The same token through the MCP endpoint (a lead agent's call) rejects.
+        let r = tool(
+            app,
+            ta,
+            "task_reject",
+            json!({ "team": tm, "seq": n, "reason": "redo" }),
+        )
+        .await;
+        assert_eq!(r["isError"], false, "{decider}: {r}");
+        assert_eq!(show(app, ta, tm, n).await["state"], "open");
+        let (detail, audit) = marks(&t.db, "work_rejected").await;
+        assert_eq!(detail["selfDecided"], true, "{detail}");
+        assert_eq!(audit["selfDecided"], true, "{audit}");
+        // Done again, then approved from the issuer's browser session.
+        work(app, ta, tm, n).await;
+        let r = send(
+            app,
+            "POST",
+            &format!("/v1/teams/{tm}/tasks/{n}/approve"),
+            &session_headers(&sa),
+            None,
+        )
+        .await;
+        assert_eq!(r.status, 200, "{decider}: {}", r.body);
+        assert_eq!(r.json()["selfDecided"], true, "{}", r.body);
+        assert_eq!(show(app, ta, tm, n).await["state"], "done");
+        let (detail, audit) = marks(&t.db, "work_approved").await;
+        assert_eq!(detail["selfDecided"], true, "{detail}");
+        assert_eq!(audit["selfDecided"], true, "{audit}");
+        // The store's event names the account, never its "person": the flag that passes the
+        // store's own-work check is not stored (a store change that stores it fails here).
+        let (id, name): (String, Option<String>) = sqlx::query_as(&t.db.s(
+            "SELECT e.actor_id, e.actor_name FROM @@.task_events e JOIN @@.task_meta m ON m.task_uid = e.task_id
+             WHERE m.team = $1 AND m.seq = $2 AND e.action = 'approve' ORDER BY e.ts DESC LIMIT 1",
+        ))
+        .bind(tm)
+        .bind(n)
+        .fetch_one(&t.db.pool)
+        .await
+        .unwrap();
+        assert_eq!(id, alice.uid.to_string());
+        assert_eq!(name.as_deref(), Some("alice"));
+    }
+    // Supervision on the lead channel is marked too.
+    let n = add(app, ta, tm, json!({ "title": "watched", "review": true })).await;
+    work(app, ta, tm, n).await;
+    let r = send(
+        app,
+        "POST",
+        &format!("/v1/teams/{tm}/tasks/{n}/supervise"),
+        &session_headers(&sa),
+        Some(json!({ "action": "take" }).to_string()),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let audit: Value = sqlx::query_scalar(&t.db.s(
+        "SELECT detail FROM @@.audit_log WHERE action = 'board.task.supervise' ORDER BY id DESC LIMIT 1",
+    ))
+    .fetch_one(&t.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(audit["selfDecided"], true, "{audit}");
+    // A foreign worker never decides on what it did for the issuer: the old refusal.
+    let n = add(
+        app,
+        ta,
+        tm,
+        json!({ "title": "theirs", "review": true, "decider": "any_lead" }),
+    )
+    .await;
+    work(app, tb, tm, n).await;
+    let r = op(app, tb, tm, n, "approve", json!({})).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(r.json()["message"]
+        .as_str()
+        .unwrap()
+        .contains("your own work"));
+    // A named lead that is not the issuer decides; the issuer that did the work may not.
+    let n = add(
+        app,
+        ta,
+        tm,
+        json!({ "title": "led", "review": true, "decider": format!("lead:{}", f.bob.0.uid) }),
+    )
+    .await;
+    work(app, ta, tm, n).await;
+    let r = op(app, ta, tm, n, "approve", json!({})).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(r.json()["message"]
+        .as_str()
+        .unwrap()
+        .contains("your own work"));
+    let r = op(app, tb, tm, n, "approve", json!({})).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.json().get("selfDecided").is_none(), "{}", r.body);
+}
+
+#[tokio::test]
+async fn the_issuer_retries_its_own_work_on_the_lead_channel_within_the_other_rules() {
+    let Some(url) = pg_url() else { return };
+    let t = setup_open_with(&url, "bc_m1e", "", |cfg| {
+        cfg.supervise_lease_secs = 600;
+        cfg.supervise_hold_max_secs = 1200;
+    })
+    .await;
+    let f = four(&t).await;
+    let app = &t.app;
+    let (alice, ta) = (&f.alice.0, &f.alice.1);
+    let tm = "solo2";
+    let sa = session(&t.db, alice, "browser").await;
+    let as_session = |verb: &'static str, n: i64, body: Value| {
+        let (app, h) = (app.clone(), session_headers(&sa));
+        async move {
+            let path = format!("/v1/teams/{tm}/tasks/{n}/{verb}");
+            send(&app, "POST", &path, &h, Some(body.to_string())).await
+        }
+    };
+    let fail = |n: i64, e: i64| {
+        let app = app.clone();
+        let ta = ta.clone();
+        async move {
+            let r = op(
+                &app,
+                &ta,
+                tm,
+                n,
+                "fail",
+                json!({ "error": "broke", "leaseEpoch": e }),
+            )
+            .await;
+            assert_eq!(r.status, 200, "{}", r.body);
+        }
+    };
+
+    // Retry past maxAttempts over HTTP: two rejections use the attempts, then a failure.
+    let n = add(
+        app,
+        ta,
+        tm,
+        json!({ "title": "twice", "review": true, "maxAttempts": 2 }),
+    )
+    .await;
+    for _ in 0..2 {
+        work(app, ta, tm, n).await;
+        let r = as_session("reject", n, json!({ "reason": "redo" })).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    let e = claim(app, ta, tm, n).await;
+    fail(n, e).await;
+    let s = show(app, ta, tm, n).await;
     assert_eq!(
-        op(app, ta, tm, n_self, "reopen", json!({})).await.status,
-        403
+        (s["state"].as_str(), s["discarded"].is_null()),
+        (Some("failed"), true),
+        "{s}"
     );
+    let r = op(app, ta, tm, n, "retry", json!({})).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(r.body.contains("your own work"), "{}", r.body);
+    let r = as_session("retry", n, json!({})).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["selfDecided"], true, "{}", r.body);
+
+    // A discarded task its own runner failed, decider any_lead: the store keeps the owner on
+    // a failed task, so only the issuer exception lets the single account retry it.
+    let n = add(
+        app,
+        ta,
+        tm,
+        json!({ "title": "once", "maxAttempts": 1, "decider": "any_lead" }),
+    )
+    .await;
+    let e = claim(app, ta, tm, n).await;
+    fail(n, e).await;
+    let s = show(app, ta, tm, n).await;
+    assert_eq!(s["state"], "discarded", "{s}");
+    assert!(!s["discarded"].is_null(), "{s}");
+    assert_eq!(s["owner"]["id"], alice.uid.to_string(), "{s}");
+    let r = op(app, ta, tm, n, "retry", json!({})).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    let r = as_session("retry", n, json!({})).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["selfDecided"], true, "{}", r.body);
+
+    // The issuer's own supervision lease is bounded by the hold limit like any other.
+    let n = add(app, ta, tm, json!({ "title": "held", "review": true })).await;
+    work(app, ta, tm, n).await;
+    let r = as_session("supervise", n, json!({ "action": "take" })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let e = r.json()["supervisorEpoch"].as_i64().unwrap();
+    sqlx::query(&t.db.s(
+        "UPDATE @@.task_meta SET supervisor_taken_at = clock_timestamp() - make_interval(secs => 1300)
+         WHERE team = $1 AND seq = $2",
+    ))
+    .bind(tm)
+    .bind(n)
+    .execute(&t.db.pool)
+    .await
+    .unwrap();
+    let r = as_session(
+        "supervise",
+        n,
+        json!({ "action": "renew", "supervisorEpoch": e }),
+    )
+    .await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(r.body.contains("limit"), "{}", r.body);
+
+    // A suspended account decides nothing, its own work included (auth refuses it first).
+    let n = add(app, ta, tm, json!({ "title": "late", "review": true })).await;
+    work(app, ta, tm, n).await;
+    let admin = account(&t.db, "root-admin", true).await;
+    let until = chrono::Utc::now() + chrono::Duration::hours(1);
+    let who = alice.uid;
+    tx(&t.db, move |db, c, ctx| {
+        Box::pin(async move {
+            accounts::suspend(
+                db,
+                c,
+                ctx,
+                Actor {
+                    account: Some(admin.uid),
+                    runner: None,
+                },
+                who,
+                until,
+                "testing",
+            )
+            .await
+        })
+    })
+    .await;
+    let r = as_session("approve", n, json!({})).await;
+    assert!(r.status.is_client_error(), "{}", r.body);
+    assert_eq!(r.json()["selfDecided"], Value::Null, "{}", r.body);
+    let state: String = sqlx::query_scalar(&t.db.s(
+        "SELECT t.state FROM @@.tasks t JOIN @@.task_meta m ON m.task_uid = t.id WHERE m.team = $1 AND m.seq = $2",
+    ))
+    .bind(tm)
+    .bind(n)
+    .fetch_one(&t.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(state, "review");
 }
 
 #[tokio::test]

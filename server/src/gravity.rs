@@ -8,9 +8,9 @@
 //! - Raises: another account's approval at the first submission, halved for every earlier one
 //!   from the same approver to the same worker within the pair window. Same-account approvals
 //!   and approvals after a rejection add 0.
-//! - Lowers: rejection (halved per earlier rejection from the same rejecter to the same worker
-//!   within the window), a failed attempt, a counted lease expiry or rescue, a counted release,
-//!   a discard after more than one attempt. Server and runner reasons that never count a
+//! - Lowers: another account's rejection (halved per earlier rejection from the same rejecter
+//!   to the same worker within the window; a same-account rejection adds 0), a failed attempt,
+//!   a counted lease expiry or rescue, a counted release, a discard after more than one attempt. Server and runner reasons that never count a
 //!   failure (`hold_limit`, `question_timed_out`, [`crate::board_meta::VOLUNTARY_REASONS`]) and
 //!   issuer-caused ends ([`ISSUER_REASONS`]) add 0.
 //! - Token use never enters: an [`Event`] has no token field.
@@ -244,6 +244,7 @@ pub fn why(rule: &str) -> &'static str {
         "not_first_submission" => "approved after a rejection of the task: only first submissions count",
         "no_approver" => "no approver recorded",
         "rejected" => "rejected by the decider",
+        "same_account_rejected" => "rejected by the worker's own account: never counts",
         "failed" => "the attempt failed",
         "failed_release" => "released for a reason that counts as a failure",
         "lease_expired" => "the server ended the lease and counted a failure",
@@ -268,7 +269,11 @@ pub fn base(e: &Event, cfg: &GravityConfig) -> (&'static str, i64) {
             Some(_) if !e.first_submission => ("not_first_submission", 0),
             Some(_) => ("approved_first_submission", cfg.approve_points),
         },
-        "work_rejected" => ("rejected", -cfg.reject_points),
+        // The issuer rejecting its own account's work: no points either way (nor a pair entry).
+        "work_rejected" => match e.counterpart {
+            Some(c) if c == e.account => ("same_account_rejected", 0),
+            _ => ("rejected", -cfg.reject_points),
+        },
         "attempt_failed" => ("failed", -cfg.failure_points),
         "lease_expired" | "attempt_released" => {
             let reason = e.reason.as_deref().unwrap_or(if e.kind == "lease_expired" {
@@ -629,6 +634,42 @@ mod tests {
         e.first_submission = false;
         let s = score(&[e], &cfg(), NOW);
         assert_eq!(acct(&s, 1), 0);
+    }
+
+    #[test]
+    fn same_account_decisions_score_nothing_count_no_task_and_fill_no_pair() {
+        // The issuer approving or rejecting what its own runner did: nothing, no probation
+        // progress, and no pair entry halving a later decision by another account.
+        let own: Vec<Event> = (0..6)
+            .flat_map(|i| {
+                [
+                    ev(2 * i + 1, 0, "work_approved", 1, Some(1)),
+                    ev(2 * i + 2, 0, "work_rejected", 1, Some(1)),
+                ]
+            })
+            .collect();
+        let s = score(&own, &cfg(), NOW);
+        let a = &s[&Subject::Account(u(1))];
+        assert_eq!(a.micros, 0);
+        assert_eq!((a.scored_events, a.scored_tasks), (0, 0));
+        assert!(a
+            .contributions
+            .iter()
+            .all(|c| c.pair_repeats == 0 && c.micros == 0));
+        assert!(a
+            .contributions
+            .iter()
+            .any(|c| c.rule == "same_account_rejected"));
+        assert!(on_probation(&s, u(1), &cfg()));
+        // Another account's approval and rejection still count in full.
+        let mut evs = own.clone();
+        evs.push(ev(50, 0, "work_approved", 1, Some(2)));
+        evs.push(ev(51, 0, "work_rejected", 1, Some(3)));
+        let s = score(&evs, &cfg(), NOW);
+        assert_eq!(acct(&s, 1), 10 * MICROS - 10 * MICROS);
+        let a = &s[&Subject::Account(u(1))];
+        assert_eq!(a.scored_events, 2);
+        assert!(a.contributions.iter().all(|c| c.pair_repeats == 0));
     }
 
     #[test]
