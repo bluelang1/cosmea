@@ -1495,3 +1495,99 @@ async fn without_any_config_folder_there_is_still_a_report() {
     assert_eq!(ran.code, 1);
     assert!(ran.out.contains("\nFAILED   config_folder"), "{}", ran.out);
 }
+
+// ---- 10. `cosmea runner status --task` ----
+
+/// A board whose every authed answer is this task.
+fn task_answer(repository: Value) -> (u16, String, String) {
+    let t = json!({ "task": {
+        "seq": 12, "state": "review", "repository": repository, "workspace": "local",
+        "result": { "branch": "agent/core-12-0a1b2c3d", "commit": "0123456789abcdef0123456789abcdef01234567",
+                    "summary": "MARKER-SUMMARY" },
+    }});
+    (200, String::new(), t.to_string())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn runner_status_task_prints_the_local_path_without_a_runner_and_nothing_secret() {
+    let (rec, origin) = Recorder::serve(good_version(), task_answer(json!("app"))).await;
+    let c = Computer::signed_in(&origin, FAKE_TOKEN);
+    let app = c.at("src-app");
+    fs::create_dir_all(app.join(".git")).unwrap();
+    fs::create_dir_all(c.at("src-other").join(".git")).unwrap();
+    c.settings(&format!(
+        "server = \"{origin}\"\nteams = [\"core\"]\nproducts = [\"claude\"]\ntypes = [\"implement\"]\n# MARKER-COMMENT\n\n[[repositories]]\nname = \"other\"\npath = \"{}\"\n\n[[repositories]]\nname = \"app\"\npath = \"{}\"\n",
+        c.at("src-other").display(),
+        app.display()
+    ));
+    let markers = [FAKE_TOKEN, "fakefake", "NOTREAL", "MARKER", "src-other"];
+    let before = tree(&c.at("cfg"));
+
+    let ran = c.cosmea(&["runner", "status", "--task", "core#12"]).await;
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(
+        ran.out,
+        format!(
+            "task: core#12\nrepository: app\npath: {}\nbranch: agent/core-12-0a1b2c3d\ncommit: 0123456789abcdef0123456789abcdef01234567\n",
+            app.display()
+        )
+    );
+    let ran = c
+        .cosmea(&["runner", "status", "--task", "core#12", "--json"])
+        .await;
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    let v: Value = serde_json::from_str(&ran.out).unwrap();
+    assert_eq!(
+        v,
+        json!({ "task": "core#12", "repository": "app", "path": app.to_string_lossy(),
+                "available": true, "branch": "agent/core-12-0a1b2c3d",
+                "commit": "0123456789abcdef0123456789abcdef01234567" })
+    );
+    for out in [&ran.out, &ran.err] {
+        assert_absent(&markers, "the output", out);
+    }
+    // Only the task is read, and nothing is sent or written.
+    assert_eq!(
+        rec.whats(),
+        ["GET /v1/teams/core/tasks/12", "GET /v1/teams/core/tasks/12"]
+    );
+    assert!(rec.asked().iter().all(|a| a.body == 0));
+    assert_same_tree(&before, &tree(&c.at("cfg")));
+
+    // A bad task is said before anything is asked.
+    let ran = c.cosmea(&["runner", "status", "--task", "core/12"]).await;
+    assert_ne!(ran.code, 0);
+    assert!(ran.err.contains("<team>#<n>"), "{}", ran.err);
+    assert_eq!(rec.whats().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn runner_status_task_says_when_the_repository_is_not_here_or_not_named() {
+    for (repository, said) in [
+        (
+            json!("elsewhere"),
+            "\"elsewhere\", which is not in this computer's runner settings",
+        ),
+        (Value::Null, "names no repository"),
+    ] {
+        let (_rec, origin) = Recorder::serve(good_version(), task_answer(repository)).await;
+        let c = Computer::signed_in(&origin, FAKE_TOKEN);
+        fs::create_dir_all(c.at("src-app").join(".git")).unwrap();
+        c.settings(&format!(
+            "server = \"{origin}\"\nteams = [\"core\"]\nproducts = [\"claude\"]\ntypes = [\"implement\"]\n\n[[repositories]]\nname = \"app\"\npath = \"{}\"\n",
+            c.at("src-app").display()
+        ));
+        let ran = c.cosmea(&["runner", "status", "--task", "core#12"]).await;
+        assert_ne!(ran.code, 0, "{}", ran.out);
+        assert!(ran.out.is_empty(), "{}", ran.out);
+        assert!(ran.err.contains(said), "{}", ran.err);
+        assert_absent(&["src-app", "NOTREAL"], "stderr", &ran.err);
+    }
+    // Without settings there is no path to give: said.
+    let (rec, origin) = Recorder::serve(good_version(), task_answer(json!("app"))).await;
+    let c = Computer::signed_in(&origin, FAKE_TOKEN);
+    let ran = c.cosmea(&["runner", "status", "--task", "core#12"]).await;
+    assert_ne!(ran.code, 0);
+    assert!(ran.err.contains("no runner settings at "), "{}", ran.err);
+    assert_eq!(rec.whats(), [""; 0]);
+}

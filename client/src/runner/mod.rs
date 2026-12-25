@@ -60,6 +60,7 @@ pub mod service;
 pub mod safe_tools;
 pub mod settings;
 pub mod sse;
+pub mod task_path;
 // Stage M4i: a container worker's egress proxy that holds the model key.
 #[cfg(unix)]
 pub mod egress;
