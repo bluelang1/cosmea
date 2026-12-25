@@ -334,6 +334,52 @@ async fn every_workspace_refusal_on_add() {
     assert_eq!(r.status, 422, "{}", r.body);
 }
 
+/// A `local` (or unset) task without a repository is added, with a warning that no runner
+/// takes it; a task with a repository, or of another workspace, has none. The MCP tool passes
+/// the warning on.
+#[tokio::test]
+async fn a_local_task_without_a_repository_is_added_with_a_warning() {
+    let Some(url) = pg_url() else { return };
+    let t = setup_f(&url).await;
+    let [alice, _, _] = three(&t).await;
+    let (app, ta) = (&t.app, &alice.1);
+    let tm = "wswarn";
+    for body in [
+        json!({ "title": "a" }),
+        json!({ "title": "b", "workspace": "local" }),
+    ] {
+        let r = add_res(app, ta, tm, body).await;
+        assert_eq!(r.status, 201, "{}", r.body);
+        assert_eq!(
+            r.json()["warning"],
+            json!(barycenter::board::LOCAL_WITHOUT_REPOSITORY),
+            "{}",
+            r.body
+        );
+    }
+    assert!(barycenter::board::LOCAL_WITHOUT_REPOSITORY.contains("[[repositories]]"));
+    for body in [
+        json!({ "title": "c", "repository": "cosmea" }),
+        json!({ "title": "d", "workspace": "none" }),
+        json!({ "title": "e", "workspace": "git", "repository": REMOTE }),
+    ] {
+        let r = add_res(app, ta, tm, body).await;
+        assert_eq!(r.status, 201, "{}", r.body);
+        assert!(r.json().get("warning").is_none(), "{}", r.body);
+    }
+    // An edit carries no warning.
+    let n = add(app, ta, tm, json!({ "title": "f", "repository": "cosmea" })).await;
+    let r = op(app, ta, tm, n, "edit", json!({ "priority": 2 })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.json().get("warning").is_none(), "{}", r.body);
+    // Through the MCP tool.
+    let out = tool(app, ta, "task_add", json!({ "team": tm, "title": "g" })).await;
+    assert!(
+        out.to_string().contains("no runner takes this task"),
+        "{out}"
+    );
+}
+
 // ── 2. Edit: merged state, rights, change rows ───────────────────────────
 
 #[tokio::test]

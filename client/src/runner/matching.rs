@@ -188,7 +188,7 @@ impl std::fmt::Display for Skip {
             Skip::NoProductAvailable => write!(f, "no product is available here"),
             Skip::NoRepositoryNamed => write!(
                 f,
-                "it names no repository (M2 works only in a repository on this computer)"
+                "its workspace is local but it names no repository; post it with a repository this runner lists under [[repositories]] in its settings, or with workspace none if it needs no files"
             ),
             Skip::RepositoryNotHere(r) => write!(f, "repository {r} is not on this computer"),
             Skip::RemoteRefused(r) => write!(f, "a git workspace whose remote is refused here: {r}"),

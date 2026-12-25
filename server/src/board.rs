@@ -2306,6 +2306,16 @@ pub(crate) async fn expire_first(
     Ok(())
 }
 
+/// The `warning` of an added task whose workspace is `local` (or unset) and that names no
+/// repository: the board takes it, but a runner works on a `local` task only in a repository
+/// its own settings list, and another account's runner never takes a `local` task.
+pub const LOCAL_WITHOUT_REPOSITORY: &str = "no runner takes this task: its workspace is local (the default) but it names no repository; edit it to name a repository a runner lists under [[repositories]] in its settings, or set workspace none if it needs no files";
+
+/// Whether an add leaves the task `local` without a repository (see [`LOCAL_WITHOUT_REPOSITORY`]).
+fn local_without_repository(ext: &TaskExt) -> bool {
+    matches!(ext.workspace.as_deref(), None | Some("local")) && ext.repository.is_none()
+}
+
 /// One task write: the decision check and the epoch check (under the team row lock, before
 /// the store call), the store call with only what the check granted, then Barycenter's rows
 /// (meta, attempts, times, gravity) and the audit row, all in the request's transaction.
@@ -2627,6 +2637,9 @@ pub(crate) async fn task_write(
     }
     meta::note_discarded(&mut v, pre_discarded);
     meta::note_lease_ended(&mut v, lease_ended);
+    if name == "add" && local_without_repository(ext) {
+        v["warning"] = json!(LOCAL_WITHOUT_REPOSITORY);
+    }
     if let Some(t) = target.as_ref().filter(|_| granted.orphan) {
         note_orphan(db, c, ctx, t, &name, &mut v).await?;
     }

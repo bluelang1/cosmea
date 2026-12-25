@@ -83,6 +83,11 @@ pub const NO_TEXT_ANSWER: &str = "the answer held bytes that are not UTF-8 text 
 /// the question is then asked again.
 pub const CONTROL_CHARS: &str = "the answer held control characters: arrow keys do not work here; use Backspace, or Ctrl-U to clear the line, and type it again";
 pub const NO_CONTROL_FREE_ANSWER: &str = "the answer held control characters each time: arrow keys do not work here; use Backspace, or Ctrl-U to clear the line, and run `cosmea init` again (what is done already is skipped)";
+/// The same from the line editor (which takes arrow keys): a character pasted or typed with a
+/// control key that an answer cannot hold.
+pub const EDITED_CONTROL_CHAR: &str =
+    "the answer held a character that cannot be used; type it again";
+pub const NO_EDITED_ANSWER: &str = "the answer held a character that cannot be used each time; run `cosmea init` again (what is done already is skipped)";
 /// When the tries were used up by both kinds of answer.
 pub const NO_PLAIN_ANSWER: &str = "the answer held bytes that are not UTF-8 text or control characters each time; type plain Latin text (no arrow keys; Backspace, or Ctrl-U to clear the line) and run `cosmea init` again (what is done already is skipped)";
 pub const BAD_SERVER: &str = "that is not a server's address (https, plain http only to this computer; no user name, password or path)";
@@ -303,14 +308,22 @@ fn ask_edited(
         let _ = out.flush();
         if *editing {
             match edit(last) {
-                Edited::Line(l) => return l,
+                Edited::Line(l) => return (l, Reader::Editor),
                 Edited::Unavailable => *editing = false,
             }
         }
         let _ = write!(out, "{last}");
         let _ = out.flush();
-        plain()
+        (plain(), Reader::Plain)
     })
+}
+
+/// Which reader read a line: the hint on a line with a control character fits it (the line
+/// editor takes arrow keys; the plain reader does not).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reader {
+    Plain,
+    Editor,
 }
 
 /// `prompt`, then one line from `input`. A line that is not UTF-8 text does not end `init`: an
@@ -323,42 +336,51 @@ fn ask_line(input: &mut dyn BufRead, out: &mut dyn Write, prompt: &str) -> Resul
     ask_until_plain(out, &mut |out| {
         let _ = write!(out, "{prompt}");
         let _ = out.flush();
-        read_answer(input)
+        (read_answer(input), Reader::Plain)
     })
 }
 
 /// `read` (which asks and reads one line; None: not UTF-8 text) until the line is text without
-/// control characters other than a tab, [`TRIES`] times in all, as [`ask_line`] says.
+/// control characters other than a tab, [`TRIES`] times in all, as [`ask_line`] says. The hint
+/// on a line with a control character fits the reader that read it.
 fn ask_until_plain(
     out: &mut dyn Write,
-    read: &mut dyn FnMut(&mut dyn Write) -> LineRead,
+    read: &mut dyn FnMut(&mut dyn Write) -> (LineRead, Reader),
 ) -> Result<String, String> {
-    let (mut left, mut not_text, mut control) = (TRIES, false, false);
+    let (mut left, mut not_text, mut control, mut control_plain) = (TRIES, false, false, false);
     loop {
         match read(out) {
-            Ok(Some(answer)) if !answer.chars().any(|c| c.is_control() && c != '\t') => {
+            (Ok(Some(answer)), _) if !answer.chars().any(|c| c.is_control() && c != '\t') => {
                 return Ok(answer)
             }
-            Ok(answer) => {
-                let hint = if answer.is_some() {
-                    control = true;
-                    CONTROL_CHARS
-                } else {
-                    not_text = true;
-                    NOT_TEXT
+            (Ok(answer), reader) => {
+                let hint = match (answer.is_some(), reader) {
+                    (true, Reader::Editor) => {
+                        control = true;
+                        EDITED_CONTROL_CHAR
+                    }
+                    (true, Reader::Plain) => {
+                        (control, control_plain) = (true, true);
+                        CONTROL_CHARS
+                    }
+                    (false, _) => {
+                        not_text = true;
+                        NOT_TEXT
+                    }
                 };
                 left -= 1;
                 if left == 0 {
-                    return Err(match (not_text, control) {
-                        (true, true) => NO_PLAIN_ANSWER,
-                        (true, false) => NO_TEXT_ANSWER,
+                    return Err(match (not_text, control, control_plain) {
+                        (true, true, _) => NO_PLAIN_ANSWER,
+                        (true, false, _) => NO_TEXT_ANSWER,
+                        (false, _, false) => NO_EDITED_ANSWER,
                         _ => NO_CONTROL_FREE_ANSWER,
                     }
                     .into());
                 }
                 line(out, hint);
             }
-            Err(e) => {
+            (Err(e), _) => {
                 // The error starts on a line of its own.
                 let _ = writeln!(out);
                 return Err(e);
@@ -1763,7 +1785,47 @@ mod tests {
         let out = String::from_utf8(out).unwrap();
         assert_eq!(
             out,
-            format!("Teams:\n  1. one\n{CONTROL_CHARS}\nTeams:\n  1. one\n")
+            format!("Teams:\n  1. one\n{EDITED_CONTROL_CHAR}\nTeams:\n  1. one\n")
+        );
+    }
+
+    /// The line editor takes arrow keys: its re-ask hint does not say they do not work, and
+    /// the last word after every try held such a character says the same.
+    #[test]
+    fn the_editors_hint_does_not_blame_arrow_keys() {
+        assert!(!EDITED_CONTROL_CHAR.contains("arrow") && !NO_EDITED_ANSWER.contains("arrow"));
+        let (mut edit, shown) = editor(
+            (0..TRIES)
+                .map(|_| Edited::Line(Ok(Some("a\u{7}b".into()))))
+                .collect(),
+        );
+        let (mut out, mut editing) = (Vec::new(), true);
+        let mut plain = || -> Result<Option<String>, String> { panic!("the plain reader read") };
+        let answer = ask_edited(&mut out, "Which? ", &mut editing, &mut edit, &mut plain);
+        assert_eq!(answer, Err(NO_EDITED_ANSWER.into()));
+        assert_eq!(shown.borrow().len(), TRIES);
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(out.matches(EDITED_CONTROL_CHAR).count(), TRIES - 1, "{out}");
+        assert!(!out.contains(CONTROL_CHARS), "{out}");
+    }
+
+    /// When the editor gives way to the plain reader mid-question, the plain reader's lines get
+    /// the plain reader's hint.
+    #[test]
+    fn after_the_editor_gives_way_the_plain_hint_returns() {
+        let (mut edit, _) = editor(vec![
+            Edited::Line(Ok(Some("a\u{7}b".into()))),
+            Edited::Unavailable,
+        ]);
+        let (mut out, mut editing) = (Vec::new(), true);
+        let mut input: &[u8] = b"a\x1b[Db\nok\n";
+        let mut plain = || read_answer(&mut input);
+        let answer = ask_edited(&mut out, "Which? ", &mut editing, &mut edit, &mut plain);
+        assert_eq!(answer, Ok("ok".into()));
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(
+            out,
+            format!("{EDITED_CONTROL_CHAR}\nWhich? {CONTROL_CHARS}\nWhich? ")
         );
     }
 

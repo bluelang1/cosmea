@@ -1264,7 +1264,7 @@ impl Runner {
                 }
             }
             self.log.error(format!(
-                "{}: [isolation] mode = \"container\" needs a released worker image (stage M4h step 3); this runner takes no work. Set mode = \"host\" to work (allow_unreleased_image = true is for tests and development only)",
+                "{}: [isolation] mode = \"container\" needs a released worker image, and this build lists none yet; this runner takes no work. Set mode = \"host\" to work (allow_unreleased_image = true is for tests and development only)",
                 blocked.join(", ")
             ));
             self.work = None;

@@ -201,6 +201,19 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::sync::{Arc, Mutex};
 
+    /// A runner that did not read the sign-in kind says why, and points at `cosmea doctor`.
+    #[test]
+    fn a_sign_in_kind_not_read_says_why() {
+        assert_eq!(
+            plan_kind_shown(&json!({ "planKind": "api_key" })),
+            "api_key"
+        );
+        for accepts in [json!({ "planKind": null, "takes": "none" }), Value::Null] {
+            assert_eq!(plan_kind_shown(&accepts), PLAN_KIND_NOT_READ);
+        }
+        assert!(PLAN_KIND_NOT_READ.contains("cosmea doctor"));
+    }
+
     fn dir() -> PathBuf {
         // Short: a socket path has a length limit (104 bytes on macOS).
         let d = PathBuf::from("/tmp").join(format!(
@@ -344,6 +357,19 @@ pub async fn show_status(
     Ok(())
 }
 
+/// Said for the sign-in kind when the runner has not read it: it reads it only to take other
+/// accounts' tasks (`[accept]` asks for some and workers are on), and only after it starts.
+pub const PLAN_KIND_NOT_READ: &str = "not read by this runner (it reads it only to take other accounts' tasks; `cosmea doctor` shows the sign-in)";
+
+/// The sign-in kind in `accepts` of a running runner's answer, as the status shows it.
+fn plan_kind_shown(accepts: &Value) -> String {
+    use crate::login::clean;
+    match accepts["planKind"].as_str() {
+        Some(k) => clean(k),
+        None => PLAN_KIND_NOT_READ.into(),
+    }
+}
+
 /// The text of `cosmea runner status` for a running runner's answer `v`.
 fn print_status(v: &Value) {
     use crate::login::clean;
@@ -374,7 +400,7 @@ fn print_status(v: &Value) {
     println!(
         "accepts:    {} (model sign-in kind: {})",
         w("takes"),
-        w("planKind")
+        plan_kind_shown(acc)
     );
     for n in acc["notTaken"].as_array().into_iter().flatten() {
         println!("            not taken: {}", clean(n.as_str().unwrap_or("")));
