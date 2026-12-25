@@ -95,7 +95,28 @@ The client, on each computer: put the `cosmea` program in a folder on your `PATH
 release file or built from source, then let `cosmea init` sign the computer in, write a first
 `runner.toml` and run `cosmea doctor`.
 
-From a release: in the latest release on the
+From a release, in one line (macOS or Linux, arm64 or x64; the same line updates it):
+
+    curl -fsSL https://raw.githubusercontent.com/bluelang1/cosmea/main/install.sh | sh
+
+[install.sh](install.sh) installs the newest release, pre-releases included, as
+`~/.local/bin/cosmea`: it downloads the file for your system and CPU and `SHA256SUMS` over https,
+checks the file against its line there, writes it under a new name in that folder and moves it
+over `cosmea`, then runs `cosmea --version`. `COSMEA_VERSION` picks a release (`0.1.1` or
+`v0.1.1`) and `COSMEA_INSTALL_DIR` another folder (an absolute path); set them for `sh`, as in
+`... | COSMEA_VERSION=0.1.1 sh`. It never uses sudo, does not change your shell's startup files
+(it prints the line to add when the folder is not on your `PATH`), and as root it refuses unless
+`COSMEA_INSTALL_DIR` is set. It looks the newest release up through GitHub's API without a
+token; when GitHub limits those requests, it asks you to set `COSMEA_VERSION`. The checksum shows
+that the download is complete and undamaged; `SHA256SUMS` comes from the same release as the
+file, so it does not protect against a release that was tampered with. You can read the script
+before running it: download it, read it, then run it:
+
+    curl -fsSLO https://raw.githubusercontent.com/bluelang1/cosmea/main/install.sh
+    less install.sh
+    sh install.sh
+
+Or do the same by hand: in the newest release on the
 [Releases](https://github.com/bluelang1/cosmea/releases) page, pick the file for your system and
 CPU (`cosmea-darwin-arm64`: macOS on Apple silicon,
 `cosmea-darwin-x64`: macOS on Intel, `cosmea-linux-arm64` and `cosmea-linux-x64`: Linux, static

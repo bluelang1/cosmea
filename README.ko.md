@@ -94,7 +94,26 @@ TOML 파일(`[[oidc]]`, `BARYCENTER_CONFIG`)이 필요한데, 이 compose 파일
 폴더에 넣은 다음, `cosmea init`으로 컴퓨터를 로그인시키고, 첫 `runner.toml`을 쓰고, `cosmea doctor`를
 실행합니다.
 
-릴리스 파일로 설치: [Releases](https://github.com/bluelang1/cosmea/releases) 페이지의 최신 릴리스에서
+릴리스 파일로 설치, 한 줄로(macOS 또는 Linux, arm64 또는 x64. 업데이트도 같은 줄입니다):
+
+    curl -fsSL https://raw.githubusercontent.com/bluelang1/cosmea/main/install.sh | sh
+
+[install.sh](install.sh)는 프리릴리스를 포함한 가장 새 릴리스를 `~/.local/bin/cosmea`로 설치합니다.
+시스템과 CPU에 맞는 파일과 `SHA256SUMS`를 https로 내려받고, 파일을 거기 있는 자기 줄과 대조하고,
+그 폴더에 새 이름으로 쓴 다음 `cosmea` 위로 옮기고, `cosmea --version`을 실행합니다.
+`COSMEA_VERSION`은 릴리스를(`0.1.1` 또는 `v0.1.1`), `COSMEA_INSTALL_DIR`은 다른 폴더(절대 경로)를
+고릅니다. `... | COSMEA_VERSION=0.1.1 sh`처럼 `sh`에 지정하세요. sudo를 쓰지 않고, 셸 시작 파일을
+바꾸지 않으며(폴더가 `PATH`에 없으면 추가할 줄을 출력합니다), root로 실행하면 `COSMEA_INSTALL_DIR`이
+지정된 경우에만 진행합니다. 가장 새 릴리스는 토큰 없이 GitHub API로 찾습니다. GitHub가 요청을
+제한하면 `COSMEA_VERSION`을 지정하라고 안내합니다. 체크섬은 내려받은 파일이 끝까지 손상 없이
+받아졌음을 보여 줍니다. `SHA256SUMS`는 파일과 같은 릴리스에서 오므로, 변조된 릴리스는 막지
+못합니다. 실행하기 전에 스크립트를 읽어 볼 수 있습니다. 내려받고, 읽고, 실행하세요:
+
+    curl -fsSLO https://raw.githubusercontent.com/bluelang1/cosmea/main/install.sh
+    less install.sh
+    sh install.sh
+
+또는 같은 일을 직접 하려면: [Releases](https://github.com/bluelang1/cosmea/releases) 페이지의 가장 새 릴리스에서
 시스템과 CPU에 맞는 파일을 고릅니다(`cosmea-darwin-arm64`: Apple silicon macOS,
 `cosmea-darwin-x64`: Intel macOS, `cosmea-linux-arm64`와 `cosmea-linux-x64`: Linux, 정적 링크
 프로그램). 그 파일과 `SHA256SUMS`를 한 폴더에 내려받고 그 폴더에서 검사합니다. 내 파일의 줄에
