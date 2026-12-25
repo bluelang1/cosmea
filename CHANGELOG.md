@@ -10,6 +10,12 @@ commands, settings, the API and the database schema may change between versions.
 
 - **Install script.** `install.sh` installs or updates the client from a release (macOS, Linux).
 
+### Security
+
+- **Actions pinned by commit.** Every action the workflows use is named by a full commit, with
+  its version in a comment, instead of a tag or a branch that could be moved to other code. A
+  test fails on any action named otherwise.
+
 ## 0.1.1 - 2026-12-26
 
 The first public pre-release. 0.1.0 was tagged but never published. The `cosmea` client (macOS on Apple silicon and Intel, Linux on

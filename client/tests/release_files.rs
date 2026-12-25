@@ -461,21 +461,25 @@ const CI_PERMISSIONS: [&str; 2] = [
 
 /// Every action and called workflow of `ci.yml`, by job, in the order of the file.
 const CI_USES: [&str; 14] = [
-    "secrets: actions/checkout@v5",
-    "secrets: gitleaks/gitleaks-action@v2",
-    "rust: actions/checkout@v5",
-    "rust: dtolnay/rust-toolchain@1.99.1",
-    "rust: Swatinem/rust-cache@v2",
-    "docker: actions/checkout@v5",
-    "docker: docker/setup-buildx-action@v3",
-    "docker: docker/build-push-action@v6",
-    "worker-image: actions/checkout@v5",
-    "worker-image: docker/setup-buildx-action@v3",
-    "worker-image: docker/build-push-action@v6",
-    "worker-image: dtolnay/rust-toolchain@1.99.1",
-    "worker-image: Swatinem/rust-cache@v2",
+    "secrets: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "secrets: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7",
+    "rust: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "rust: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31",
+    "rust: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+    "docker: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "docker: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f",
+    "docker: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8",
+    "worker-image: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "worker-image: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f",
+    "worker-image: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8",
+    "worker-image: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31",
+    "worker-image: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
     "release-files: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
 ];
+
+/// The action that installs Rust, by a commit on its master branch: there it installs only the
+/// version given as `toolchain`, which is the one of `rust-toolchain.toml`.
+const RUST_TOOLCHAIN: &str = "dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31";
 
 /// The words of `NEVER` that `ci.yml` has a use for: its own build cache, and images that are
 /// built and not pushed (`push: true` is still refused).
@@ -1312,6 +1316,61 @@ fn ci_uses(text: &str) -> Vec<String> {
     )
 }
 
+/// Every action of every workflow, a called local workflow aside, is `owner/repo@` and a
+/// 40-character commit, written as one plain `uses:`. A tag or a branch can be moved to other
+/// code by whoever holds the action's repository; a commit cannot.
+fn pinned_problems(name: &str, text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    for entry in entries(text) {
+        if !entry.line.contains("uses") || entry.value.starts_with("./") {
+            continue;
+        }
+        let (action, commit) = entry.value.split_once('@').unwrap_or_default();
+        let pinned =
+            commit.len() == 40 && commit.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
+        if entry.key != "uses" || action.split('/').count() < 2 || !pinned {
+            problems.push(format!(
+                "{name}: not a plain `uses: owner/repo@<40-character commit>`: {}",
+                entry.line
+            ));
+        }
+    }
+    problems
+}
+
+/// The Rust action, by its master commit, is told the version of `rust-toolchain.toml` each
+/// time: without `toolchain:` it stops with an error.
+fn ci_toolchain(text: &str) -> Vec<String> {
+    let channel = read("rust-toolchain.toml")
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("channel = ")
+                .map(|v| v.trim_matches('"').to_string())
+        })
+        .unwrap_or_default();
+    let all = entries(text);
+    let mut problems = Vec::new();
+    let mut found = 0;
+    for (at, entry) in all.iter().enumerate() {
+        if !entry.value.starts_with("dtolnay/rust-toolchain@") {
+            continue;
+        }
+        found += 1;
+        let with: Vec<&Entry> = all[at + 1..].iter().take_while(|e| !e.item).collect();
+        let toolchain = with.iter().find(|e| e.key == "toolchain");
+        if entry.value != RUST_TOOLCHAIN || toolchain.map(|e| e.value.as_str()) != Some(&channel) {
+            problems.push(format!(
+                "`uses: {RUST_TOOLCHAIN}` with `toolchain: {channel}` (rust-toolchain.toml): {}",
+                entry.line
+            ));
+        }
+    }
+    if found != 2 {
+        problems.push(format!("the Rust action {found} times in ci.yml, not 2"));
+    }
+    problems
+}
+
 fn ci_never(text: &str) -> Vec<String> {
     never_problems_but(text, &CI_MAY_NAME)
         .into_iter()
@@ -1787,6 +1846,52 @@ fn ci_has_only_the_listed_jobs_permissions_and_actions() {
     none(ci_jobs(&read(CI)));
     none(ci_permissions(&read(CI)));
     none(ci_uses(&read(CI)));
+}
+
+#[test]
+fn every_action_of_every_workflow_is_pinned_by_commit() {
+    let mut problems = Vec::new();
+    for name in WORKFLOWS {
+        problems.extend(pinned_problems(
+            name,
+            &read(&format!(".github/workflows/{name}")),
+        ));
+    }
+    none(problems);
+}
+
+#[test]
+fn ci_installs_the_workspace_rust_by_a_pinned_action() {
+    none(ci_toolchain(&read(CI)));
+}
+
+#[test]
+fn the_pinning_check_refuses_tags_branches_and_short_commits() {
+    for line in [
+        "      - uses: actions/checkout@v5\n",
+        "      - uses: dtolnay/rust-toolchain@1.99.1\n",
+        "      - uses: Swatinem/rust-cache@master\n",
+        "      - uses: actions/checkout@3d3c42e\n",
+        "      - uses: actions/checkout@3D3C42E5AAC5BA805825DA76410C181273BA90B1\n",
+        "      - uses: actions/checkout\n",
+        "      - { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 }\n",
+        "      - uses: docker://alpine:3\n",
+    ] {
+        assert!(!pinned_problems("t", line).is_empty(), "{line}");
+    }
+    for line in [
+        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1\n",
+        "    uses: ./.github/workflows/build-release.yml\n",
+    ] {
+        assert!(pinned_problems("t", line).is_empty(), "{line}");
+    }
+    let unpinned = read(CI).replace(
+        "rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+        "rust-cache@v2",
+    );
+    assert!(!pinned_problems("ci.yml", &unpinned).is_empty());
+    let no_input = read(CI).replace("toolchain: 1.99.1", "");
+    assert!(!ci_toolchain(&no_input).is_empty());
 }
 
 #[test]
@@ -2414,11 +2519,22 @@ fn the_checkers_bite_on_ci() {
                 step,
                 "      - { \"uses\": other/action@v1 }\n      - name: x\n",
             ),
-            (ci_uses, "Swatinem/rust-cache@v2", "Swatinem/rust-cache@main"),
             (
+                ci_uses,
+                "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+                "Swatinem/rust-cache@v2",
+            ),
+            (ci_toolchain, "toolchain: 1.99.1", "toolchain: stable"),
+            (
+                ci_toolchain,
+                RUST_TOOLCHAIN,
+                "dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c",
+            ),
+            (
+                // The compare job's checkout; the jobs before it use the same commit.
                 ci_compare,
-                CHECKOUT,
-                "actions/checkout@0000000000000000000000000000000000000000",
+                "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1\n        with:\n          # The whole history: the comparison",
+                "actions/checkout@0000000000000000000000000000000000000000  # v7.0.1\n        with:\n          # The whole history: the comparison",
             ),
             // Publishing from a job that is there.
             (ci_never, "          push: false\n", "          push: true\n"),
