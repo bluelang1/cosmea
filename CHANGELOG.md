@@ -6,6 +6,10 @@ commands, settings, the API and the database schema may change between versions.
 
 ## Unreleased
 
+### Added
+
+- **Install script.** `install.sh` installs or updates the client from a release (macOS, Linux).
+
 ## 0.1.1 - 2026-12-26
 
 The first public pre-release. 0.1.0 was tagged but never published. The `cosmea` client (macOS on Apple silicon and Intel, Linux on

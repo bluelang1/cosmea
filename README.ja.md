@@ -99,7 +99,27 @@ compose" を参照):
 ビルドして `PATH` 上のフォルダーに置き、`cosmea init` でコンピューターをサインインさせ、最初の
 `runner.toml` を書き、`cosmea doctor` を実行します。
 
-リリースファイルから: [Releases](https://github.com/bluelang1/cosmea/releases) ページの最新リリース
+リリースファイルから、1 行で(macOS または Linux、arm64 または x64。更新も同じ行です):
+
+    curl -fsSL https://raw.githubusercontent.com/bluelang1/cosmea/main/install.sh | sh
+
+[install.sh](install.sh) は、プレリリースを含む最新のリリースを `~/.local/bin/cosmea` として
+インストールします。システムと CPU に合うファイルと `SHA256SUMS` を https でダウンロードし、
+ファイルをその中の自分の行と照合し、そのフォルダーに新しい名前で書いてから `cosmea` の上に移動し、
+`cosmea --version` を実行します。`COSMEA_VERSION` でリリースを(`0.1.1` または `v0.1.1`)、
+`COSMEA_INSTALL_DIR` で別のフォルダー(絶対パス)を選べます。`... | COSMEA_VERSION=0.1.1 sh` のように
+`sh` に指定してください。sudo は使わず、シェルの起動ファイルも変更しません(フォルダーが `PATH` に
+ない場合は追加する行を表示します)。root で実行した場合は `COSMEA_INSTALL_DIR` が指定されているときだけ
+進みます。最新のリリースはトークンなしで GitHub の API から調べます。GitHub がリクエストを制限した
+場合は、`COSMEA_VERSION` を指定するよう案内します。チェックサムは、ダウンロードが最後まで壊れずに
+届いたことを示します。`SHA256SUMS` はファイルと同じリリースから来るため、改ざんされたリリースは
+防げません。実行する前にスクリプトを読むことができます。ダウンロードし、読んでから実行してください:
+
+    curl -fsSLO https://raw.githubusercontent.com/bluelang1/cosmea/main/install.sh
+    less install.sh
+    sh install.sh
+
+または同じことを手作業で: [Releases](https://github.com/bluelang1/cosmea/releases) ページの最新リリース
 で、システムと CPU に合うファイルを選びます(`cosmea-darwin-arm64`: Apple silicon の macOS、
 `cosmea-darwin-x64`: Intel の macOS、`cosmea-linux-arm64` と `cosmea-linux-x64`: Linux、静的
 リンクのプログラム)。そのファイルと `SHA256SUMS` を同じフォルダーにダウンロードし、そのフォルダーで
