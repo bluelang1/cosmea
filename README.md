@@ -137,8 +137,9 @@ extension. Each one only starts `cosmea mcp` and gives the product the skill in
 [`skill/`](skill/README.md); the `cosmea` program is not included and must be installed on
 `PATH` as above. The Releases page also has the wrappers and the skill as archives
 (`cosmea-claude-plugin.tar.gz`, `cosmea-codex-plugin.tar.gz`, `cosmea-gemini-plugin.tar.gz`,
-`cosmea-skill.tar.gz`). Installing any of the three wrappers into the real product is **not yet
-tested**: CI runs `claude plugin validate --strict` on the Claude Code plugin, and the tests run
+`cosmea-skill.tar.gz`). The Claude Code plugin was installed into the real product by hand, from a
+local checkout through `cosmea init` on macOS, and used to post, review and approve tasks; the
+Codex and Gemini CLI wrappers are **not yet tried with the real products**. Automated checks: CI runs `claude plugin validate --strict` on the Claude Code plugin, and the tests run
 the commands `cosmea init` issues against stand-in programs only (which commands, per product:
 [plugins/README.md](plugins/README.md)).
 

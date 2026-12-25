@@ -141,8 +141,10 @@ macOS で既存の `cosmea` を `cp` でその場で上書きしたところ、�
 製品に渡すだけです。`cosmea` プログラムは含まれていないので、上記のとおりインストールして `PATH` に
 置く必要があります。Releases ページには、ラッパーとスキルのアーカイブもあります
 (`cosmea-claude-plugin.tar.gz`、`cosmea-codex-plugin.tar.gz`、`cosmea-gemini-plugin.tar.gz`、
-`cosmea-skill.tar.gz`)。3 つのラッパーのいずれも、実際の製品へのインストールは**まだテストされて
-いません**。CI は Claude Code プラグインに `claude plugin validate --strict` を実行し、テストは
+`cosmea-skill.tar.gz`)。Claude Code プラグインは、macOS でローカルの
+チェックアウトから `cosmea init` を使って実際の製品に手作業でインストールし、タスクの投稿、
+レビュー、承認に使用して確認しました。Codex と Gemini CLI のラッパーは、**実際の製品ではまだ
+試していません**。自動チェック: CI は Claude Code プラグインに `claude plugin validate --strict` を実行し、テストは
 `cosmea init` が実行するコマンドを代役のプログラムに対してだけ実行します(製品ごとのコマンド:
 [plugins/README.md](plugins/README.md)(英語))。
 

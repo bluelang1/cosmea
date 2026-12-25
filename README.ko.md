@@ -134,8 +134,10 @@ service").
 있습니다. 각각은 `cosmea mcp`를 시작하고 [`skill/`](skill/README.md)(영어)의 스킬을 제품에 줄
 뿐입니다. `cosmea` 프로그램은 들어 있지 않으므로 위와 같이 설치해 `PATH`에 두어야 합니다.
 Releases 페이지에는 래퍼와 스킬의 압축 파일도 있습니다(`cosmea-claude-plugin.tar.gz`,
-`cosmea-codex-plugin.tar.gz`, `cosmea-gemini-plugin.tar.gz`, `cosmea-skill.tar.gz`). 세 래퍼 중
-어느 것도 실제 제품에 설치하는 것은 **아직 테스트되지 않았습니다**. CI는 Claude Code 플러그인에
+`cosmea-codex-plugin.tar.gz`, `cosmea-gemini-plugin.tar.gz`, `cosmea-skill.tar.gz`). Claude Code
+플러그인은 macOS에서 로컬 체크아웃으로부터 `cosmea init`을 통해 실제 제품에 직접 설치해, 작업을
+올리고 검토하고 승인하는 데 사용해 보았습니다. Codex와 Gemini CLI 래퍼는 **실제 제품으로는 아직
+시도하지 않았습니다**. 자동 검사: CI는 Claude Code 플러그인에
 `claude plugin validate --strict`를 실행하고, 테스트는 `cosmea init`이 실행하는 명령을 대역
 프로그램에만 실행합니다(제품별로 어떤 명령인지: [plugins/README.md](plugins/README.md)(영어)).
 
