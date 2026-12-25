@@ -193,7 +193,8 @@ enum RunnerCommand {
         #[command(subcommand)]
         command: ServiceCommand,
     },
-    /// Show what the running runner is doing.
+    /// Show what the running runner is doing. With `--task`, where that task's work is on this
+    /// computer instead.
     Status {
         #[arg(long)]
         server: Option<String>,
@@ -202,6 +203,11 @@ enum RunnerCommand {
         /// Print the runner's status answer as one JSON object (camelCase keys; see README).
         #[arg(long)]
         json: bool,
+        /// A task as `<team>#<n>`: print only its repository, that repository's local path
+        /// from the settings' `[[repositories]]`, and the result's branch and commit. Reads the
+        /// settings file and the task from the board; needs no running runner.
+        #[arg(long, value_name = "TEAM#N")]
+        task: Option<String>,
     },
     /// Ask the running runner to stop.
     Stop {
@@ -579,6 +585,13 @@ mod runner_cli {
                 server,
                 config,
                 json,
+                task: Some(task),
+            } => task_path(&store, server, config, &task, json).await,
+            RunnerCommand::Status {
+                server,
+                config,
+                json,
+                task: None,
             } => status(&store, server, config, json, false).await,
             RunnerCommand::Stop { server, config } => {
                 let s = Settings::load(&settings_path(&store, config)).ok();
@@ -603,6 +616,36 @@ mod runner_cli {
         let s = Settings::load(&settings_path(store, config)).ok();
         let server = server_of(store, server, s.as_ref())?;
         control::show_status(&store.dir, &server, json, with_version).await
+    }
+
+    /// `cosmea runner status --task <team>#<n>`: the settings must be readable (they are where
+    /// the path comes from); the task is read from the board with this computer's sign-in.
+    async fn task_path(
+        store: &Store,
+        server: Option<String>,
+        config: Option<PathBuf>,
+        task: &str,
+        json: bool,
+    ) -> Result<(), String> {
+        use cosmea::runner::task_path;
+        // A bad task is said before anything is read.
+        task_path::parse_task(task)?;
+        let path = settings_path(store, config);
+        let s = Settings::load(&path)?;
+        let wanted = match server {
+            Some(s) => Some(cosmea::server::origin(&s)?),
+            None => s.server.clone(),
+        };
+        let (server, entry) = store.pick(wanted.as_deref())?;
+        let found = task_path::lookup(&server, &entry.token, task, &s.repositories, &path).await?;
+        if json {
+            println!("{}", found.json());
+        } else {
+            for l in found.lines() {
+                println!("{l}");
+            }
+        }
+        Ok(())
     }
 }
 
