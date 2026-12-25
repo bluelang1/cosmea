@@ -31,6 +31,12 @@ The Cosmea client, one program for macOS and Linux:
 | `cosmea worker-mcp` | Hidden: the per-worker MCP server the agent program starts (stdio). Needs the one-time worker key the runner gives the worker; holds no token |
 | `cosmea version` | The version |
 
+`--help` (and `cosmea help`) is shown in Korean or Japanese when `COSMEA_LANG` is `ko` or `ja`,
+or, without `COSMEA_LANG`, when the locale says so: the first of `LC_ALL`, `LC_MESSAGES` and
+`LANG` that is set, like `ko_KR.UTF-8` or `ja_JP.UTF-8`. `COSMEA_LANG=en` keeps it English.
+Only the help text is translated; everything else the program prints (errors, prompts, logs,
+`doctor` and `status`) is English.
+
 `--server` is the server's address only, like `https://board.example.com`. It must be https;
 plain http is accepted only to this computer (`localhost`, `127.0.0.1`, `::1`). With one server
 stored, `whoami` and `logout` need no `--server`.

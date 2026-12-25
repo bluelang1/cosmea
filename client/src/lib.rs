@@ -17,6 +17,7 @@ pub mod api;
 pub mod credentials;
 #[cfg(unix)]
 pub mod doctor;
+pub mod help_i18n;
 #[cfg(unix)]
 pub mod init;
 pub mod login;
