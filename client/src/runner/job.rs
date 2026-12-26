@@ -965,7 +965,22 @@ pub fn repository_filters(repo: &Path, base: &str) -> Result<Vec<String>, String
         deadline,
     )?;
     let attributes = Path::new(common.trim_end_matches('\n')).join("info/attributes");
-    served_state(&attributes)?;
+    // Read once, here, without following anything that could block: the bytes are used below,
+    // so nothing swapped in at this path later is opened.
+    let attributes_text = match served_state(&attributes)? {
+        FileState::Content(t) => t,
+        FileState::Link(_, behind) => match *behind {
+            FileState::Content(t) => t,
+            FileState::TooLarge { .. } => {
+                return Err(format!("{} is too large to read", attributes.display()))
+            }
+            _ => Vec::new(),
+        },
+        FileState::TooLarge { .. } => {
+            return Err(format!("{} is too large to read", attributes.display()))
+        }
+        _ => Vec::new(),
+    };
     let configured = filter_names(repo, deadline)?;
     if configured.is_empty() {
         return Ok(Vec::new());
@@ -990,9 +1005,7 @@ pub fn repository_filters(repo: &Path, base: &str) -> Result<Vec<String>, String
         )?;
         filters_in(text.as_bytes(), &mut asked);
     }
-    if let Ok(t) = std::fs::read(&attributes) {
-        filters_in(&t, &mut asked);
-    }
+    filters_in(&attributes_text, &mut asked);
     Ok(asked
         .into_iter()
         .filter(|a| configured.iter().any(|c| c.eq_ignore_ascii_case(a)))
@@ -1131,7 +1144,8 @@ fn served_state(p: &Path) -> Result<FileState, String> {
 }
 
 fn is_ref_link(s: &FileState) -> bool {
-    matches!(s, FileState::Link(to, _) if to.starts_with("refs"))
+    matches!(s, FileState::Link(to, _) if to.starts_with("refs/heads")
+        && to.components().all(|c| matches!(c, std::path::Component::Normal(_))))
 }
 
 fn os_error(e: Option<i32>) -> String {

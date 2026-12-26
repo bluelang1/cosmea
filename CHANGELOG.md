@@ -23,7 +23,8 @@ commands, settings, the API and the database schema may change between versions.
   waits for a person (not with `scans = false`).
 - **Special files in a repository's git folder.** A repository whose git configuration,
   attributes file or worktree files are a FIFO, a broken link or unreadable is not worked on:
-  the runner says which file, and starts no worker there until it is a regular file or gone.
+  the runner starts no worker there until it is a regular file or gone, and its log names the
+  file (for the configuration file itself, the log shows only that git did not answer).
 
 ## 0.1.3 - 2026-12-26
 
