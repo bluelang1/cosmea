@@ -51,9 +51,31 @@ pub struct TaskPath {
     pub path: PathBuf,
     /// Whether `path` holds `.git` now.
     pub available: bool,
-    /// From the task's result, when it has one.
+    /// From the task's result, when it has one and it is plain ([`plain_branch`],
+    /// [`plain_commit`]).
     pub branch: Option<String>,
     pub commit: Option<String>,
+    /// `"branch"` and/or `"commit"`, in that order: named by the result but not plain, so not
+    /// handed on (someone may put them on a git command line).
+    pub withheld: Vec<&'static str>,
+}
+
+/// A branch name that is safe to hand to git as one argument: 1 to 200 bytes of ASCII letters,
+/// digits, `.`, `_`, `/`, `-`; not starting with `-`, `/` or `.`; not ending with `/` or `.`;
+/// no `..` and no `//`.
+pub fn plain_branch(s: &str) -> bool {
+    (1..=200).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
+        && !s.starts_with(['-', '/', '.'])
+        && !s.ends_with(['/', '.'])
+        && !s.contains("..")
+        && !s.contains("//")
+}
+
+/// A commit id: 7 to 64 ASCII hex digits.
+pub fn plain_commit(s: &str) -> bool {
+    (7..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// The `[[repositories]]` entry of this computer that `task` (a board answer, `{ task: … }` or
@@ -104,13 +126,27 @@ pub fn find(
             .map(clean)
             .filter(|v| !v.trim().is_empty())
     };
+    // The raw value is judged: one that needed cleaning is not plain.
+    let mut withheld = Vec::new();
+    let mut plain = |k: &'static str, ok: fn(&str) -> bool| {
+        let v = field(k)?;
+        if result[k].as_str().is_some_and(ok) {
+            Some(v)
+        } else {
+            withheld.push(k);
+            None
+        }
+    };
+    let branch = plain("branch", plain_branch);
+    let commit = plain("commit", plain_commit);
     Ok(TaskPath {
         task: task_ref.to_string(),
         repository,
         path: repo.path.clone(),
         available: repo.available,
-        branch: field("branch"),
-        commit: field("commit"),
+        branch,
+        commit,
+        withheld,
     })
 }
 
@@ -130,32 +166,47 @@ impl TaskPath {
                 }
             ),
         ];
+        let held = |k: &str| self.withheld.contains(&k);
         match (&self.branch, &self.commit) {
-            (None, None) => {
+            (None, None) if self.withheld.is_empty() => {
                 out.push("branch: none yet (the task has no result with a branch)".into())
             }
             (b, c) => {
                 if let Some(b) = b {
                     out.push(format!("branch: {b}"));
+                } else if held("branch") {
+                    out.push(
+                        "branch: not shown (the result names one that is not a plain branch name)"
+                            .into(),
+                    );
                 }
                 if let Some(c) = c {
                     out.push(format!("commit: {c}"));
+                } else if held("commit") {
+                    out.push(
+                        "commit: not shown (the result names one that is not a commit id)".into(),
+                    );
                 }
             }
         }
         out
     }
 
-    /// The `--json` object: camelCase keys, null when unknown.
+    /// The `--json` object: camelCase keys, null when unknown; `withheld` only when the result
+    /// names a branch or commit that is not plain.
     pub fn json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "task": self.task,
             "repository": self.repository,
             "path": clean(&self.path.to_string_lossy()),
             "available": self.available,
             "branch": self.branch,
             "commit": self.commit,
-        })
+        });
+        if !self.withheld.is_empty() {
+            v["withheld"] = json!(self.withheld);
+        }
+        v
     }
 }
 
@@ -345,14 +396,100 @@ mod tests {
 
     #[test]
     fn board_text_is_cleaned_before_it_is_printed() {
+        // A branch or commit that needed cleaning is not plain: withheld, not printed cleaned.
         let p = of(json!({ "task": { "repository": "app",
             "result": { "branch": "agent/x\u{1b}[2J", "commit": "ab\ncd" } } }))
         .unwrap();
         let text = p.lines().join("\n");
-        assert!(!text.contains('\u{1b}'), "{text}");
+        // Nothing of the values reaches the text, cleaned or not.
         assert!(
-            text.contains("branch: agent/x[2J") && text.contains("commit: abcd"),
+            !text.contains('\u{1b}') && !text.contains("[2J") && !text.contains("abcd"),
             "{text}"
         );
+        assert_eq!(
+            p.lines()[3..],
+            [
+                "branch: not shown (the result names one that is not a plain branch name)",
+                "commit: not shown (the result names one that is not a commit id)",
+            ]
+        );
+        assert_eq!((&p.branch, &p.commit), (&None, &None));
+        assert_eq!(p.json()["withheld"], json!(["branch", "commit"]));
+        assert_eq!(p.json()["branch"], Value::Null);
+        assert!(!p.json().to_string().contains("2J"));
+    }
+
+    #[test]
+    fn one_withheld_value_leaves_the_other_and_the_usual_answer_has_no_withheld_key() {
+        let p = of(json!({ "task": { "repository": "app",
+            "result": { "branch": "--output=/tmp/x", "commit": "0123abcd" } } }))
+        .unwrap();
+        assert_eq!(
+            p.lines()[3..],
+            [
+                "branch: not shown (the result names one that is not a plain branch name)",
+                "commit: 0123abcd",
+            ]
+        );
+        assert_eq!(
+            p.json(),
+            json!({ "task": "core#12", "repository": "app", "path": "/src/app", "available": true,
+                    "branch": null, "commit": "0123abcd", "withheld": ["branch"] })
+        );
+        let p = of(json!({ "task": { "repository": "app",
+            "result": { "branch": "main", "commit": "--all" } } }))
+        .unwrap();
+        assert_eq!(
+            p.lines()[3..],
+            [
+                "branch: main",
+                "commit: not shown (the result names one that is not a commit id)",
+            ]
+        );
+        assert_eq!(p.json()["withheld"], json!(["commit"]));
+        // Plain values: no `withheld` key at all.
+        let p = of(json!({ "task": { "repository": "app",
+            "result": { "branch": "main", "commit": "0123abcd" } } }))
+        .unwrap();
+        assert!(p.withheld.is_empty());
+        assert!(p.json().get("withheld").is_none(), "{}", p.json());
+    }
+
+    #[test]
+    fn a_plain_branch_is_a_safe_git_argument() {
+        for ok in ["agent/core-12-0a1b2c3d", "main", "feature/x_1.2"] {
+            assert!(plain_branch(ok), "{ok}");
+        }
+        let long = "a".repeat(201);
+        assert!(plain_branch(&long[..200]));
+        for bad in [
+            "",
+            "--output=/tmp/x",
+            "-x",
+            "agent/../main",
+            "a//b",
+            "/abs",
+            ".hidden",
+            "x/",
+            "x.",
+            "a b",
+            "a\u{7}b",
+            "caf\u{e9}",
+            long.as_str(),
+        ] {
+            assert!(!plain_branch(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_plain_commit_is_7_to_64_hex_digits() {
+        let hex = "0123456789abcdef".repeat(4);
+        for ok in [&hex[..7], &hex[..64], "ABCDEF0"] {
+            assert!(plain_commit(ok), "{ok}");
+        }
+        let long = format!("{hex}0");
+        for bad in [&hex[..6], long.as_str(), "0123abcg", "--all", ""] {
+            assert!(!plain_commit(bad), "{bad:?}");
+        }
     }
 }

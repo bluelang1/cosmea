@@ -580,9 +580,10 @@ async fn task_checkout_gives_the_folder_branch_and_commit_and_nothing_else() {
     )
     .await;
     assert_eq!(err, "");
+    // A branch with a control character is not plain: withheld, nothing of it shown.
     let want = json!({ "task": format!("{TEAM}#3"), "repository": "example-repo",
         "path": repo.to_string_lossy(), "available": true,
-        "branch": "agent/x[2J", "commit": "0123abcd" });
+        "branch": null, "commit": "0123abcd", "withheld": ["branch"] });
     for l in &lines {
         let a: Value = serde_json::from_str(l).unwrap();
         assert_ne!(a["result"]["isError"], true, "{a}");
@@ -597,6 +598,7 @@ async fn task_checkout_gives_the_folder_branch_and_commit_and_nothing_else() {
             "teams",
             "MARKERTOKEN",
             "\\u001b",
+            "[2J",
         ] {
             assert!(!l.contains(never), "{never}: {l}");
         }
@@ -617,6 +619,37 @@ async fn task_checkout_gives_the_folder_branch_and_commit_and_nothing_else() {
         );
         assert!(!s.raw.contains("OTHERREPO") && !s.raw.contains("example-repo"));
     }
+}
+
+#[tokio::test]
+async fn task_checkout_withholds_a_branch_git_would_read_as_an_option() {
+    let call3 = call(1, "task_checkout", json!({ "team": TEAM, "seq": 3 }));
+    let answer = |branch: &str| {
+        json!({ "seq": 3, "repository": "example-repo",
+                "result": { "branch": branch, "commit": "0123abcd" } })
+    };
+    // A plain branch: given, and no `withheld` key.
+    let f = fake(task_board(200, answer("agent/core-3-0a1b2c3d"))).await;
+    let d = Dir::signed_in(&f.origin, MARKER);
+    runner_settings(&d);
+    let (a, _) = send(d.options(), std::slice::from_ref(&call3)).await;
+    let got = &a[0]["result"]["structuredContent"];
+    assert_eq!(got["branch"], "agent/core-3-0a1b2c3d", "{got}");
+    assert!(got.get("withheld").is_none(), "{got}");
+
+    // One git would read as an option: null, said in `withheld`, and never shown.
+    let f = fake(task_board(200, answer("--output=/tmp/x"))).await;
+    let d = Dir::signed_in(&f.origin, MARKER);
+    runner_settings(&d);
+    let (a, err) = send(d.options(), std::slice::from_ref(&call3)).await;
+    assert_eq!(err, "");
+    let r = &a[0]["result"];
+    assert_ne!(r["isError"], true, "{r}");
+    let got = &r["structuredContent"];
+    assert_eq!(got["branch"], Value::Null, "{got}");
+    assert_eq!(got["commit"], "0123abcd", "{got}");
+    assert_eq!(got["withheld"], json!(["branch"]), "{got}");
+    assert!(!a[0].to_string().contains("--output"), "{}", a[0]);
 }
 
 #[tokio::test]
