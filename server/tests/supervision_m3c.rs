@@ -1314,6 +1314,43 @@ async fn the_holder_claiming_the_task_ends_its_supervision() {
     assert_eq!(r.status, 200, "{}", r.body);
 }
 
+/// A lease the issuer's runner took on the plain API (off the lead channel) while another
+/// account did the work never becomes a lease on the issuer's own work: the claim that makes
+/// the issuer's account the owner (claim-next here) ends it, so it blocks no other lead.
+#[tokio::test]
+async fn an_off_channel_lease_ends_when_the_holder_claims_the_task_next() {
+    let Some(url) = pg_url() else { return };
+    let t = setup_open(&url, "bc_m3c", "").await;
+    let f = four(&t).await;
+    let (app, ta, tb, tc) = (&t.app, &f.alice.1, &f.bob.1, &f.carol.1);
+    let tm = "self";
+    let n = add(app, ta, tm, json!({ "title": "x", "decider": "any_lead" })).await;
+    let e = claim(app, tb, tm, n).await;
+    // Bob does the work: alice's runner token on /v1 may supervise it.
+    take(app, ta, tm, n).await;
+    let r = op(app, tb, tm, n, "release", json!({ "leaseEpoch": e })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(!show(app, ta, tm, n, false).await["task"]["supervisor"].is_null());
+    let r = call(
+        app,
+        ta,
+        "POST",
+        &format!("/v1/teams/{tm}/tasks/claim-next"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["task"]["seq"].as_i64(), Some(n), "{}", r.body);
+    assert!(r.json()["task"]["supervisor"].is_null(), "{}", r.body);
+    let rows = change_rows(&t.db, tm, n).await;
+    assert_eq!(released_reasons(&rows), vec!["holder_claimed"], "{rows:?}");
+    // Alice's runner, off the lead channel, cannot take it back on its own work...
+    let r = supervise(app, ta, tm, n, json!({ "action": "take" })).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    // ...and nothing blocks another lead.
+    take(app, tc, tm, n).await;
+}
+
 #[tokio::test]
 async fn the_fallback_covers_reopen_and_retry_but_never_cancel_edit_or_the_decider() {
     let Some(url) = pg_url() else { return };

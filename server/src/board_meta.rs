@@ -1512,9 +1512,15 @@ pub fn supervision_gate(
 pub fn holder_ineligible(t: &Target) -> bool {
     t.supervisor
         .as_ref()
-        // The holder took the lease through its own rights check, the channel included (an
-        // issuer's own-work lease is taken only on the lead channel): here only the task's
-        // facts can have changed.
+        // The holder took the lease through its own rights check, the channel included; here
+        // only the task's facts can have changed. The channel is not stored with the lease,
+        // and passing `true` is still exact: an account becomes the task's owner only by
+        // claiming it (the store sets an owner on no other write), and that claim ends the
+        // account's own lease in the same transaction (`holder_claimed` in [`after_write`]).
+        // So a live lease whose holder owns the task was taken, and renewed, while it owned
+        // the task: through [`Target::issuer_decides_own`], on the lead channel. A lease
+        // taken off that channel on another account's work never turns into an own-work
+        // lease. Should any other write ever set an owner, it must end the lease the same way.
         .is_some_and(|s| judge_review(t, s.account, "supervise", true).is_err())
 }
 
@@ -2850,7 +2856,8 @@ pub const MAX_ATTEMPT_ERROR: usize = 2000;
 /// Everything Barycenter records for one successful task write, in the same transaction:
 /// meta row, attempts, lifecycle times, gravity events. `v` is the store's answer (the claim's
 /// `attemptId` and `leaseEpoch` are added to it). `target` is the task as it was before the
-/// call (None for add and an untyped claim-next).
+/// call (None for add; never None for a claim, direct or claim-next: [`crate::board`] picks
+/// the task and loads it first, and refuses a claim it could not load).
 #[allow(clippy::too_many_arguments)]
 pub async fn after_write(
     db: &Db,
@@ -5269,6 +5276,53 @@ mod tests {
         assert!(judge_review(&t, me, "approve", false).is_err());
         let g = judge_review(&t, other, "approve", false).unwrap();
         assert!(g.fallback && !g.orphan && !g.self_decided);
+    }
+
+    #[test]
+    fn a_lease_holder_is_judged_on_the_tasks_facts_not_the_channel() {
+        let me = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let lease = |holder: Uuid| Supervisor {
+            account: holder,
+            name: "lead".into(),
+            until: Utc::now() + chrono::Duration::minutes(5),
+            epoch: 1,
+            fallback: false,
+            taken_at: None,
+        };
+        // No live lease: nothing to void.
+        assert!(!holder_ineligible(&in_review(me, other, Decider::AnyLead)));
+        // The issuer's own-work lease (only the lead channel takes and renews one) stays valid.
+        for decider in [Decider::Issuer, Decider::Lead(me), Decider::AnyLead] {
+            let t = Target {
+                supervisor: Some(lease(me)),
+                ..in_review(me, me, decider.clone())
+            };
+            assert!(!holder_ineligible(&t), "{decider:?}");
+        }
+        // The issuer's lease on another account's work (any channel may take that one) stays
+        // valid while that account owns the task.
+        let t = Target {
+            supervisor: Some(lease(me)),
+            ..in_review(me, other, Decider::AnyLead)
+        };
+        assert!(!holder_ineligible(&t));
+        // The holder is now the account doing the work and is not the issuer: void.
+        let t = Target {
+            supervisor: Some(lease(other)),
+            ..in_review(me, other, Decider::AnyLead)
+        };
+        assert!(holder_ineligible(&t));
+        // The issuer's own work, but the issuer is no longer its decider: void.
+        let t = Target {
+            supervisor: Some(lease(me)),
+            ..in_review(me, me, Decider::Lead(other))
+        };
+        assert!(holder_ineligible(&t));
+        // The rule cannot tell which channel took a lease: an off-channel lease on another
+        // account's work that turned into an own-work lease would count as valid. That state
+        // never exists, because the holder's claim ends its own lease (`holder_claimed`,
+        // pinned by the server's supervision tests).
     }
 
     #[test]
