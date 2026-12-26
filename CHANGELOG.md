@@ -6,6 +6,31 @@ commands, settings, the API and the database schema may change between versions.
 
 ## Unreleased
 
+### Added
+
+- **Where a task's repository is.** `cosmea mcp` has a `task_checkout` tool that tells a lead
+  where a task's repository is on this computer: its folder from this computer's runner
+  settings, whether that folder is a git checkout, and the result's branch and commit. It is
+  answered on this computer and never sent to the server.
+
+### Changed
+
+- **Unknown costs.** When a model has no price, the runner's messages name the model and the
+  `[prices."<model>"]` entry to add, instead of only "cost unknown".
+- **`cosmea doctor` and `[accept]`.** A new informational `accept` line says which other
+  accounts' tasks this computer would take with its `[accept]` settings.
+- **Person-only routes.** With browser sign-in configured, `POST /v1/me/runners`, rotating or
+  revoking another runner, and every `/v1/admin/…` route (reads included) need a person's
+  browser session. A token still rotates and revokes its own runner (`cosmea logout`).
+- **Korean and Japanese.** The Korean and Japanese READMEs and `--help` use one term per
+  meaning and clearer wording.
+
+### Security
+
+- **Runner tokens cannot manage credentials.** When browser sign-in is configured, a runner's
+  token can no longer add runners, rotate or revoke other runners, or use admin routes; it gets
+  403 `person_required` before anything is read or written.
+
 ## 0.1.2 - 2026-12-26
 
 ### Added

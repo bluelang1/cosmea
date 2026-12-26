@@ -190,6 +190,26 @@ Details and limits:
 [client/README.md, "Security model and limits"](client/README.md#security-model-and-limits).
 The software comes with no warranty; see [`LICENSE.md`](LICENSE.md).
 
+## Known limits
+
+- Teams group and route work; they are not an access boundary. Every account on a server sees
+  the same teams, so accounts on one server are not kept apart by team.
+- The daily budget counts the token use that runners report. The server computes the cost from
+  those reported numbers; it does not measure use on its own.
+- The macOS programs are not notarized by Apple. macOS quarantines a file downloaded with a
+  browser and can refuse to start it: remove the quarantine attribute
+  (`xattr -d com.apple.quarantine <file>`), install with `install.sh`, or build from source.
+- Unpacking a bundle is limited: a header of at most 64 KiB and 64 lines, at most 1000 commits
+  in a result, at most 200,000 entries and `checkout_max_mb` (1024 MiB by default) of files in
+  its tree. A bundle over a limit is refused.
+- The AI review of a returned result is one layer of checking, not a guarantee. A held result
+  always waits for a person's decision, whatever the review said.
+- When a token or browser session stops being valid, or an account is suspended or revoked, an
+  open event stream can run for up to 60 seconds before the server closes it.
+- When a result is landed, the marks, the allowed-paths check and the AI review look only at the
+  change from the base to the result's last commit. The commits in between land too; they are
+  checked only by the path rules and the secret scan.
+
 ## License, folders and links
 
 Source-available under FSL-1.1-ALv2; `plugins/` and `skill/` under the Apache License 2.0. See
