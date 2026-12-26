@@ -76,7 +76,7 @@ pub fn time(t: &DateTime<Utc>) -> String {
     format!(
         "<time datetime=\"{}\">{}</time>",
         esc(&crate::clock::rfc3339_us(t)),
-        esc(&t.format("%Y-%m-%d %H:%M UTC").to_string())
+        esc(&crate::clock::minute_utc(t))
     )
 }
 

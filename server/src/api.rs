@@ -448,9 +448,8 @@ async fn admin_suspend(
     p.require_admin()?;
     let uid = parse_uid(&uid)?;
     let req = body(req)?;
-    let until = DateTime::parse_from_rfc3339(req.until.trim())
-        .map_err(|_| ApiError::Invalid("`until` is an RFC 3339 time".into()))?
-        .with_timezone(&Utc);
+    let until = crate::clock::parse_rfc3339(req.until.trim())
+        .ok_or_else(|| ApiError::Invalid("`until` is an RFC 3339 time".into()))?;
     let reason = check_reason(&req.reason)?;
     let (mut tx, ctx) = begin(&st, &p).await?;
     let a = accounts::suspend(&st.db, &mut tx, &ctx, p.actor(), uid, until, &reason)

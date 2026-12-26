@@ -3692,7 +3692,7 @@ impl PermissionReport {
                         .into(),
                 );
             }
-            if DateTime::parse_from_rfc3339(&r.at).is_err() || r.at.len() > 40 {
+            if crate::clock::parse_rfc3339(&r.at).is_none() || r.at.len() > 40 {
                 return Err("permissions.refused.at: an RFC 3339 time".into());
             }
             board_text::check("permissions.refused.summary", &r.summary)?;

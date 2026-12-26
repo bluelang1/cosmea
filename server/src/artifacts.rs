@@ -988,8 +988,8 @@ fn row_json(r: &sqlx::postgres::PgRow) -> Result<Value, sqlx::Error> {
         "leaseEpoch": r.try_get::<Option<i64>, _>(3)?,
         "sha256": r.try_get::<String, _>(4)?,
         "size": r.try_get::<i64, _>(5)?,
-        "createdAt": created.to_rfc3339(),
-        "storedAt": stored.map(|s| s.to_rfc3339()),
+        "createdAt": crate::clock::rfc3339_auto(&created),
+        "storedAt": stored.map(|s| crate::clock::rfc3339_auto(&s)),
         "uploader": {
             "account": r.try_get::<Uuid, _>(8)?.to_string(),
             "nickname": r.try_get::<Option<String>, _>(9)?,

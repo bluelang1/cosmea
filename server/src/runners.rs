@@ -567,8 +567,8 @@ async fn list_runners(
                         .filter(|(_, until)| {
                             until
                                 .as_str()
-                                .and_then(|u| DateTime::parse_from_rfc3339(u).ok())
-                                .is_some_and(|u| u.with_timezone(&Utc) > ctx.now)
+                                .and_then(crate::clock::parse_rfc3339)
+                                .is_some_and(|u| u > ctx.now)
                         })
                         .map(|(k, v)| (k.clone(), v.clone()))
                         .collect()

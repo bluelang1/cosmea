@@ -1204,8 +1204,8 @@ fn board_refusal(me: &Signed, e: crate::board::BoardError) -> Response {
 /// An RFC 3339 time from a view as the page shows times.
 pub(crate) fn view_time(v: &serde_json::Value) -> String {
     v.as_str()
-        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| ui::time(&t.with_timezone(&chrono::Utc)))
+        .and_then(crate::clock::parse_rfc3339)
+        .map(|t| ui::time(&t))
         .unwrap_or_default()
 }
 

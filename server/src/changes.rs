@@ -35,7 +35,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 use board_store::pg::PgConnection;
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -95,7 +95,7 @@ impl Change {
     pub fn json(&self) -> Value {
         json!({
             "id": self.id,
-            "at": self.at.to_rfc3339_opts(SecondsFormat::Millis, true),
+            "at": crate::clock::rfc3339_ms(&self.at),
             "team": self.team,
             "kind": self.kind,
             "task": self.task,
