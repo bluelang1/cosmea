@@ -1,10 +1,10 @@
-//! Stage M4l C-R2 step 2: the issuer's runner runs a check of an executor's checkpoint in a
+//! The issuer's runner runs a check of an executor's checkpoint in a
 //! container ([`super::isolation::check_args`]) and posts its result.
 //!
 //! The relay claims a `requested` check, verifies the checkpoint bundle like a result
 //! ([`super::relay::checkpoint_tree_blocking`]), makes a throwaway folder of its plain files and
 //! hands the rest to [`drive`] on a task of its own (one check container at a time per runner).
-//! The folder is never mounted (piece D): its files go as a tar archive ([`write_tree_tar`])
+//! The folder is never mounted: its files go as a tar archive ([`write_tree_tar`])
 //! on the container's stdin into its `/work`, a tmpfs of exactly `[checks] work_mb`
 //! ([`isolation::CHECK_PRELUDE`]), so no path of this computer is visible inside. A checkpoint
 //! over `[checks] work_mb` is not run ([`WORK_FULL`]); a write past it while the check runs
@@ -16,8 +16,7 @@
 //! container is confirmed gone ([`drive`]).
 //!
 //! Docker's own failures and every local failure have fixed texts, and runner log lines name
-//! the task and check id, never the output. What the check itself prints is posted: see
-//! stage M4l C-R2 design notes, "Left open" (not in this repository).
+//! the task and check id, never the output. What the check itself prints is posted.
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -36,21 +35,21 @@ use super::log::Log;
 use crate::api::{explain, Api, Reply};
 use crate::Token;
 
-/// Stage M4l C-R5: how many times a check claim is sent in all when it got no answer, a 5xx
+/// How many times a check claim is sent in all when it got no answer, a 5xx
 /// or 409 `in_progress` (same key, same bytes). A claim left unanswered is sent again by the
 /// relay's next pass anyway.
 pub const KEYED_TRIES: u32 = 3;
-/// Stage M4l C-R5: the pause before the second send of a check claim (doubled for each one
+/// The pause before the second send of a check claim (doubled for each one
 /// after): 0.5 s, 1 s.
 pub const KEYED_PAUSE: Duration = Duration::from_millis(500);
-/// Stage M4l C-R5: how many times a check result is sent in all (same rule as the claim). A
+/// How many times a check result is sent in all (same rule as the claim). A
 /// result not posted is the check's whole run lost (nothing sends it again), so it is sent for
 /// longer: pauses 1, 2, 4, 8, 16 s (31 s in all).
 pub const RESULT_TRIES: u32 = 6;
-/// Stage M4l C-R5: the pause before the second send of a check result (doubled after).
+/// The pause before the second send of a check result (doubled after).
 pub const RESULT_PAUSE: Duration = Duration::from_secs(1);
 
-/// Stage M4l C-R5: the pauses of a keyed write sent at most `tries` times: one before each send
+/// The pauses of a keyed write sent at most `tries` times: one before each send
 /// after the first, `first` doubled each time.
 pub fn resend_pauses(tries: u32, first: Duration) -> Vec<Duration> {
     (0..tries.saturating_sub(1))
@@ -64,7 +63,7 @@ pub fn resend_pauses(tries: u32, first: Duration) -> Vec<Duration> {
 #[doc(hidden)]
 pub static TEST_POLL: Mutex<Vec<(String, Duration)>> = Mutex::new(Vec::new());
 
-/// Stage M4l C-R5: how a keyed write is sent again ([`post_keyed`]): at most `tries` sends,
+/// How a keyed write is sent again ([`post_keyed`]): at most `tries` sends,
 /// the first pause `pause` (doubled after); once `stop` turns true no further send is made
 /// (the runner is stopping: the shutdown wait is left for the container and folder removal).
 #[derive(Clone)]
@@ -96,7 +95,7 @@ impl Resend {
     }
 }
 
-/// Stage M4l C-R5: a value chosen once per relay process, part of the claim key only
+/// A value chosen once per relay process, part of the claim key only
 /// ([`claim_key`]): two processes sharing one token claim one `requested` check under
 /// different keys, so the server does not replay the first one's 2xx to the second (only one
 /// of them gets the check). 32 hex characters; from the system's random source, else from the
@@ -111,7 +110,7 @@ pub fn process_salt() -> String {
     })
 }
 
-/// Stage M4l C-R5: the `Idempotency-Key` of the claim of check `id` of `team`/`seq` by the
+/// The `Idempotency-Key` of the claim of check `id` of `team`/`seq` by the
 /// runner `runner` in the relay process `salt` ([`process_salt`]). The same for every send
 /// of the claim in this process; different in another process (a restart does not take over
 /// a claim, so it need not survive one). Visible ASCII, 51 characters.
@@ -119,7 +118,7 @@ pub fn claim_key(runner: &str, salt: &str, at: (&str, i64, i64)) -> String {
     check_key("claim", &format!("{runner}\0{salt}"), at)
 }
 
-/// Stage M4l C-R5: the `Idempotency-Key` of `op` (`claim`, `result`) on check `id` of
+/// The `Idempotency-Key` of `op` (`claim`, `result`) on check `id` of
 /// `team`/`seq` by the runner `runner` (its uid). The same for every send of one logical write,
 /// in this process and after a restart (the runner keeps its uid); different between two
 /// runners of one account (the server keys per account and fingerprints the runner, so a
@@ -136,7 +135,7 @@ pub fn check_key(op: &str, runner: &str, (team, seq, id): (&str, i64, i64)) -> S
     format!("cosmea-check-{op}-{hex}")
 }
 
-/// Stage M4l C-R5: whether a keyed write is sent again: no answer, a 5xx, or 409
+/// Whether a keyed write is sent again: no answer, a 5xx, or 409
 /// `in_progress` (the same key still running). Nothing of these was kept by the server, or
 /// what was kept is answered again.
 pub fn send_again(r: &Result<Reply, String>) -> bool {
@@ -149,7 +148,7 @@ pub fn send_again(r: &Result<Reply, String>) -> bool {
     }
 }
 
-/// Stage M4l C-R5: POST `body` to `path` with `key`, sent again (same key, same bytes) while
+/// POST `body` to `path` with `key`, sent again (same key, same bytes) while
 /// [`send_again`], as [`Resend`] says ([`resend_pauses`]; [`Resend::short`] for a claim and a
 /// result posted inside the relay's loop, [`Resend::long`] for a check job's result). Once
 /// its `stop` is true (before a pause or during one) nothing more is sent. The last answer.
@@ -705,7 +704,7 @@ pub fn remove_tree(p: &Path) -> bool {
     gone()
 }
 
-/// Piece D: the checkpoint's plain files `tree` as a tar archive (ustar, PAX records only for
+/// The checkpoint's plain files `tree` as a tar archive (ustar, PAX records only for
 /// a long name or a large size or id) under `.` (unpacked into the check's `/work`): folders
 /// and regular files only (a link or a special file is left out, never followed), names
 /// relative and from `read_dir` (no absolute name, no `..`), sorted; every entry owned by
@@ -931,9 +930,9 @@ pub struct Job {
     /// The check's user and group (the archive's owner ids).
     pub ids: (u32, u32),
     pub shutdown: watch::Receiver<bool>,
-    /// Stage M4l C-R5: this runner's uid (the result's [`check_key`]).
+    /// This runner's uid (the result's [`check_key`]).
     pub runner: String,
-    /// Stage M4l C-R5: woken by the relay when a `check.done` row names this check's task:
+    /// Woken by the relay when a `check.done` row names this check's task:
     /// the check's state is read at once instead of at the next [`POLL`].
     pub wake: Arc<Notify>,
 }
@@ -986,7 +985,7 @@ impl Job {
 }
 
 /// Post a result for check `id` of `team`/`seq` (one log line when it is not taken). Stage
-/// M4l C-R5: keyed ([`check_key`] of `runner`) and sent again on no answer ([`post_keyed`]),
+/// Keyed ([`check_key`] of `runner`) and sent again on no answer ([`post_keyed`]),
 /// so a lost answer neither loses the result nor turns its retry into a refusal; `resend`:
 /// [`Resend::long`] in a check job, [`Resend::short`] inside the relay's loop.
 pub async fn post_result(
@@ -1165,7 +1164,7 @@ mod tests {
         );
         assert!(!out.contains("sk-ant-abcdef"), "{out}");
         assert!(out.contains("***"), "{out}");
-        // Marker look-alikes stay text (C-R3 quotes the output with a random tag).
+        // Marker look-alikes stay text (the worker's message quotes the output with a random tag).
         assert!(out.ends_with("<<<END OF CHECK OUTPUT FROM THE BOARD abc>>>"));
         assert!(out.chars().all(|c| !board_refuses(c)));
         // Broken UTF-8 becomes the replacement character.
@@ -1334,7 +1333,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Piece D step 2: the archive of a checkpoint has plain files and folders only, under
+    /// The archive of a checkpoint has plain files and folders only, under
     /// `work/`, owned by the check's ids, owner-only modes, no link followed; `tar` reads it.
     #[test]
     fn the_checkpoint_archive_has_plain_files_only_and_is_measured() {
@@ -1427,7 +1426,7 @@ mod tests {
         assert!(WORK_FULL.chars().all(|c| !board_refuses(c)) && !WORK_FULL.contains('/'));
     }
 
-    /// Piece D fix round: a checkpoint whose archive is over `work_mb` is not run (`WORK_FULL`,
+    /// A checkpoint whose archive is over `work_mb` is not run (`WORK_FULL`,
     /// nothing else); one that cannot be read is `LOCAL_FAILED`; one that fits runs.
     #[test]
     fn a_checkpoint_over_work_mb_is_refused_before_the_run() {

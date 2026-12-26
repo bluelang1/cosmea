@@ -1,7 +1,7 @@
-//! `cosmea init` (Unix only). Stage M5j1, this computer's own part: sign in when needed, ask
-//! about workers, write a first `runner.toml` when there is none, and end with `doctor`. Stage
-//! M5j2, the other products' part ([`products`]): register cosmea with Claude Code, Codex and
-//! (stage M5j3) Gemini CLI; then ([`service_step`]) offer the runner as a user service (stage M5e, default no).
+//! `cosmea init` (Unix only). This computer's own part: sign in when needed, ask
+//! about workers, write a first `runner.toml` when there is none, and end with `doctor`. The
+//! other products' part ([`products`]): register cosmea with Claude Code, Codex and
+//! Gemini CLI; then ([`service_step`]) offer the runner as a user service (default no).
 //!
 //! - Every step prints a line ([`STEPS`], in that order), also a step that is skipped, with why.
 //! - It writes in cosmea's own folder only: what `cosmea login` writes, and `runner.toml`. A

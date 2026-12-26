@@ -21,7 +21,7 @@ pub const MAX_BODY: usize = 32 * 1024 * 1024;
 /// The MCP protocol revision the runner speaks to the server's `/mcp`.
 pub const MCP_LEGACY_VERSION: &str = "2025-06-18";
 
-/// Stage M5b: the server's refusal of a client below its `min_client_version` (status 426 and
+/// The server's refusal of a client below its `min_client_version` (status 426 and
 /// this `error`). `/health`, `/ready` and `/version` aside, it answers every route like this.
 pub const TOO_OLD_ERROR: &str = "client_too_old";
 /// The constant end of [`too_old_text`]: `main` recognises the refusal by it (exit code 3).
@@ -66,7 +66,7 @@ pub struct TooOld {
     pub since: SystemTime,
 }
 
-/// Stage M5b: shared by every clone of one [`Api`]. After a refusal it is closed: requests are
+/// Shared by every clone of one [`Api`]. After a refusal it is closed: requests are
 /// answered here with the same refusal and nothing is sent, except one probe after each wait.
 /// An answer to the probe that is not the refusal opens it, so a runner the server allows
 /// again goes on without a restart.
@@ -220,7 +220,7 @@ fn refusal(minimum: Option<&str>) -> Reply {
 #[derive(Clone)]
 pub struct Api {
     pub server: String,
-    /// Stage M5b: whether the server refuses this client as too old.
+    /// Whether the server refuses this client as too old.
     gate: Gate,
     http: reqwest::Client,
     /// For the change stream: no total timeout (a stream stays open); the runner bounds every
@@ -419,7 +419,7 @@ impl Api {
         self.send(req, path).await
     }
 
-    /// Stage M4l C-R5: [`Api::post_json_authed`] with an `Idempotency-Key` (1–128 visible
+    /// [`Api::post_json_authed`] with an `Idempotency-Key` (1–128 visible
     /// ASCII). Sent again with the same key and the same `body`, the server answers a write it
     /// already made with that first answer (`Idempotency-Replayed: true`), writing nothing.
     pub async fn post_json_authed_keyed(
@@ -455,7 +455,7 @@ impl Api {
         self.send(req, "/mcp").await
     }
 
-    /// Stage M5a: [`Api::post_mcp`] for the stdio bridge (`crate::mcp`). `headers` are added to
+    /// [`Api::post_mcp`] for the stdio bridge (`crate::mcp`). `headers` are added to
     /// the usual ones (the caller picks the protocol headers), `timeout` replaces the client's
     /// total one, and the body comes back as the server's own bytes, at most `cap` of them. Only
     /// a 200, 400 or 404 body is read (the only statuses that carry a JSON-RPC answer), so a
@@ -548,7 +548,7 @@ impl Api {
         })))
     }
 
-    /// Stage M4k C-W4: start an artifact download (`GET …/artifacts/{id}`). A 200 answer is
+    /// Start an artifact download (`GET …/artifacts/{id}`). A 200 answer is
     /// returned unread for the caller to stream into its checked sink; anything else as a
     /// [`Reply`] (status and JSON body). No total timeout (the caller bounds the whole
     /// download); the token goes in the header only, never in `path`.
@@ -587,7 +587,7 @@ impl Api {
         })))
     }
 
-    /// Stage M4k C-W4: upload `body` to an artifact route (`POST …/artifacts/{kind}`) with the
+    /// Upload `body` to an artifact route (`POST …/artifacts/{kind}`) with the
     /// store's headers `X-Artifact-Sha256` and `X-Artifact-Size`. No total timeout (the
     /// caller bounds it).
     pub async fn upload_authed(
@@ -655,7 +655,7 @@ async fn read_capped_typed(mut res: reqwest::Response, cap: usize) -> Result<Vec
     Ok(out)
 }
 
-/// A one-line reason for a failed API answer (control characters removed). Stage M5b: for the
+/// A one-line reason for a failed API answer (control characters removed). For the
 /// refusal of a too old client the fixed [`too_old_text`].
 pub fn explain(r: &Reply) -> String {
     if is_too_old(r) {

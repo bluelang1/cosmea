@@ -1,4 +1,4 @@
-//! What the runner keeps on this computer per task (stage M3h): the task directories under the
+//! What the runner keeps on this computer per task: the task directories under the
 //! work directory, their state files, the hand-back after a restart and the cleanup of
 //! finished work.
 //!
@@ -23,7 +23,7 @@
 //!   ([`forget_worktree`]: the entry whose `gitdir` file names this tree). `git worktree prune`
 //!   is never run (it prunes every dangling worktree of the checkout, the user's own too), and
 //!   `git worktree remove` is not used (without `--force` it runs `git status` inside the
-//!   worktree; notes-m3h.md).
+//!   worktree).
 //! - A branch is deleted only when its head is reachable from another local branch that is not
 //!   `agent/…` or from a remote-tracking branch (a remote `HEAD` alone does not count), for
 //!   every final state. Otherwise it is the only copy of the work: the branch stays, the
@@ -31,7 +31,7 @@
 //!   its directory goes) or it becomes reachable (then the branch goes too).
 //! - Tampered worktrees (`DO-NOT-OPEN.txt` beside them) are kept for inspection, at most
 //!   `tampered_keep_max` of them for at most `tampered_keep`; the oldest go first.
-//! - Stage M3k: a `none` task's record names no repository (an empty path; its `tree/` is an
+//! - A `none` task's record names no repository (an empty path; its `tree/` is an
 //!   empty private directory, never a worktree, and its branch name is never made). Its whole
 //!   directory goes when its run ends (kept only while its lease file is needed for a
 //!   hand-back), after the hand-back at a restart, and at the cleanup: [`remove_scratch`], no
@@ -92,7 +92,7 @@ pub struct Record {
 }
 
 impl Record {
-    /// Stage M3k: the record of a `none` workspace (no repository).
+    /// The record of a `none` workspace (no repository).
     pub fn is_scratch(&self) -> bool {
         self.repository.as_os_str().is_empty()
     }
@@ -235,7 +235,7 @@ pub fn task_dirs(work_dir: &Path, owner: &Owner) -> Vec<TaskDir> {
     out
 }
 
-/// Lease files under `work_dir` whose team is not among `teams` (status, stage M3h).
+/// Lease files under `work_dir` whose team is not among `teams` (status).
 pub fn lease_files_of_other_teams(work_dir: &Path, owner: &Owner, teams: &[String]) -> Vec<String> {
     task_dirs(work_dir, owner)
         .iter()
@@ -293,7 +293,7 @@ pub fn remove_task_dir(work_dir: &Path, dir: &Path) -> Result<(), String> {
     std::fs::remove_dir_all(&real).map_err(|e| format!("cannot remove {}: {e}", dir.display()))
 }
 
-/// Stage M3k: delete a `none` task's directory (checked as [`remove_task_dir`]; every
+/// Delete a `none` task's directory (checked as [`remove_task_dir`]; every
 /// directory in it made removable first, links never followed). No git runs.
 pub fn remove_scratch(work_dir: &Path, dir: &Path) -> Result<(), String> {
     let real = checked_task_dir(work_dir, dir)?;
@@ -484,7 +484,7 @@ pub fn reachable_elsewhere(repo: &Path, commit: &str) -> Result<bool, String> {
     }))
 }
 
-/// Whether `repo` is one of the runner's mirrors (stage M3i): `<…>/cache/<16 hex>.git` holding
+/// Whether `repo` is one of the runner's mirrors: `<…>/cache/<16 hex>.git` holding
 /// the runner's URL file.
 pub fn is_mirror(repo: &Path) -> bool {
     repo.file_name()
@@ -518,7 +518,7 @@ pub fn clean_final(work_dir: &Path, d: &TaskDir, repos: &[PathBuf]) -> Result<Cl
     if d.tampered.is_some() {
         return Ok(Cleaned::default());
     }
-    // Stage M3k: a `none` task: no repository, no branch; the directory goes.
+    // A `none` task: no repository, no branch; the directory goes.
     if d.record.is_scratch() {
         remove_scratch(work_dir, &d.path)?;
         return Ok(Cleaned {
@@ -535,7 +535,7 @@ pub fn clean_final(work_dir: &Path, d: &TaskDir, repos: &[PathBuf]) -> Result<Cl
         .and_then(|n| n.to_str())
         .ok_or("no directory name")?
         .to_string();
-    // Stage M3i: the task's base ref in the runner's mirror is no longer needed.
+    // The task's base ref in the runner's mirror is no longer needed.
     if is_mirror(&repo) {
         if let Ok(r) = super::remote::task_ref(&name) {
             let _ = git(&repo, &["update-ref", "-d", &r]);
@@ -580,7 +580,7 @@ pub fn clean_final(work_dir: &Path, d: &TaskDir, repos: &[PathBuf]) -> Result<Cl
             return Err(format!("branch {} could not be deleted: {e}", d.branch));
         }
         out.branch_deleted = true;
-        // Stage M3i: in the runner's own mirror, the note that the branch was pushed goes too
+        // In the runner's own mirror, the note that the branch was pushed goes too
         // (never in a user's checkout, where `refs/remotes/…` is the user's).
         if is_mirror(&repo) {
             let _ = git(
@@ -883,7 +883,7 @@ mod tests {
         std::fs::remove_dir_all(&w).unwrap();
     }
 
-    /// Stage M3k: a `none` task's directory (record without a repository) is removed whole by
+    /// A `none` task's directory (record without a repository) is removed whole by
     /// the cleanup, its locked subdirectories too, without git; a link in it is not followed.
     #[test]
     fn a_none_tasks_directory_is_removed_without_git() {
@@ -926,7 +926,7 @@ mod tests {
         assert!(!record("core", 8, name, Path::new("/src/repo"), &o).is_scratch());
     }
 
-    /// Stage M3k: `remove_scratch` refuses a link to a directory and a directory that is not
+    /// `remove_scratch` refuses a link to a directory and a directory that is not
     /// directly inside the work folder; nothing there is removed.
     #[test]
     fn remove_scratch_refuses_a_link_and_a_directory_outside_the_work_folder() {

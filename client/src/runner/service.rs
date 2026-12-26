@@ -1,4 +1,4 @@
-//! `cosmea runner service` (stage M5e): one per-user unit per server that runs
+//! `cosmea runner service`: one per-user unit per server that runs
 //! `cosmea runner run`, as a launchd agent (macOS) or a systemd user unit (Linux). Unix only.
 //!
 //! - Nothing here but [`surroundings`] reads the environment or knows a real home: the
@@ -728,7 +728,7 @@ pub fn plan(host: &Host, req: &Request) -> Result<Plan, String> {
 /// manager refuses, the unit file is removed again and nothing is installed.
 pub fn install(host: &Host, manager: &dyn Manager, req: &Request) -> Result<Plan, String> {
     let plan = plan(host, req)?;
-    // As the file holds it: installing never asks the secure store for the token (M5c).
+    // As the file holds it: installing never asks the secure store for the token.
     Store::new(host.config_dir.clone()).find(Some(&req.server))?;
 
     let unit = &plan.unit;

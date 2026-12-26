@@ -1,7 +1,7 @@
-//! Stage M4k step C-W2: the git bundle primitives of a write-only foreign task
-//! (stage M4k C-W2 design notes, not in this repository). Nothing calls them yet: the
-//! executor's job (step C-W4) imports the base and makes the result, the issuer's relay
-//! (step C-W5) checks the result.
+//! The git bundle primitives of a write-only foreign task.
+//! Nothing calls them yet: the
+//! executor's job imports the base and makes the result, the issuer's relay
+//! checks the result.
 //!
 //! - [`read_header`] reads a bundle's header from a file without trusting it (bounded),
 //!   [`check_base_header`] and [`check_result_header`] apply the rules of each kind.
@@ -10,7 +10,7 @@
 //! - [`make_result`] writes the result bundle of a task repository: one ref, `base..tip`.
 //! - [`check_result`] is the issuer's check of a result bundle against its own repository.
 //! - [`DownloadSink`], [`HashingReader`] and [`file_digest`] check an artifact's SHA-256 and
-//!   declared size while it streams (the HTTP calls come with C-W4/C-W5).
+//!   declared size while it streams (the HTTP calls come later).
 //!
 //! Every refusal is a [`BundleRefusal`]; its [`BundleRefusal::reason`] is a fixed short text
 //! for the board and never holds bundle contents. The details some variants carry are for the
@@ -883,7 +883,7 @@ pub fn import_base(
     r
 }
 
-/// Stage M4l C-W5: the issuer's base bundle of `commit` in `repo` (the mirror), written to `out`
+/// The issuer's base bundle of `commit` in `repo` (the mirror), written to `out`
 /// (which must not exist, in a private folder): exactly one ref `refs/cosmea/base/<name>` and
 /// no prerequisites. The commit's tree first passes the same tip checks [`import_base`] runs
 /// ([`check_tree`] with `max_bytes`, no `.git` entry, no filter), so nothing the executor would
@@ -1901,7 +1901,7 @@ mod tests {
             import(&d, &b),
             Err(BundleRefusal::Tree(TreeRefusal::OutsideLink(_)))
         ));
-        // Stage M4k C-W4 review item 5: paths that differ only by case pass fsck, but a
+        // Paths that differ only by case pass fsck, but a
         // case-insensitive checkout (macOS) shows a phantom change: refused by the tree check.
         let b = tree_base(
             &d,
@@ -2364,7 +2364,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Stage M4l C-W5: a base made by `make_base` passes `import_base`'s rules (round trip),
+    /// A base made by `make_base` passes `import_base`'s rules (round trip),
     /// and a tree the executor would refuse is refused before any bundle is written.
     #[test]
     fn make_base_round_trips_through_import_base_and_refuses_what_import_would() {

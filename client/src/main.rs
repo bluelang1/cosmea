@@ -292,19 +292,19 @@ mod runner_cli {
             w.claude_command.clone(),
             w.claude_model.clone(),
         );
-        // Stage M4h step 1: `[isolation] mode = "container"`: every worker in its own
+        // `[isolation] mode = "container"`: every worker in its own
         // container (the start refuses when the docker CLI does not answer).
         {
             use cosmea::runner::isolation::{self, ContainerSpec, Isolation, Mode};
             let i = &w.isolation;
             if i.mode == Mode::Container {
                 let (uid, gid) = isolation::current_ids()?;
-                // Stage M4h step 2: the daemon as the user's configuration finds it (a local
+                // The daemon as the user's configuration finds it (a local
                 // unix socket only), then a clean configuration for every worker-side call.
                 let host =
                     isolation::daemon_host(&i.docker, &[], std::env::vars(), isolation::CALL_SECS)?;
                 let config = isolation::clean_config_dir(&socket.with_extension("dockercfg"))?;
-                // Stage M4i phase 2: the model key, loaded once here and held only by the
+                // The model key, loaded once here and held only by the
                 // runner's egress proxies (the settings refuse container mode without one).
                 let key_source = w
                     .egress
@@ -328,7 +328,7 @@ mod runner_cli {
                     call_secs: isolation::CALL_SECS,
                     allow_unreleased_image: i.allow_unreleased_image,
                     transport: i.transport,
-                    // Stage M4h step 2: the worker image holds socat unless another is set.
+                    // The worker image holds socat unless another is set.
                     gate_image: i
                         .gate_image
                         .clone()
@@ -491,7 +491,7 @@ mod runner_cli {
     }
 
     pub async fn run(cmd: RunnerCommand) -> Result<(), String> {
-        // Stage M5e: with `--log-file` the error that ends the run is in the file too (a
+        // With `--log-file` the error that ends the run is in the file too (a
         // service's stderr goes nowhere).
         let (log, to_file) = match &cmd {
             RunnerCommand::Run {
@@ -530,12 +530,12 @@ mod runner_cli {
                     Runner::new(&server, entry.token, settings, timing, log.clone()).await?;
                 if workers.enabled {
                     let mut setup = work_setup(&store, &server, &workers, &repos)?;
-                    // Stage M4i: the model key is redacted from the log once, here (each
+                    // The model key is redacted from the log once, here (each
                     // worker's proxy registers only its own dummy, and removes it at close).
                     if let Some(e) = setup.product.container().and_then(|c| c.egress.as_ref()) {
                         log.redact(e.key.expose());
                     }
-                    // Piece H (C-T1): `[accept.tools]` for write-only jobs' `check_files`.
+                    // `[accept.tools]` for write-only jobs' `check_files`.
                     // Review: the settings check only a written `work_dir`; the default one
                     // is known here, so a tool inside it stops the start.
                     let mut dirs = vec![setup.work_dir.clone()];
@@ -872,13 +872,13 @@ fn main() -> ExitCode {
     }
     let r = rt.block_on(run(cli));
     // A blocking step still running (a git command the runner's stop did not wait for) does
-    // not keep the process: it ends within a few seconds (stage M2e).
+    // not keep the process: it ends within a few seconds.
     rt.shutdown_timeout(std::time::Duration::from_secs(5));
     match r {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("cosmea: {e}");
-            // Stage M5b: the server refuses this version (2 is a usage error, from clap).
+            // The server refuses this version (2 is a usage error, from clap).
             if e.contains(cosmea::api::TOO_OLD_TEXT) {
                 return ExitCode::from(3);
             }

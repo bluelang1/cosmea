@@ -57,7 +57,7 @@ pub const ENV_ALLOW: [&str; 12] = [
     "XDG_CONFIG_HOME",
 ];
 
-/// Allowed without asking for every worker (M2c adds the repository's command prefixes):
+/// Allowed without asking for every worker (the repository's command prefixes are added to these):
 /// read, edit and write files inside the worktree (`./` is the working directory) and its own
 /// MCP server. Never a bare `Bash` (a unit test fails if one appears).
 pub const BASE_ALLOW: [&str; 4] = ["Read(./**)", "Edit(./**)", "Write(./**)", "mcp__cosmea"];
@@ -152,12 +152,11 @@ pub fn render_settings(profile: &Profile, hook: &[String]) -> Value {
     })
 }
 
-/// Stage M4h step 1: the settings for a worker inside a container (pure; snapshot-tested).
+/// The settings for a worker inside a container (pure; snapshot-tested).
 /// The same tool allow and deny rules, the same hook (`hook` holds in-container paths), no
 /// host path at all (the host's path rules name places the container does not have), and
 /// Claude Code's own sandbox **off**: it cannot start inside a default container (Docker's
-/// seccomp profile blocks the user namespaces bubblewrap needs; measured in
-/// the container spike research notes M13-M15, not in this repository), so the container is
+/// seccomp profile blocks the user namespaces bubblewrap needs), so the container is
 /// the boundary.
 pub fn render_settings_container(profile: &Profile, hook: &[String]) -> Value {
     let (allow, deny) = tool_rules(profile);
@@ -200,7 +199,7 @@ fn tool_rules(profile: &Profile) -> (Vec<String>, Vec<String>) {
     if profile.shell {
         deny.extend(SHELL_DENY.iter().map(|s| s.to_string()));
     } else if profile.closed {
-        // Stage M3k: the closed tool list (`none`, and write-only since C-W3): every tool
+        // The closed tool list (`none`, and write-only): every tool
         // that runs or watches commands.
         deny.extend(
             crate::runner::profile::SHELL_TOOLS
@@ -239,22 +238,22 @@ pub const SETTINGS_FILE: &str = "settings.json";
 /// How long the agent program waits for the hook (the hook itself gives up sooner).
 pub const HOOK_TIMEOUT_SECS: u64 = 30;
 
-/// Stage M3k: the built-in tools a closed job's program offers (`none`, and write-only since
-/// C-W3) (`--tools`, Claude Code 2.1.332:
+/// The built-in tools a closed job's program offers (`none`, and write-only)
+/// (`--tools`, Claude Code 2.1.332:
 /// "Built-in tools to make available: \"\" for none, \"default\" for the default set, or
 /// tool names").
 pub const SCRATCH_TOOLS: [&str; 6] = ["Read", "Edit", "Write", "Glob", "Grep", "TodoWrite"];
 
-/// Stage M4l C-R4: the built-in tools the issuer's security review worker is offered (read
+/// The built-in tools the issuer's security review worker is offered (read
 /// only: no edit, no write, no shell).
 pub const REVIEW_TOOLS: [&str; 3] = ["Read", "Glob", "Grep"];
 
-/// Stage M3k: set for a closed job only (`none`, and write-only since C-W3: a repository's own
+/// Set for a closed job only (`none`, and write-only: a repository's own
 /// `CLAUDE.md` is data, never loaded as instructions): the program loads no CLAUDE.md or other
 /// memory file (Claude Code 2.1.332's memory loader returns nothing when it is set).
 pub const ENV_SCRATCH: [(&str, &str); 1] = [("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")];
 
-/// Stage M4j C-W3: what `profile` adds to the worker's environment: [`ENV_SCRATCH`] under the
+/// What `profile` adds to the worker's environment: [`ENV_SCRATCH`] under the
 /// closed tool list (`none` and write-only), nothing otherwise. Used only by
 /// [`StartSpec::for_profile`], which sets [`StartSpec::closed`] from the same field.
 pub fn closed_env(profile: &Profile) -> Vec<(String, String)> {
@@ -295,7 +294,7 @@ pub struct ClaudeCode {
     /// Arguments put before the product's own (tests run a stand-in as `sh <script>`).
     pub launcher_args: Vec<String>,
     pub model: Option<String>,
-    /// Stage M4h step 1: on the host (default) or in a container per worker.
+    /// On the host (default) or in a container per worker.
     pub isolation: Isolation,
 }
 
@@ -316,7 +315,7 @@ impl ClaudeCode {
         a
     }
 
-    /// Stage M4l C-R4: the arguments of a security review worker for `spec` (pure; tested):
+    /// The arguments of a security review worker for `spec` (pure; tested):
     /// the closed command line with the tool list narrowed to [`REVIEW_TOOLS`] (`--tools
     /// Read,Glob,Grep --disable-slash-commands`, `--setting-sources ""`, `--strict-mcp-config`).
     pub fn review_args(&self, spec: &StartSpec) -> Vec<String> {
@@ -342,7 +341,7 @@ impl ClaudeCode {
                 "--output-format",
                 "stream-json",
                 "--verbose",
-                // Stage M2e: the API's streaming events, for each message's final output
+                // The API's streaming events, for each message's final output
                 // count before the turn's result (see `TurnMeter`).
                 "--include-partial-messages",
                 "--permission-mode",
@@ -359,7 +358,7 @@ impl ClaudeCode {
             a.push(f.display().to_string());
         }
         if spec.closed {
-            // Stage M3k: only these built-in tools exist (MCP tools are not built-in and stay
+            // Only these built-in tools exist (MCP tools are not built-in and stay
             // reachable); no skills or slash commands. The settings' deny rules and the hook
             // remain the second layer.
             a.push("--tools".into());
@@ -470,7 +469,7 @@ fn result_limit(v: &Value, ok: bool) -> Option<Limit> {
 /// deduplication (counting too much, never too little).
 pub const MAX_MESSAGES: usize = 100_000;
 
-/// The current turn's tokens as the stream shows them (stage M2e).
+/// The current turn's tokens as the stream shows them.
 ///
 /// **The rule.** Measured with Claude Code 2.1.325 (2026-11-25): an `assistant` event repeats
 /// its message's usage *as it stood when the message started* (output 8 where the message's
@@ -887,7 +886,7 @@ fn spawn_inner(
     // The exit: wait for the leader, then end its group (grandchildren of a normal exit too;
     // one of them could otherwise hold stdout open forever).
     let (exit_tx, exit_rx) = tokio::sync::oneshot::channel();
-    // Stage M4h: the container's removal (None: not known yet; Some(true): confirmed gone).
+    // The container's removal (None: not known yet; Some(true): confirmed gone).
     let removal = Arc::new(tokio::sync::watch::channel(None::<bool>).0);
     let gone = container
         .clone()
@@ -897,7 +896,7 @@ fn spawn_inner(
         if let Some(p) = pid {
             kill_group(p);
         }
-        // Stage M4h: the container is stopped and its removal confirmed (or given up on,
+        // The container is stopped and its removal confirmed (or given up on,
         // bounded) before the exit is reported, on a thread of its own (step 2: then its
         // gate, run volume and listener).
         if let Some(((c, name), done, after)) = gone {
@@ -913,7 +912,7 @@ fn spawn_inner(
         let mut r = BufReader::new(stdout);
         // A limit announced before the turn's result goes with that result.
         let mut limit: Option<Limit> = None;
-        // The turn's tokens from its messages (stage M2e).
+        // The turn's tokens from its messages.
         let mut turn = TurnMeter::new(model);
         loop {
             match read_line_capped(&mut r, MAX_LINE).await {
@@ -979,7 +978,7 @@ fn spawn_inner(
             if let Some(p) = pid {
                 kill_group(p);
             }
-            // Stage M4h: the container goes too, not only its CLI: `docker rm -f` on a thread
+            // The container goes too, not only its CLI: `docker rm -f` on a thread
             // of its own (never blocking the runner); `Worker::wait_removed` learns the result.
             if let Some((c, name)) = &for_kill {
                 isolation::remove_in_background(
@@ -1083,7 +1082,7 @@ impl Product for ClaudeCode {
         self.start_container(c, spec, Some(transport))
     }
 
-    /// Stage M4l C-R4: a read-only review worker, always on the host (it runs nothing from the
+    /// A read-only review worker, always on the host (it runs nothing from the
     /// result); a product set up for containers does not review (the result is held).
     fn start_review(&self, spec: StartSpec) -> Result<Worker, String> {
         if spec.settings_file.is_none() {
@@ -1158,9 +1157,9 @@ impl ClaudeCode {
         })
     }
 
-    /// Stage M4h step 1: `docker run -i … <image> claude <in-container arguments>`; the
+    /// `docker run -i … <image> claude <in-container arguments>`; the
     /// worktree, its `.git` file (read-only) and the task's files (read-only) are mounted.
-    /// Stage M4h step 2: with `transport`, its run volume too (at `/run/cosmea`), the names
+    /// With `transport`, its run volume too (at `/run/cosmea`), the names
     /// share its suffix, and it is torn down after the container's confirmed removal.
     fn start_container(
         &self,
@@ -1174,11 +1173,11 @@ impl ClaudeCode {
         };
         let mut launch = container_launch(self, c, &spec, &suffix)?;
         launch.run_volume = transport.as_ref().map(|t| t.gate.volume.clone());
-        // Stage M4h step 5: the worker's own build cache volume (made with the run volume).
+        // The worker's own build cache volume (made with the run volume).
         launch.cache_volume = transport.as_ref().and_then(|t| t.gate.cache.clone());
-        // Stage M4i phase 2: the model calls go through the in-container forwarder to this
-        // worker's egress proxy, with its dummy (the key stays with the proxy). Fix round:
-        // the dummy by the transport's private env file, never in docker's argv.
+        // The model calls go through the in-container forwarder to this
+        // worker's egress proxy, with its dummy (the key stays with the proxy). The dummy
+        // goes by the transport's private env file, never in docker's argv.
         if let Some(t) = &transport {
             launch.egress = true;
             launch.env.extend(isolation::egress_env());
@@ -1230,7 +1229,7 @@ pub fn container_launch(
         inside(&spec.mcp_config)?,
         inside(&spec.rules_file)?,
     ];
-    // The worker key, for the hook and the tool server inside (see notes-m4h1: a hostile
+    // The worker key, for the hook and the tool server inside (a hostile
     // agent in the container can read it, which gives it only its own grant).
     let key = dir.join("hook.key");
     if key.is_file() {
@@ -1496,7 +1495,7 @@ mod tests {
         assert!(!joined.contains("bypass") && !joined.contains("dangerously"));
     }
 
-    /// Stage M3k: a `none` job's program offers only the file tools (`--tools`, MCP tools are
+    /// A `none` job's program offers only the file tools (`--tools`, MCP tools are
     /// not built-in so `mcp__cosmea` stays) and no slash commands; never the modes that skip
     /// hooks. Other jobs' command lines are unchanged.
     #[test]
@@ -1553,7 +1552,7 @@ mod tests {
         }
     }
 
-    /// Stage M4j C-W3: a write-only job's command line is the plain one plus exactly
+    /// A write-only job's command line is the plain one plus exactly
     /// `--tools Read,Edit,Write,Glob,Grep,TodoWrite --disable-slash-commands` (after
     /// `--settings`), with `--setting-sources ""` and `--strict-mcp-config` kept, and its
     /// environment adds exactly `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`.
@@ -1598,7 +1597,7 @@ mod tests {
         assert!(closed_env(&profile(&["cargo test"], &["example.com"])).is_empty());
     }
 
-    /// Stage M4j C-W3 review: for every profile constructor, the start a job builds
+    /// For every profile constructor, the start a job builds
     /// (`StartSpec::for_profile`) has `--tools`, `--disable-slash-commands` and the
     /// memory-files switch exactly when the profile is closed, and the job's own environment
     /// first and unchanged.
@@ -1656,7 +1655,7 @@ mod tests {
         }
     }
 
-    /// Stage M4h step 5: a foreign task's start has `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` exactly
+    /// A foreign task's start has `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` exactly
     /// once for every profile (closed or not), and it reaches the container's environment; an
     /// own task's start is unchanged (memory files on unless the profile is closed).
     #[test]
@@ -1719,7 +1718,7 @@ mod tests {
         assert_eq!(mds(&s.foreign(true).env), ["1"]);
     }
 
-    /// Stage M4j C-W3: a write-only job's settings deny every shell tool and keep the
+    /// A write-only job's settings deny every shell tool and keep the
     /// worktree's `.git` rules (permission rules and the sandbox's write denial), allow no
     /// `Bash`, open no network and deny the per-task repository and the credential places.
     #[test]
@@ -1806,7 +1805,7 @@ mod tests {
         assert!(!env.iter().any(|(_, v)| v.contains("cosmea_abcdefgh")));
     }
 
-    /// Stage M5c: what leads to a secure store or to the sign-in, spelled out here so that a
+    /// What leads to a secure store or to the sign-in, spelled out here so that a
     /// name dropped from the list fails.
     const STORE_NAMES: [&str; 6] = [
         "DBUS_SESSION_BUS_ADDRESS",

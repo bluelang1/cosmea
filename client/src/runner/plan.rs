@@ -1,4 +1,4 @@
-//! Stage M4j C-W1: the kind of model sign-in this computer uses, read from
+//! The kind of model sign-in this computer uses, read from
 //! `claude auth status` (the runner never reads a credential file or the keychain itself).
 //!
 //! | what `claude auth status` says                          | kind       |
@@ -65,7 +65,7 @@ fn norm(s: &str) -> String {
         .collect()
 }
 
-/// Stage M4j C-W1 review: the whole normalized values that name a sign-in kind. Nothing is
+/// The whole normalized values that name a sign-in kind. Nothing is
 /// matched by part: any other value is `consumer`.
 pub const API_KEY_METHODS: [&str; 3] = ["apikey", "anthropicapikey", "apikeyhelper"];
 pub const CLOUD_METHODS: [&str; 3] = ["bedrock", "vertex", "foundry"];
@@ -212,7 +212,7 @@ pub fn probe(cmd: std::process::Command) -> Probe {
     }
 }
 
-/// Stage M5d: whether Claude Code is signed in, as `cosmea doctor` shows it (nothing else
+/// Whether Claude Code is signed in, as `cosmea doctor` shows it (nothing else
 /// is decided by it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignIn {
@@ -325,7 +325,7 @@ mod tests {
             (r#"{"authMethod": "bedrock"}"#, PlanKind::Cloud),
             (r#"{"authMethod": "vertex"}"#, PlanKind::Cloud),
             (r#"{"authMethod": "foundry"}"#, PlanKind::Cloud),
-            // Review fix: values are compared whole. Prose and near-misses are consumer.
+            // Values are compared whole. Prose and near-misses are consumer.
             (
                 "Auth method: Claude subscription (no API key configured)\n",
                 PlanKind::Consumer,

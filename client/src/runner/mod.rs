@@ -1,6 +1,6 @@
 //! `cosmea runner`: the program that watches the board for this computer. It decides which
-//! tasks it would take (stage M2a) and, with workers on ([`Runner::enable_work`], stage M2b),
-//! runs agent workers on them, up to `pool_max` at once per product (stage M2d): [`job`],
+//! tasks it would take and, with workers on ([`Runner::enable_work`]),
+//! runs agent workers on them, up to `pool_max` at once per product: [`job`],
 //! [`worker`], [`worker_api`], [`brief`], [`pool`], [`lease`].
 //!
 //! - [`settings`]: `runner.toml`; [`matching`]: the pure decision; [`presence`]: the reports
@@ -22,10 +22,10 @@ pub mod answers;
 #[cfg(unix)]
 pub mod approvals;
 pub mod brief;
-// Stage M4l step C-R2: the issuer's runner runs checks of checkpoints in containers.
+// The issuer's runner runs checks of checkpoints in containers.
 #[cfg(unix)]
 pub mod checks;
-// Stage M4k step C-W2: used by the executor's job (C-W4) and the issuer's relay (C-W5).
+// Used by the executor's job and the issuer's relay.
 #[cfg(unix)]
 pub mod bundle;
 pub mod isolation;
@@ -43,28 +43,28 @@ pub mod plan;
 pub mod pool;
 pub mod presence;
 pub mod profile;
-// Stage M4l step C-W5: the issuer's relay of its own write-only tasks.
+// The issuer's relay of its own write-only tasks.
 #[cfg(unix)]
 pub mod relay;
-// Stage M4l step C-R4: the issuer's security review of returned work.
+// The issuer's security review of returned work.
 pub mod remote;
 #[cfg(unix)]
 pub mod review;
-// Piece G: outside scanners read returned work before it lands.
+// Outside scanners read returned work before it lands.
 #[cfg(unix)]
 pub mod scanners;
-// Stage M5e: `cosmea runner service` (a launchd agent or a systemd user unit).
+// `cosmea runner service` (a launchd agent or a systemd user unit).
 #[cfg(unix)]
 pub mod service;
-// Piece H (C-T1): the executor's safe tool list (`check_files` of a write-only job).
+// The executor's safe tool list (`check_files` of a write-only job).
 pub mod safe_tools;
 pub mod settings;
 pub mod sse;
 pub mod task_path;
-// Stage M4i: a container worker's egress proxy that holds the model key.
+// A container worker's egress proxy that holds the model key.
 #[cfg(unix)]
 pub mod egress;
-// Stage M4h step 2: a container worker's listener, gate container and run volume.
+// A container worker's listener, gate container and run volume.
 #[cfg(unix)]
 pub mod transport;
 pub mod usage;
@@ -130,7 +130,7 @@ impl Timing {
     }
 }
 
-/// Whether git here is new enough for `git` workspaces (stage M3i); logged when not.
+/// Whether git here is new enough for `git` workspaces; logged when not.
 fn git_serves_remotes(log: &Log) -> bool {
     match remote::git_version() {
         Some(v) if v >= remote::MIN_GIT => true,
@@ -167,56 +167,56 @@ pub struct Status {
     pub pool: Option<PoolStatus>,
     /// One entry per open pool slot, by id: idle, or its worker and task.
     pub workers: Vec<WorkerStatus>,
-    /// Stage M2e: tokens, cost and tasks since the runner started (every slot together).
+    /// Tokens, cost and tasks since the runner started (every slot together).
     pub totals: usage::Totals,
     /// The same per pool slot (shown on each worker's entry; not sent as such).
     #[serde(skip)]
     pub slot_totals: std::collections::BTreeMap<u32, usage::Totals>,
-    /// Stage M3h: `team#n` of the tasks the runner before this one held, released at start
+    /// `team#n` of the tasks the runner before this one held, released at start
     /// with `runner restarted`, and of those dropped locally (no longer held by this runner).
     pub handed_back: Vec<String>,
     pub dropped_at_start: Vec<String>,
     /// `team#n` of lease files of teams no longer in the settings (not handed back).
     pub lease_files_other_teams: Vec<String>,
-    /// Stage M4h step 1: `container` once the docker CLI answered at start for a product whose
+    /// `container` once the docker CLI answered at start for a product whose
     /// workers run in containers (presence declares it); None: on the host.
     #[serde(skip)]
     pub isolation: Option<String>,
-    /// Stage M4h step 1 review: workers were set up but this runner takes no work (container
-    /// mode without a released worker image, step 2): presence reports a pool of 0.
+    /// Workers were set up but this runner takes no work (container
+    /// mode without a released worker image): presence reports a pool of 0.
     #[serde(skip)]
     pub work_refused: bool,
-    /// Stage M3h: what the cleanup of finished work did, and the tampered worktrees kept.
+    /// What the cleanup of finished work did, and the tampered worktrees kept.
     pub cleanup: CleanupStatus,
-    /// Stage M3i: the remotes served (the settings' allowlist), their mirrors' sizes and the
+    /// The remotes served (the settings' allowlist), their mirrors' sizes and the
     /// last fetch and push of each (fixed words only; there is no credential in a URL).
     pub remotes: Vec<RemoteStatus>,
     pub mirrors_removed: u64,
-    /// Stage M4j C-W1: the plan kind, what is taken from other accounts and why not.
+    /// The plan kind, what is taken from other accounts and why not.
     pub accepts: AcceptStatus,
-    /// Stage M4j C-W1: what is taken from other accounts now (presence and matching follow).
+    /// What is taken from other accounts now (presence and matching follow).
     #[serde(skip)]
     pub foreign: matching::Foreign,
     #[serde(skip)]
     pub plan: Option<plan::PlanKind>,
-    /// Stage M4j C-W1 review: the `accepts` value of the last presence report the server
+    /// The `accepts` value of the last presence report the server
     /// acknowledged (None: none acknowledged yet; `Some(None)`: one without `accepts`).
     #[serde(skip)]
     pub accepts_acked: Option<Option<serde_json::Value>>,
-    /// Stage M4l C-W5: the bundle relay's last export and landing per task (fixed words).
+    /// The bundle relay's last export and landing per task (fixed words).
     pub relay: Vec<RelayStatus>,
-    /// Stage M4l C-R4: results held for a person of this account (from the relay's state
+    /// Results held for a person of this account (from the relay's state
     /// file, so a restart still counts them).
     pub relay_held: usize,
-    /// Stage M4l C-R4 review: why the bundle relay stopped at start (its state file cannot be
+    /// Why the bundle relay stopped at start (its state file cannot be
     /// read); None while it runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relay_off: Option<String>,
-    /// Stage M5b: whether the server refuses this client as too old, read when asked for.
+    /// Whether the server refuses this client as too old, read when asked for.
     pub client_version: ClientVersion,
 }
 
-/// Stage M5b: `clientVersion` of the status: `{"state": "ok" | "too_old", "version",
+/// `clientVersion` of the status: `{"state": "ok" | "too_old", "version",
 /// "minimum", "since"}` (the last two null unless too old). It looks at the runner's request
 /// gate, so it is never out of date.
 #[derive(Debug, Clone, Default)]
@@ -242,7 +242,7 @@ impl Serialize for ClientVersion {
     }
 }
 
-/// Stage M4l C-W5: one task's last relay step in the status.
+/// One task's last relay step in the status.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RelayStatus {
@@ -250,16 +250,16 @@ pub struct RelayStatus {
     pub task: String,
     /// `export` or `landing`.
     pub step: String,
-    /// `exported`, `refused` or `landed`; stage M4l C-R4: `held`, `dropped`, and for the step
+    /// `exported`, `refused` or `landed`; also `held`, `dropped`, and for the step
     /// `review` the verdict (`pass`, `doubt`, `fail`).
     pub result: String,
     pub at: String,
-    /// Stage M4l C-R4: the review's tokens (every model together), when it reported any.
+    /// The review's tokens (every model together), when it reported any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tokens: Option<i64>,
 }
 
-/// Stage M4j C-W1: other accounts' tasks in the status (fixed words only: never the output of
+/// Other accounts' tasks in the status (fixed words only: never the output of
 /// `claude auth status`).
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -315,7 +315,7 @@ impl AcceptStatus {
     }
 }
 
-/// Stage M4j C-W1: the program asked for the sign-in: `[claude] command`, else `claude`
+/// The program asked for the sign-in: `[claude] command`, else `claude`
 /// looked up in the allow-listed `PATH` (as for the worker).
 fn plan_command(settings: &Settings) -> std::path::PathBuf {
     settings
@@ -325,13 +325,13 @@ fn plan_command(settings: &Settings) -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("claude"))
 }
 
-/// Stage M4j C-W1 review: the `accepts` presence sends for the policy in the status now.
+/// The `accepts` presence sends for the policy in the status now.
 fn expected_accepts(status: &SharedStatus) -> Option<serde_json::Value> {
     let st = status.lock().unwrap_or_else(|e| e.into_inner());
     presence::accepts_of(&st.foreign, st.plan, presence::SERVER_HAS_COMPANY_FIELDS).0
 }
 
-/// Stage M4j C-W1 review: wait (polling) until the server acknowledged a presence report
+/// Wait (polling) until the server acknowledged a presence report
 /// carrying `want` as `accepts`; false after `limit`.
 async fn wait_acked(
     status: &SharedStatus,
@@ -355,7 +355,7 @@ async fn wait_acked(
     }
 }
 
-/// Stage M4j C-W1: read the sign-in off the runtime thread and apply it ([`apply_plan`]);
+/// Read the sign-in off the runtime thread and apply it ([`apply_plan`]);
 /// the policy now in the status.
 async fn read_plan(
     accept: &settings::Accept,
@@ -377,7 +377,7 @@ async fn read_plan(
         .clone()
 }
 
-/// Stage M4j C-W1: a new plan read: the policy and the status from it; logged when what is
+/// A new plan read: the policy and the status from it; logged when what is
 /// taken changes (never the program's output). True when the policy changed.
 fn apply_plan(
     accept: &settings::Accept,
@@ -412,14 +412,14 @@ fn apply_plan(
     changed
 }
 
-/// One allowlisted remote in the status (stage M3i).
+/// One allowlisted remote in the status.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteStatus {
     pub url: String,
     pub name: Option<String>,
     pub push: bool,
-    /// Stage M4l C-W5: this runner relays its account's bundle tasks for this remote
+    /// This runner relays its account's bundle tasks for this remote
     /// (`bundle = true`; landing is local).
     pub bundle: bool,
     /// Bytes of its mirror (None: no mirror yet).
@@ -437,7 +437,7 @@ pub struct NetResult {
     pub result: String,
 }
 
-/// What the cleanup of finished work did since the start (stage M3h).
+/// What the cleanup of finished work did since the start.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CleanupStatus {
@@ -468,7 +468,7 @@ pub struct TamperedStatus {
     pub age_secs: u64,
 }
 
-/// The pool's numbers (stage M2d).
+/// The pool's numbers.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PoolStatus {
@@ -498,7 +498,7 @@ pub struct LimitedStatus {
 pub struct WorkerStatus {
     /// The slot's number (stable while it is open).
     pub id: u32,
-    /// `idle`, `claiming`, `preparing`, `working`, `submitting`, `stopping`; stage M3l:
+    /// `idle`, `claiming`, `preparing`, `working`, `submitting`, `stopping`, and
     /// `waiting_answer` (the worker asked a question and waits, still started, for its answer).
     pub state: String,
     /// `team#n` while it has a task.
@@ -508,32 +508,32 @@ pub struct WorkerStatus {
     pub product: String,
     pub branch: Option<String>,
     pub worktree: Option<String>,
-    /// Stage M3k: the task's workspace kind (`local`, `git`, `none`) once its run prepares it
+    /// The task's workspace kind (`local`, `git`, `none`) once its run prepares it
     /// (absent before, so the key list of an idle worker is as it was).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
-    /// The worker's permission profile (stage M2c).
+    /// The worker's permission profile.
     pub profile: Option<profile::ProfileSummary>,
     /// Automatic refusals and allowed calls so far.
     pub refused: u64,
     pub allowed: u64,
-    /// Stage M2e: what the current task has used so far and its limits (null while idle or
+    /// What the current task has used so far and its limits (null while idle or
     /// before its worker started).
     pub usage: Option<usage::TaskUsage>,
     /// Everything this slot did since the runner started.
     pub totals: usage::Totals,
-    /// Stage M3j: the current attempt's checkpoints (null before the first).
+    /// The current attempt's checkpoints (null before the first).
     pub checkpoints: Option<CheckpointStatus>,
-    /// Stage M3j: the attempt number whose checkpoint this attempt continues (its worktree
+    /// The attempt number whose checkpoint this attempt continues (its worktree
     /// started at that commit).
     pub continued_from: Option<i64>,
-    /// Stage M3l: the question the worker waits on (null when it waits on none).
+    /// The question the worker waits on (null when it waits on none).
     pub question: Option<QuestionStatus>,
-    /// Stage M3m: the approval request the worker waits on (null when it waits on none).
+    /// The approval request the worker waits on (null when it waits on none).
     pub approval: Option<ApprovalStatus>,
 }
 
-/// Stage M3l: what `cosmea runner status` shows about a worker waiting for an answer.
+/// What `cosmea runner status` shows about a worker waiting for an answer.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct QuestionStatus {
@@ -545,7 +545,7 @@ pub struct QuestionStatus {
     pub wait_secs: u64,
 }
 
-/// Stage M3m: what `cosmea runner status` shows about a worker waiting for an approval.
+/// What `cosmea runner status` shows about a worker waiting for an approval.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalStatus {
@@ -561,7 +561,7 @@ pub struct ApprovalStatus {
     pub wait_secs: u64,
 }
 
-/// Stage M3j: what `cosmea runner status` shows about a worker's checkpoints.
+/// What `cosmea runner status` shows about a worker's checkpoints.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckpointStatus {
@@ -616,7 +616,7 @@ pub struct Runner {
     log: Log,
     status: SharedStatus,
     serves: Serves,
-    /// Stage M4j C-W1: what is taken from other accounts (follows `status.foreign`).
+    /// What is taken from other accounts (follows `status.foreign`).
     foreign: matching::Foreign,
     cursor: i64,
     decisions: HashMap<(String, i64), Decision>,
@@ -627,7 +627,7 @@ pub struct Runner {
     repos_rx: Option<watch::Receiver<Vec<settings::Repo>>>,
     /// Reads that changes asked for and that have not succeeded yet.
     pending: Pending,
-    /// Stage M3l: runs parked on a question, woken by its `question.*` change rows.
+    /// Runs parked on a question, woken by its `question.*` change rows.
     #[cfg(unix)]
     wakes: answers::Wakes,
     /// When a failed pending read is tried again.
@@ -637,7 +637,7 @@ pub struct Runner {
     work: Option<pool::Work>,
     done_tx: tokio::sync::mpsc::UnboundedSender<Done>,
     done_rx: Option<tokio::sync::mpsc::UnboundedReceiver<Done>>,
-    /// This runner's uid (`/v1/me`): its open attempts are its held tasks (stage M3h).
+    /// This runner's uid (`/v1/me`): its open attempts are its held tasks.
     runner_uid: String,
     /// Tasks with a directory under the work directory (the cleanup looks at their changes).
     records: HashSet<(String, i64)>,
@@ -647,7 +647,7 @@ pub struct Runner {
     cleanup_retry: HashMap<(String, i64), (tokio::time::Instant, u32)>,
     /// The configured work directory (each runner works in its own folder of it).
     top_work_dir: Option<std::path::PathBuf>,
-    /// Stage M4l C-W5: the bundle relay's task list (tasks a change row names).
+    /// The bundle relay's task list (tasks a change row names).
     #[cfg(unix)]
     relay_tx: Option<tokio::sync::mpsc::UnboundedSender<(String, i64)>>,
 }
@@ -660,7 +660,7 @@ struct Pending {
     all: bool,
     teams: BTreeSet<String>,
     tasks: BTreeSet<(String, i64)>,
-    /// Tasks worked here whose state is read for the cleanup (stage M3h).
+    /// Tasks worked here whose state is read for the cleanup.
     cleanup: BTreeSet<(String, i64)>,
 }
 
@@ -821,11 +821,11 @@ impl Runner {
         })
     }
 
-    /// Run workers for the tasks it decides to take (a pool of them from stage M2d). Without
-    /// this the runner only logs what it would take (stage M2a).
+    /// Run workers for the tasks it decides to take. Without
+    /// this the runner only logs what it would take.
     #[cfg(unix)]
     pub fn enable_work(&mut self, mut setup: job::WorkSetup) {
-        // Each runner (server and account) in its own folder of the work directory (stage M3h).
+        // Each runner (server and account) in its own folder of the work directory.
         self.top_work_dir = Some(setup.work_dir.clone());
         setup.work_dir = setup
             .work_dir
@@ -866,7 +866,7 @@ impl Runner {
             let now = tokio::time::Instant::now();
             w.cooldown.retain(|_, t| *t > now);
             let limited = w.limits.current();
-            // Stage M5b: no claim while the server refuses this client (a claim refused here
+            // No claim while the server refuses this client (a claim refused here
             // would also keep its task from being tried for `retry_after`).
             let refused = self.api.too_old().is_some();
             let running: HashSet<(String, i64)> =
@@ -976,7 +976,7 @@ impl Runner {
                 let (stop_tx, stop_rx) = watch::channel(false);
                 let done = self.done_tx.clone();
                 let k = key.clone();
-                // Stage M4j C-W1 review: another account's task is claimed only after a fresh
+                // Another account's task is claimed only after a fresh
                 // read of the sign-in still allows it (own tasks never pay for this read).
                 let fresh = take.foreign.then(|| {
                     (
@@ -1000,7 +1000,7 @@ impl Runner {
                             let _ = done.send((k, job::Retry::Soon));
                             return;
                         }
-                        // Review fix: claim only once the server acknowledged a presence report
+                        // Claim only once the server acknowledged a presence report
                         // that carries these `accepts` (own tasks never wait for this).
                         let want = expected_accepts(&ctx.status);
                         if !wait_acked(&ctx.status, &want, ack_wait).await {
@@ -1017,7 +1017,7 @@ impl Runner {
                     // claimed task released.
                     let run = tokio::spawn(job::run(ctx.clone(), k.0.clone(), k.1, take, stop_rx));
                     let retry = match run.await {
-                        // Review fix: a scope refusal of another account's task is tried again
+                        // A scope refusal of another account's task is tried again
                         // (once per change) when the acknowledged presence changed since the
                         // claim began; one that persists stays skipped as before.
                         Ok((job::Outcome::NotClaimed(e), retry))
@@ -1237,7 +1237,7 @@ impl Runner {
         let Some(w) = self.work.as_mut() else {
             return Ok(());
         };
-        // Stage M4h step 2: the transport exists, the worker image does not yet (step 3): with
+        // The transport exists, the worker image does not yet: with
         // an image that is not a released worker image every task would fail and count against
         // the task and this runner. Such a runner takes no work, like a runner with workers
         // off, unless the development switch is set.
@@ -1310,7 +1310,7 @@ impl Runner {
             }
         }
         // A cost limit with no price for a product's model: its tasks are not started (each
-        // is logged when it would be); say so once now (stage M2e).
+        // is logged when it would be); say so once now.
         for (name, product) in &w.products {
             let b = w.setup.budget.and(
                 w.setup
@@ -1348,13 +1348,13 @@ impl Runner {
                 ));
             }
         }
-        // The timing invariant (stage M3h): refused before anything is claimed.
+        // The timing invariant: refused before anything is claimed.
         lease::check_timing(
             w.setup.self_stop,
             w.setup.tick,
             Duration::from_millis(w.setup.lease_ms.max(0) as u64),
         )?;
-        // Then what it held goes back to the board, and finished work is cleaned (stage M3h).
+        // Then what it held goes back to the board, and finished work is cleaned.
         self.hand_back().await;
         self.refresh_records();
         self.pending.cleanup.extend(self.records.iter().cloned());
@@ -1363,7 +1363,7 @@ impl Runner {
         let Some(w) = self.work.as_mut() else {
             return Ok(());
         };
-        // Stage M4h step 1: a product that runs its workers in containers needs the docker
+        // A product that runs its workers in containers needs the docker
         // CLI and its daemon now (never a silent fall back to the host); containers an earlier
         // run of this runner left are removed.
         let mut contained = false;
@@ -1509,7 +1509,7 @@ impl Runner {
                 handles.push((name, h));
             }
         }
-        // Every run gets the same `shutdown_timeout` (stage M2e): one still busy then (a
+        // Every run gets the same `shutdown_timeout`: one still busy then (a
         // release that does not answer, a step that does not look at the stop) is left, and
         // said so; the runner ends anyway and the server's lease expiry frees its task.
         let wait = w.setup.shutdown_timeout;
@@ -1538,7 +1538,7 @@ impl Runner {
         self.status.clone()
     }
 
-    /// Stage M5b: other waits between probes of a server that refuses this client (tests).
+    /// Other waits between probes of a server that refuses this client (tests).
     #[doc(hidden)]
     pub fn set_probe_waits(&self, first: Duration, max: Duration) {
         self.api.gate().set_waits(first, max);
@@ -1820,7 +1820,7 @@ impl Runner {
     }
 
     async fn relist_all(&mut self) -> Result<(), Fail> {
-        // Stage M4l C-W5: every re-list (the start after reading the change head, and every
+        // Every re-list (the start after reading the change head, and every
         // reset of the change stream) also makes the relay sweep: rows lost in between never
         // reach it, and its own first sweep runs before the head is read (a task made in that
         // window otherwise waited for its 5-minute sweep).
@@ -1922,7 +1922,7 @@ impl Runner {
         self.views.remove(key);
     }
 
-    /// Stage M4j C-W1: follow a new policy for other accounts' tasks (a plan read changed it):
+    /// Follow a new policy for other accounts' tasks (a plan read changed it):
     /// decide every known open task again before anything is claimed.
     fn refresh_foreign(&mut self) {
         let f = self
@@ -1943,7 +1943,7 @@ impl Runner {
         self.publish();
     }
 
-    /// Stage M4j C-W1: read the plan kind (only when `[accept]` opts in: otherwise it decides
+    /// Read the plan kind (only when `[accept]` opts in: otherwise it decides
     /// nothing and `claude` is not run), then again every [`plan::REREAD`] in the background.
     async fn start_plan(&mut self, shutdown: &watch::Receiver<bool>) {
         let accept = self.settings.accept.clone();
@@ -1975,7 +1975,7 @@ impl Runner {
         });
     }
 
-    /// Stage M4l C-W5: start the bundle relay when a `[[remote]]` has `bundle = true` and workers
+    /// Start the bundle relay when a `[[remote]]` has `bundle = true` and workers
     /// are on (the mirrors and the relay's folder live in the runner's work folder). It runs in
     /// its own task: its git runs on blocking threads, never in this loop.
     #[cfg(unix)]
@@ -2019,7 +2019,7 @@ impl Runner {
             product: Some(w.setup.product.clone()),
             program: w.setup.worker_mcp.iter().take(1).cloned().collect(),
             review: self.settings.review.clone(),
-            // Stage M4l C-R4: the review worker asks this runner's hook like any worker.
+            // The review worker asks this runner's hook like any worker.
             hook: Some(review::HookCtx {
                 grants: w.grants.clone(),
                 socket: w.setup.socket.clone(),
@@ -2028,7 +2028,7 @@ impl Runner {
                 deny_dirs: w.setup.deny_dirs.clone(),
                 checkouts: w.setup.checkouts.clone(),
             }),
-            // Stage M4l C-R2: check containers when a relayed remote names a `check` (the
+            // Check containers when a relayed remote names a `check` (the
             // user and group ids are read at the relay's start).
             checks: remotes_have_check.then(|| {
                 isolation::CheckSpec::new(
@@ -2127,9 +2127,9 @@ impl Runner {
                 continue;
             };
             let kind = c["kind"].as_str().unwrap_or("");
-            // Stage M3l: a parked run reads its question at once.
+            // A parked run reads its question at once.
             #[cfg(unix)]
-            // Stage M4l C-R3: and a run parked on a check (`check.running`, `check.done`).
+            // And a run parked on a check (`check.running`, `check.done`).
             if kind.starts_with("question.")
                 || kind.starts_with("approval.")
                 || kind.starts_with("check.")
@@ -2138,8 +2138,8 @@ impl Runner {
                     self.wakes.wake(&team, seq);
                 }
             }
-            // Stage M4l C-R2: a check requested of this account's task reaches the relay.
-            // Stage M4l C-R5: and a check that ended (`check.done`: a result, closed, expired):
+            // A check requested of this account's task reaches the relay.
+            // And a check that ended (`check.done`: a result, closed, expired):
             // a check of that task running here reads its state at once.
             #[cfg(unix)]
             if kind == "check.requested" || kind == "check.done" {
@@ -2149,9 +2149,9 @@ impl Runner {
                     let _ = tx.send((team.clone(), seq));
                 }
             }
-            // Stage M4k C-W4: a stored artifact (a bundle task's base) changes the task's
+            // A stored artifact (a bundle task's base) changes the task's
             // `baseReady`: the task is read again.
-            // Stage M4l C-R4: a landing record changed (a person confirmed or rejected a held
+            // A landing record changed (a person confirmed or rejected a held
             // result): only the relay looks.
             #[cfg(unix)]
             if kind.starts_with("landing.") {
@@ -2168,7 +2168,7 @@ impl Runner {
             if RELIST_KINDS.contains(&kind) {
                 self.pending.teams.insert(team.clone());
             }
-            // Stage M4l C-W5: the relay looks at a task a task or artifact row names.
+            // The relay looks at a task a task or artifact row names.
             #[cfg(unix)]
             if kind.starts_with("task.") || kind == "artifact.stored" {
                 if let (Some(tx), Some(seq)) =
@@ -2359,9 +2359,9 @@ impl Runner {
     }
 }
 
-/// Stage M3h: the hand-back after a restart and the cleanup of finished work ([`local`]).
+/// The hand-back after a restart and the cleanup of finished work ([`local`]).
 impl Runner {
-    /// The checkouts of the settings and (stage M3i) the mirrors of the allowlisted remotes:
+    /// The checkouts of the settings and the mirrors of the allowlisted remotes:
     /// the only repositories the cleanup touches.
     fn repo_paths(&self) -> Vec<std::path::PathBuf> {
         let mut v: Vec<std::path::PathBuf> = self
@@ -2383,7 +2383,7 @@ impl Runner {
         v
     }
 
-    /// Stage M3i: mirrors unused for `mirror_keep` that no task directory names and no run
+    /// Mirrors unused for `mirror_keep` that no task directory names and no run
     /// holds are removed; the sizes of the rest go to the status.
     #[cfg(unix)]
     fn tend_mirrors(&mut self) {
@@ -2484,7 +2484,7 @@ impl Runner {
         Ok(out)
     }
 
-    /// Stage M3j: the allowlisted remote whose mirror is `repo` (a `git` task's repository).
+    /// The allowlisted remote whose mirror is `repo` (a `git` task's repository).
     #[cfg(unix)]
     fn remote_of_mirror(&self, repo: &std::path::Path) -> Option<remote::RemoteEntry> {
         let w = self.work.as_ref()?;
@@ -2497,7 +2497,7 @@ impl Runner {
             .cloned()
     }
 
-    /// Stage M3j: at a restart hand-back, push the runner's own last commit of a `git` task
+    /// At a restart hand-back, push the runner's own last commit of a `git` task
     /// (recorded in the lease file, still the branch's head) when it is not on the remote yet:
     /// the push scan from the task's start (its `refs/cosmea/task/<dir>` ref; none: no push),
     /// the same push (a fast-forward of the runner's own branch), then the location on the
@@ -2552,7 +2552,7 @@ impl Runner {
                 ],
             )
             .map_err(|_| "the task's start is not known".to_string())?;
-            // Every commit that would go, each with its own message (stage M3j review):
+            // Every commit that would go, each with its own message:
             // nothing from before the restart is trusted.
             let from = prev.clone().unwrap_or_else(|| start.trim().to_string());
             let deadline = std::time::Instant::now() + scan_limit;
@@ -2638,7 +2638,7 @@ impl Runner {
                 Some(epoch) if epoch == l.epoch => {
                     let extra = match (l.commit.clone(), local::known_repo(&d.record, &repos)) {
                         (Some(c), Some(r)) => {
-                            // Stage M3j: the runner's own commit, already made, goes to the
+                            // The runner's own commit, already made, goes to the
                             // task's repository before the release (never a new commit).
                             if let Some(e) = self.remote_of_mirror(r) {
                                 self.push_at_restart(d, l.epoch, r, &e, &c).await;
@@ -2646,7 +2646,7 @@ impl Runner {
                             let (r, b) = (r.clone(), d.branch.clone());
                             let (head, pushed) = tokio::task::spawn_blocking(move || {
                                 let head = local::branch_head(&r, &b);
-                                // Stage M3i: a mirror notes what was pushed.
+                                // A mirror notes what was pushed.
                                 let pushed = local::is_mirror(&r)
                                     && head.is_some()
                                     && job::git(
@@ -2704,7 +2704,7 @@ impl Runner {
                 }
             }
             local::end_lease(&d.path);
-            // Stage M3k: a `none` task's directory holds nothing to keep (handed back or
+            // A `none` task's directory holds nothing to keep (handed back or
             // dropped, its next attempt starts in a new one).
             if d.record.is_scratch() {
                 if let Err(e) = local::remove_scratch(&work_dir, &d.path) {

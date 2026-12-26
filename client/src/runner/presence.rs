@@ -1,6 +1,6 @@
 //! Presence reports (`PUT /v1/runner/presence`): what this computer serves and how its pool
 //! stands, at a steady interval and at once when what it serves, its pool's idle and busy
-//! counts or its products' usage limits change (stage M2d; with workers off the counts are 0).
+//! counts or its products' usage limits change (with workers off the counts are 0).
 
 use std::time::Duration;
 
@@ -13,16 +13,16 @@ use super::SharedStatus;
 use crate::api::{explain, Api};
 use crate::Token;
 
-/// Stage M4j C-W1: whether the server takes presence `accepts.companyOnly` and `planKind`
-/// (step S-W2; the server refuses unknown fields). Flipped to true by step C-W4 (S-W2 is
-/// merged). While false neither field is sent, and a runner that would need `companyOnly`
+/// Whether the server takes presence `accepts.companyOnly` and `planKind`
+/// (the server refuses unknown fields). While false neither field is sent, and a runner
+/// that would need `companyOnly`
 /// (`[accept] same_company = true`) takes no other account's task at all. A consumer plan
 /// never sends `companyOnly` ([`super::matching::SAME_COMPANY_PERSONAL`]).
 pub const SERVER_HAS_COMPANY_FIELDS: bool = true;
 
-/// Stage M4j C-W1: the `accepts` object and `planKind` for what this runner takes from other
+/// The `accepts` object and `planKind` for what this runner takes from other
 /// accounts. `accepts` is absent when it takes none (the server's default: own tasks only, so
-/// the body is the one before C-W1).
+/// the body is the one from before `accepts` existed).
 pub fn accepts_of(
     foreign: &super::matching::Foreign,
     plan: Option<super::plan::PlanKind>,
@@ -129,7 +129,7 @@ pub fn body(
     )
 }
 
-/// [`body`] with stage M4j C-W1's `accepts` and `planKind` ([`accepts_of`]).
+/// [`body`] with the `accepts` and `planKind` ([`accepts_of`]).
 #[allow(clippy::too_many_arguments)]
 pub fn body_with(
     settings: &Settings,
@@ -162,7 +162,7 @@ pub fn body_with(
         "limited": limited,
         "clientVersion": crate::api::VERSION,
     });
-    // Stage M4h step 1: declared only when workers really run in containers (the docker CLI
+    // Declared only when workers really run in containers (the docker CLI
     // answered at start); without it the server keeps `none`, as before.
     if let Some(i) = isolation {
         b["isolation"] = json!(i);
@@ -319,7 +319,7 @@ pub async fn run(
                     {
                         let mut st = status.lock().unwrap_or_else(|e| e.into_inner());
                         st.presence_at = Some(super::log::utc_now());
-                        // Stage M4j C-W1 review: what the server now knows this runner accepts
+                        // What the server now knows this runner accepts
                         // (a foreign claim waits for it).
                         st.accepts_acked = Some(b.get("accepts").cloned());
                     }
@@ -406,7 +406,7 @@ mod tests {
         let s =
             Settings::parse("teams = [\"t\"]\nproducts = [\"claude\"]\ntypes = [\"implement\"]\n")
                 .unwrap();
-        // What `body` sent before C-W1, key for key and byte for byte.
+        // What `body` sent before `accepts` existed, key for key and byte for byte.
         let before = json!({
             "products": ["claude"], "types": ["implement"], "repositories": ["r"],
             "poolMin": 0, "poolMax": 1, "workersIdle": 0, "workersBusy": 0,

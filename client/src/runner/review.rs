@@ -1,5 +1,4 @@
-//! Stage M4l step C-R4: the issuer's security review of returned work
-//! (stage M4l C-R4 design notes, not in this repository).
+//! The issuer's security review of returned work.
 //!
 //! A result that passed the mechanical checks (`bundle::check_result`, the secret scan, marks)
 //! is read by the issuer's own product and model, headless, with a **read-only closed tool
@@ -193,11 +192,11 @@ pub fn brief(
     brief_with_scans(team, seq, title, body, files, outside, diff, tag, &[])
 }
 
-/// Piece G: most outside-scanner lines in a brief, and the longest one (characters).
+/// Most outside-scanner lines in a brief, and the longest one (characters).
 pub const MAX_BRIEF_SCAN_LINES: usize = 120;
 pub const MAX_BRIEF_SCAN_CHARS: usize = 400;
 
-/// Piece G: [`brief`] with the outside scanners' report lines (`scans`: tool, rule, path and
+/// [`brief`] with the outside scanners' report lines (`scans`: tool, rule, path and
 /// line; empty: no scanner section), inside the same quoted-data block, labelled as tool
 /// output that may be wrong, at most [`MAX_BRIEF_SCAN_LINES`] lines. Pure.
 #[allow(clippy::too_many_arguments)]
@@ -756,7 +755,7 @@ mod tests {
         assert!(b.contains("DATA written by another account"));
     }
 
-    /// Piece G: the scanners' lines sit inside the quoted block, labelled as tool output that
+    /// The scanners' lines sit inside the quoted block, labelled as tool output that
     /// may be wrong, capped; a hostile end marker in a scanner line (a path) stays data; no
     /// lines: no scanner section (the brief is the plain one).
     #[test]

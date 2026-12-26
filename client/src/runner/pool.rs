@@ -1,4 +1,4 @@
-//! The worker pool (stage M2d): slots per product, how many to open and close, the usage
+//! The worker pool: slots per product, how many to open and close, the usage
 //! limits products report, and the suggested size.
 //!
 //! **What "warm" means here.** A Claude Code process is started with its working directory
@@ -8,7 +8,7 @@
 //! none can be changed in a running process, so a process started before its task is known
 //! could serve no task safely; and one process (one conversation) is never given a second
 //! task. A pool **slot** is therefore capacity, not a process: an idle slot runs nothing, and
-//! its process is started when a task is claimed for it (the M2c sequence, unchanged).
+//! its process is started when a task is claimed for it (the sequence is unchanged).
 //! `pool_min` keeps that many slots open (reported as idle workers); more open while there
 //! is work this runner would take, one per `pool_grow_secs`, up to `pool_max`; a slot idle
 //! for `pool_idle_secs` above `pool_min` closes. Since no process outlives its task, there is
@@ -26,8 +26,7 @@ use super::worker::Limit;
 /// The server's longest usage limit (`server/src/runners.rs` `LIMIT_MAX_SECS`).
 pub const LIMIT_MAX_SECS: i64 = 7 * 24 * 3600;
 
-/// What one worker process uses, for the suggestion (the design's figure; see
-/// the stage M2d design notes, not in this repository, for what was measured).
+/// What one worker process uses, for the suggestion (the design's figure).
 pub const PER_WORKER_BYTES: i64 = 1 << 30;
 /// Memory left for the rest of the computer before any worker.
 pub const RESERVED_BYTES: i64 = 4 << 30;
@@ -188,7 +187,7 @@ pub struct Work {
     pub cooldown: std::collections::HashMap<(String, i64), Instant>,
     /// Repositories no task is taken for until the runner restarts.
     pub blocked: std::collections::HashSet<std::path::PathBuf>,
-    /// Stage M4k C-W4: tasks this runner does not take again until it restarts (a write-only
+    /// Tasks this runner does not take again until it restarts (a write-only
     /// task whose worker changed nothing).
     pub blocked_tasks: std::collections::HashSet<(String, i64)>,
     /// The runner-wide lease ticker.

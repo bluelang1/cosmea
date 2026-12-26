@@ -1,9 +1,8 @@
-//! Workers: one agent program driven by the runner (stage M2b: Claude Code; the interface is
-//! what M2d's pool and M2f's Codex build on).
+//! Workers: one agent program driven by the runner (Claude Code; the interface is
+//! what the pool and a Codex worker build on).
 //!
 //! A [`Product`] starts a [`Worker`] *warm*: the process runs and has been given no message, so
-//! it has cost nothing yet (measured for Claude Code: the warm worker spike research notes,
-//! not in this repository).
+//! it has cost nothing yet (measured for Claude Code).
 //! The runner writes the brief with [`Worker::send`]; every turn ends with one
 //! [`Event::TurnDone`] carrying the turn's own token numbers. [`Worker::close_input`] lets the
 //! program end by itself; [`Worker::kill`] ends its whole process group at once.
@@ -32,21 +31,21 @@ pub enum Event {
         usage: Usage,
         model: Option<String>,
         /// The turn's tokens per model, merged from the stream's messages and the result by
-        /// the rule in `worker::claude` (stage M2e).
+        /// the rule in `worker::claude`.
         meter: Meter,
         /// The program's running total for the process (Claude Code's `modelUsage`): a floor
         /// for the attempt, never added to it.
         cumulative: Meter,
         /// Calls the program refused this turn (`permission_denials`).
         denied: Vec<Denial>,
-        /// The product said its usage limit is reached (stage M2d).
+        /// The product said its usage limit is reached.
         limited: Option<Limit>,
     },
-    /// A line of output that is not the turn's end (stage M2e): the worker is alive. With
+    /// A line of output that is not the turn's end: the worker is alive. With
     /// `Some`, the current turn's tokens so far (per model, deduplicated; they only grow).
     Progress(Option<Meter>),
     /// The model the main loop runs on, as the program says (`system/init`, its messages),
-    /// when it is first seen or changes (stage M2e; the runner prices a configured alias by it).
+    /// when it is first seen or changes (the runner prices a configured alias by it).
     Model(String),
     /// The process ended. `detail` is the end of its stderr (cleaned, capped).
     Exited { code: Option<i32>, detail: String },
@@ -88,7 +87,7 @@ pub struct StartSpec {
     /// in the task's private directory, removed after the run). None: refused by products
     /// that need one.
     pub settings_file: Option<PathBuf>,
-    /// Stage M3k: the closed tool list (a `none` workspace, and write-only since C-W3): the
+    /// The closed tool list (a `none` workspace, and write-only): the
     /// product offers only the file tools (its other built-in tools do not exist for the
     /// agent), no slash commands, and reads no memory file. Jobs set it only through
     /// [`StartSpec::for_profile`], with the matching environment.
@@ -96,7 +95,7 @@ pub struct StartSpec {
 }
 
 impl StartSpec {
-    /// Stage M4j C-W3: the one way a job builds a worker's start: the closed tool list flag
+    /// The one way a job builds a worker's start: the closed tool list flag
     /// and its environment (no memory files) both come from `profile.closed`, so a closed
     /// profile (`none`, write-only) can never start with the full tool set or the memory
     /// files on. `env` is the job's own (the socket); the closed pair is appended after it.
@@ -121,7 +120,7 @@ impl StartSpec {
         }
     }
 
-    /// Stage M4h step 5: another account's task (`foreign`) never loads a `CLAUDE.md` or other
+    /// Another account's task (`foreign`) never loads a `CLAUDE.md` or other
     /// memory file: every entry of [`claude::ENV_SCRATCH`]'s names is replaced by exactly one
     /// `=1` (it already is set for the closed profiles foreign tasks get today; this keeps it
     /// if that changes). It stops memory files only: repository skills, agents and commands
@@ -159,18 +158,18 @@ pub trait Product: Send + Sync {
     }
     /// Start a warm worker.
     fn start(&self, spec: StartSpec) -> Result<Worker, String>;
-    /// Stage M4l C-R4: start the issuer's read-only security review worker (`Read`, `Glob`,
+    /// Start the issuer's read-only security review worker (`Read`, `Glob`,
     /// `Grep` only, no slash commands, no memory files). A product that cannot: Err, and the
     /// result is held for a person (never landed).
     fn start_review(&self, spec: StartSpec) -> Result<Worker, String> {
         let _ = spec;
         Err("this product does not run security reviews".into())
     }
-    /// Stage M4h step 1: the container its workers run in (None: on the host).
+    /// The container its workers run in (None: on the host).
     fn container(&self) -> Option<&crate::runner::isolation::ContainerSpec> {
         None
     }
-    /// Stage M4h step 2: start a container worker on `transport` (its run volume mounted; the
+    /// Start a container worker on `transport` (its run volume mounted; the
     /// transport is torn down after the container's confirmed removal, and the worker's
     /// [`Worker::wait_removed`] says true only when that succeeded too). A product without
     /// containers refuses.
@@ -191,7 +190,7 @@ pub struct Worker {
     killer: Box<dyn Fn() + Send + Sync>,
     pub pid: Option<u32>,
     exited: bool,
-    /// Stage M4h: the worker's container: whether its removal is confirmed (None: not yet
+    /// The worker's container: whether its removal is confirmed (None: not yet
     /// known) and how long to wait for that answer. None: no container (on the host).
     removal: Option<(
         tokio::sync::watch::Receiver<Option<bool>>,
@@ -216,7 +215,7 @@ impl Worker {
         }
     }
 
-    /// Stage M4h: the worker runs in a container; `removal` says when it is confirmed gone.
+    /// The worker runs in a container; `removal` says when it is confirmed gone.
     pub fn with_removal(
         mut self,
         removal: tokio::sync::watch::Receiver<Option<bool>>,

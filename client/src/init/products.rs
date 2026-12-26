@@ -1,4 +1,4 @@
-//! Stages M5j2 and M5j3: `init` registers cosmea with Claude Code, Codex and Gemini CLI, each
+//! `init` registers cosmea with Claude Code, Codex and Gemini CLI, each
 //! through that product's own command. The rules are in [`super`]'s comment.
 //!
 //! | product     | reads                                             | changes, only what is missing |
@@ -553,7 +553,7 @@ impl Products<'_> {
 }
 
 /// The first `.gemini/.env` or `.env` in `folder` or a folder above it, up to `/`: by the reading
-/// of Gemini CLI's `settings.ts` (stage M5j3 design notes, not in this repository), the file it
+/// of Gemini CLI's `settings.ts`, the file it
 /// loads into its own environment when it runs in `folder`. Only whether a name is there is
 /// looked at (also a link, also one leading nowhere); the file is never opened.
 fn env_file_above(folder: &Path) -> Option<PathBuf> {

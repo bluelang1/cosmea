@@ -1,5 +1,4 @@
-//! Stage M3m: approval requests from the runner (stage M3m design notes, not in this
-//! repository; the server side is stage M3g, `server/src/approvals.rs`).
+//! Approval requests from the runner (the server side is `server/src/approvals.rs`).
 //!
 //! When the pre-tool hook refuses an action under an *askable* rule, the runner (never the
 //! agent: there is no agent tool for it) may put that exact action to the board:
@@ -67,7 +66,7 @@ pub fn risk(rule: Rule) -> Option<&'static str> {
 pub enum NotAsked {
     /// The rule is not askable ([`risk`]).
     Rule,
-    /// The closed tool list (`none`, stage M3k; write-only, C-W3): nothing there is askable.
+    /// The closed tool list (`none`; write-only): nothing there is askable.
     Scratch,
     /// A tool whose summary would not show its whole input (file contents, a second path).
     Tool,
@@ -112,7 +111,7 @@ pub fn normal(p: &Profile, tool: &str, input: &Value, cwd: Option<&str>) -> Opti
     // Where the call runs, as the hook reports it (resolved; `-` when it does not say): the
     // allow-once entry is for that directory only.
     let at = match cwd.filter(|c| !c.is_empty()) {
-        // Stage M4h step 2: a container worker's `/work…` is the worktree on the host.
+        // A container worker's `/work…` is the worktree on the host.
         Some(c) if c.starts_with('/') && !c.chars().any(char::is_control) => {
             let c = Path::new(c);
             let host = p
@@ -165,7 +164,7 @@ fn resolve(p: &Profile, raw: &str) -> Option<PathBuf> {
         PathBuf::from(raw)
     };
     let abs = if expanded.is_absolute() && p.in_container {
-        // Stage M4h step 2: `/work` is the worktree; another container place is never asked
+        // `/work` is the worktree; another container place is never asked
         // about (the host cannot judge it, and its host spelling must not reach the agent).
         from_container(&p.worktree, &expanded)?
     } else if expanded.is_absolute() {
@@ -308,7 +307,7 @@ pub fn askable(
     cwd: Option<&str>,
 ) -> Result<Action, NotAsked> {
     risk(rule).ok_or(NotAsked::Rule)?;
-    // Stage M4j C-W3: never under the closed tool list (`none`, and write-only: another
+    // Never under the closed tool list (`none`, and write-only: another
     // account's task, whose refusals are final).
     if p.closed {
         return Err(NotAsked::Scratch);
@@ -650,7 +649,7 @@ mod tests {
         assert_eq!(ask("git push origin main"), Err(NotAsked::Rule));
         assert_eq!(ask("sudo ls"), Err(NotAsked::Rule));
         assert_eq!(ask("npm x ~/.ssh/id_rsa"), Err(NotAsked::Rule));
-        // Not one plain command: never asked (review M3m: a compound line was sent under the
+        // Not one plain command: never asked (a compound line was sent under the
         // first part's low rule).
         for line in [
             "npm install && python3 evil.py",
@@ -738,7 +737,7 @@ mod tests {
         let cred = json!({ "file_path": "~/.ssh/id_rsa" });
         let r = deny(&p, "Read", &cred);
         assert_eq!(askable(&p, "Read", &cred, r, None), Err(NotAsked::Rule));
-        // Stage M4j C-W3: a write-only profile (closed, with a repository) asks nothing
+        // A write-only profile (closed, with a repository) asks nothing
         // either: another account's refusals are final.
         let mut wo = p.clone();
         wo.closed = true;

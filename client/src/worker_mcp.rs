@@ -15,7 +15,7 @@ pub const ENV_KEY: &str = "COSMEA_WORKER_KEY";
 pub const ENV_SOCKET: &str = "COSMEA_WORKER_SOCKET";
 pub const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
-/// Stage M4h step 2: how long a connection to the in-container socket is tried again while
+/// How long a connection to the in-container socket is tried again while
 /// the socket is missing or refuses (the worker's gate may come up a moment late).
 pub const CONNECT_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -75,8 +75,8 @@ async fn call_runner(socket: &str, key: &str, tool: &str, args: &Value) -> (Stri
             v["isError"].as_bool().unwrap_or(true),
         ))
     };
-    // Stage M3j: a checkpoint commits and pushes before it answers (bounded by the runner);
-    // stage M4l C-R3: so does `run_checks` (commit, scan, upload, request).
+    // A checkpoint commits and pushes before it answers (bounded by the runner);
+    // so does `run_checks` (commit, scan, upload, request).
     let wait = crate::runner::worker_api::long_call_wait(tool)
         .unwrap_or(std::time::Duration::from_secs(90));
     match tokio::time::timeout(wait, r).await {
@@ -91,7 +91,7 @@ pub async fn handle(msg: &Value, socket: &str, key: &str) -> Option<Value> {
     handle_with(msg, socket, key, false).await
 }
 
-/// [`handle`]; `closed` (stage M4k C-W4, `--closed`): the closed tool descriptions.
+/// [`handle`]; `closed` (`--closed`): the closed tool descriptions.
 pub async fn handle_with(msg: &Value, socket: &str, key: &str, closed: bool) -> Option<Value> {
     let id = msg.get("id")?.clone();
     let method = msg["method"].as_str().unwrap_or("");
@@ -135,12 +135,12 @@ pub async fn handle_with(msg: &Value, socket: &str, key: &str, closed: bool) -> 
 }
 
 /// Serve stdin/stdout until stdin ends. The worker key comes from `key_file` (how the runner
-/// starts it since stage M2e: a 0600 file beside the worktree), else the environment.
+/// starts it: a 0600 file beside the worktree), else the environment.
 pub async fn run(key_file: Option<&std::path::Path>) -> Result<(), String> {
     run_with(key_file, false).await
 }
 
-/// [`run`]; `closed`: the tool descriptions of a write-only job (stage M4k C-W4).
+/// [`run`]; `closed`: the tool descriptions of a write-only job.
 pub async fn run_with(key_file: Option<&std::path::Path>, closed: bool) -> Result<(), String> {
     let key = match key_file {
         Some(f) => read_key_file(f).ok_or_else(|| {
@@ -220,7 +220,7 @@ pub async fn hook_decision(input: &[u8], socket: Option<&str>, key: Option<&str>
         "tool": ev["tool_name"].as_str().unwrap_or(""),
         "input": ev.get("tool_input").cloned().unwrap_or(Value::Null),
         "id": ev["tool_use_id"].as_str(),
-        // Stage M3m: where the call runs (an allow-once entry is for that directory only).
+        // Where the call runs (an allow-once entry is for that directory only).
         "cwd": ev["cwd"].as_str(),
     });
     let ask = async {
@@ -333,7 +333,7 @@ mod hook_tests {
 mod connect_tests {
     use super::*;
 
-    /// Stage M4h step 2: the in-container client waits a moment for a late gate; the host
+    /// The in-container client waits a moment for a late gate; the host
     /// path is one attempt.
     #[tokio::test]
     async fn only_the_in_container_socket_is_tried_again() {

@@ -8,7 +8,7 @@
 //!   secure store, where the token itself goes when there is one.
 //! - [`api`]: the HTTP calls; [`login`]: the device flow.
 //! - [`runner`]: `cosmea runner` (follows the board; with workers on, runs one agent worker
-//!   on a matching task, stage M2b); `worker_mcp`: `cosmea worker-mcp`, the worker's MCP
+//!   on a matching task);`worker_mcp`: `cosmea worker-mcp`, the worker's MCP
 //!   server (Unix only).
 //!
 //! The token text is never printed or logged: [`Token`]'s `Debug` and `Display` redact it.
