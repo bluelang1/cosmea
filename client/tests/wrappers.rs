@@ -1895,6 +1895,8 @@ mod release_scripts {
 
     const STAMP: &str = "stamp-version.sh";
     const PACK: &str = "pack-wrappers.sh";
+    const SECTION: &str = "changelog-section.sh";
+    const CHANGELOG: &str = "CHANGELOG.md";
     const ARCHIVES: [&str; 4] = [
         "cosmea-claude-plugin.tar.gz",
         "cosmea-codex-plugin.tar.gz",
@@ -2339,6 +2341,10 @@ mod release_scripts {
             (PACK, &[]),
             (PACK, &[""]),
             (PACK, &["a", "b"]),
+            (SECTION, &[]),
+            (SECTION, &["0.1.3", ""]),
+            (SECTION, &["0.1.3", "Up.*"]),
+            (SECTION, &["0.1.3", "Upgrading", "Added"]),
         ] {
             let run = bench.run(script, args);
             assert_eq!(run.code, 2, "{script} {args:?}");
@@ -2535,11 +2541,262 @@ mod release_scripts {
         assert_eq!(tree(&out).into_keys().collect::<Vec<_>>(), [".old"]);
     }
 
+    /// A changelog with the headings that are easy to confuse. `0.1.3` has text in its section
+    /// that a shell would run and that awk would read as an escape.
+    const SAMPLE: &str = r#"# Changelog
+
+## Unreleased
+
+### Upgrading
+
+- Not released yet.
+
+## 0.1.30 - 2027-01-02
+
+### Upgrading
+
+- Of 0.1.30.
+
+## 0x1y3 - 2027-01-01
+
+### Upgrading
+
+- Of another heading.
+
+## 0.1.3 - 2026-12-26
+
+A first line.
+
+### Upgrading
+
+
+- **Migrate.** Run `barycenter migrate`, not $(false) or \n "this".
+
+  #### A smaller heading
+
+- Second line.
+
+
+### Added
+
+- Something new.
+
+## 0.1.2 - 2026-12-26
+
+### Added
+
+- Of 0.1.2.
+
+### Upgrading notes
+
+- Another subsection.
+
+## 0.1.1 - 2026-12-26
+
+### Upgrading
+
+- The last line.
+"#;
+
+    /// A copy whose changelog is `text`.
+    fn with_changelog(text: &str) -> Bench {
+        let bench = Bench::new();
+        std::fs::write(bench.repo().join(CHANGELOG), text).unwrap();
+        bench
+    }
+
+    #[test]
+    fn a_changelog_section_is_printed_without_its_heading() {
+        let bench = with_changelog(SAMPLE);
+        let before = tree(&bench.repo());
+        let upgrading = "- **Migrate.** Run `barycenter migrate`, not $(false) or \\n \"this\".\n\n  #### A smaller heading\n\n- Second line.\n";
+        let whole = format!(
+            "A first line.\n\n### Upgrading\n\n\n{upgrading}\n\n### Added\n\n- Something new.\n"
+        );
+        for (args, wanted) in [
+            (&["0.1.3", "Upgrading"][..], upgrading),
+            (&["0.1.3", "Added"], "- Something new.\n"),
+            (&["0.1.3"], &whole),
+            (&["0.1.30", "Upgrading"], "- Of 0.1.30.\n"),
+            // Up to the end of the file.
+            (&["0.1.1", "Upgrading"], "- The last line.\n"),
+            // A version without the subsection is no mistake, and no other version's is taken.
+            (&["0.1.2", "Upgrading"], ""),
+        ] {
+            let run = bench.run(SECTION, args);
+            assert_eq!((run.code, run.stderr.as_str()), (0, ""), "{args:?}");
+            assert_eq!(run.stdout, wanted, "{args:?}");
+        }
+        assert_eq!(tree(&bench.repo()), before, "it wrote");
+    }
+
+    /// Every other heading looks like the wanted one to a regular expression or a prefix.
+    #[test]
+    fn a_version_without_a_changelog_heading_is_refused() {
+        let ours = "## 0.1.3 - 2026-12-26\n";
+        for heading in [
+            "",
+            "## 0.1.3\n",
+            "## 0.1.3 - \n",
+            "### 0.1.3 - 2026-12-26\n",
+            "## v0.1.3 - 2026-12-26\n",
+            "See ## 0.1.3 - 2026-12-26\n",
+            // Not dated: not ready to be tagged.
+            "## 0.1.3 - TBD\n",
+            "## 0.1.3 - 2026-12\n",
+            "## 0.1.3 - 2026-12-26 or later\n",
+            // Twice: which one is meant is not guessed.
+            "## 0.1.3 - 2026-12-26\n\n## 0.1.3 - 2026-12-27\n",
+            "## 0.1.3 - TBD\n\n## 0.1.3 - 2026-12-27\n",
+        ] {
+            let bench = with_changelog(&SAMPLE.replace(ours, heading));
+            for args in [&["0.1.3"][..], &["0.1.3", "Upgrading"]] {
+                let what = "exactly one heading '## 0.1.3 - <YYYY-MM-DD>'";
+                bench.assert_refused(SECTION, args, what);
+            }
+        }
+        let bench = with_changelog(SAMPLE);
+        for version in ["0.1.4", "0.1.0", "10.1.3", "1.3.0"] {
+            bench.assert_refused(SECTION, &[version], version);
+        }
+    }
+
+    /// A heading with nothing under it, at the end of the file or before the next version.
+    #[test]
+    fn a_changelog_entry_without_text_is_refused() {
+        for text in [
+            "## 0.1.3 - 2026-12-26",
+            "## 0.1.3 - 2026-12-26\n\n \t\n",
+            "## 0.1.3 - 2026-12-26\n\n## 0.1.2 - 2026-12-26\n\n### Upgrading\n\n- Of 0.1.2.\n",
+            "## 0.1.3 - 2026-12-26\r\n\r\n",
+        ] {
+            let bench = with_changelog(text);
+            for args in [&["0.1.3"][..], &["0.1.3", "Upgrading"]] {
+                bench.assert_refused(SECTION, args, "the entry of 0.1.3 in CHANGELOG.md is empty");
+            }
+        }
+    }
+
+    /// No failure to read the file looks like a version without an entry.
+    #[test]
+    fn a_changelog_that_cannot_be_read_is_refused() {
+        let bench = Bench::new();
+        let path = bench.repo().join(CHANGELOG);
+        bench.assert_refused(SECTION, &["0.1.3"], "cannot read CHANGELOG.md");
+        std::fs::write(&path, SAMPLE).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Root reads it all the same.
+        if std::fs::read(&path).is_err() {
+            bench.assert_refused(SECTION, &["0.1.3"], "cannot read CHANGELOG.md");
+        }
+        std::fs::remove_file(&path).unwrap();
+        let outside = bench.0.join("outside.md");
+        std::fs::write(&outside, SAMPLE).unwrap();
+        symlink(&outside, &path).unwrap();
+        bench.assert_refused(SECTION, &["0.1.3"], "CHANGELOG.md is not a regular file");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        bench.assert_refused(SECTION, &["0.1.3"], "CHANGELOG.md is not a regular file");
+    }
+
+    /// GitHub shows a line break of a release's text as one, so a wrapped line of the changelog
+    /// is joined with the line before it. What is not a wrapped line stays as it is.
+    #[test]
+    fn the_wrapped_lines_of_a_subsection_are_joined() {
+        let entry = "## 0.1.3 - 2026-12-26\n\n### Upgrading\n\n";
+        for (text, wanted) in [
+            (
+                "- One,\n  two\n    and three.\n- Four.\n",
+                "- One, two and three.\n- Four.\n",
+            ),
+            // Items below an item, with their own wrapped lines.
+            (
+                "- One,\n  two.\n  - Nested,\n    wrapped.\n  * Star.\n  12. Number,\n      too.\n",
+                "- One, two.\n  - Nested, wrapped.\n  * Star.\n  12. Number, too.\n",
+            ),
+            // Not items: no space after the mark.
+            ("- One\n  -two\n  3.5 times.\n", "- One -two 3.5 times.\n"),
+            // A blank line stays, and what follows it is a paragraph of its own.
+            (
+                "- One.\n\n  Second\n  paragraph.\n",
+                "- One.\n\n  Second paragraph.\n",
+            ),
+            // Not indented, or by one space only.
+            ("One\ntwo\n three.\n", "One\ntwo\n three.\n"),
+            // A fenced block, its marks included, and the line after it.
+            (
+                "- Run\n  this:\n  ```sh\n  one\n    two\n\n  three\n  ```\n  then\n  that.\n",
+                "- Run this:\n  ```sh\n  one\n    two\n\n  three\n  ```\n  then that.\n",
+            ),
+        ] {
+            let bench = with_changelog(&format!("{entry}{text}"));
+            let run = bench.run(SECTION, &["0.1.3", "Upgrading"]);
+            assert_eq!((run.code, run.stderr.as_str()), (0, ""), "{text:?}");
+            assert_eq!(run.stdout, wanted, "{text:?}");
+        }
+    }
+
+    /// Windows line ends change nothing: neither which entry is found nor what is printed.
+    #[test]
+    fn a_changelog_with_windows_line_ends_reads_the_same() {
+        let real = read(&repository().join(CHANGELOG));
+        for text in [SAMPLE, &real] {
+            let unix = with_changelog(text);
+            let windows = with_changelog(&text.replace('\n', "\r\n"));
+            for args in [
+                &["0.1.3"][..],
+                &["0.1.3", "Upgrading"],
+                &["0.1.2", "Upgrading"],
+            ] {
+                let run = windows.run(SECTION, args);
+                assert_eq!((run.code, run.stderr.as_str()), (0, ""), "{args:?}");
+                assert_eq!(run.stdout, unix.run(SECTION, args).stdout, "{args:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_changelog_version_of_another_form_is_refused() {
+        let bench = with_changelog(SAMPLE);
+        for version in [
+            "",
+            "Unreleased",
+            "v0.1.3",
+            "0.1",
+            "0.1.3.",
+            "0.1.3-rc1",
+            "0.1.*",
+            "0x1y3",
+            "0.1.3 ",
+            "0.1.3\n0.1.2",
+            "--help",
+        ] {
+            bench.assert_refused(SECTION, &[version, "Upgrading"], "is not a version N.N.N");
+        }
+    }
+
+    /// The file the release notes are made from, for two versions that are out.
+    #[test]
+    fn the_real_changelog_gives_its_upgrading_sections() {
+        let bench = with_changelog(&read(&repository().join(CHANGELOG)));
+        let run = bench.run(SECTION, &["0.1.3", "Upgrading"]);
+        assert_eq!((run.code, run.stderr.as_str()), (0, ""));
+        assert!(run.stdout.contains("schema is now v26"), "{}", run.stdout);
+        // Three items, each on one line.
+        let lines: Vec<&str> = run.stdout.lines().collect();
+        assert_eq!(lines.len(), 3, "{}", run.stdout);
+        assert!(lines.iter().all(|line| line.starts_with("- **")));
+        assert!(lines[0].ends_with("until the schema matches, `/ready` reports 503."));
+        let run = bench.run(SECTION, &["0.1.2", "Upgrading"]);
+        assert_eq!((run.code, run.stderr.as_str()), (0, ""));
+        assert_eq!(run.stdout, "");
+    }
+
     /// A word list, not a proof: the scripts fetch nothing, run no text as a program, and take no
     /// setting from the environment (their own variables have small letters).
     #[test]
     fn the_scripts_keep_the_word_rules() {
-        for script in [STAMP, PACK] {
+        for script in [STAMP, PACK, SECTION] {
             let path = repository().join("scripts/release").join(script);
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o111, 0o111, "{script} is not executable");
