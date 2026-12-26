@@ -532,7 +532,7 @@ pub fn profile_none(fixed: &Fixed) -> Profile {
 /// refused, and nothing is run: no shell tool exists. `fixed.worktree` is the task's worktree;
 /// `fixed.checkout` the per-task repository it belongs to (denied like a mirror).
 ///
-/// Not used by a job yet: the bundle job in `job.rs` starts workers with it.
+/// The bundle job in `job.rs` starts workers with it.
 pub fn profile_write_only(fixed: &Fixed) -> Profile {
     profile_closed(fixed)
 }
