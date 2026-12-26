@@ -1,6 +1,6 @@
 {
   "name": "cosmea",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Lead work on a Cosmea board from Claude Code: post tasks, read results, approve or reject, answer questions. The cosmea program is not included: it must be installed and signed in on this computer.",
   "author": {
     "name": "Cosmea"
