@@ -1004,8 +1004,11 @@ pub fn repository_filters(repo: &Path, base: &str) -> Result<Vec<String>, String
 pub struct Snapshot {
     /// The worktree's `.git` file (it names the git directory).
     pub git_file: Vec<u8>,
-    /// Paths and contents (None: absent) of the common directory's `config` and the
-    /// worktree's `config.worktree`.
+    /// Paths and contents (None: absent) of the files that steer git in this worktree: the
+    /// common directory's `config` and `info/attributes` (it can change the committed bytes or
+    /// hide a diff), and the worktree's `config.worktree`, `commondir` (which repository git
+    /// uses: a redirected one leaves the recorded `config` untouched) and `HEAD` (which branch
+    /// gets the commit).
     pub configs: Vec<(PathBuf, Option<Vec<u8>>)>,
     /// The commit the worktree started from.
     pub base: String,
@@ -1073,9 +1076,15 @@ pub fn snapshot(tree: &Path, base: &str) -> Result<Snapshot, String> {
     let (Some(common), Some(gitdir)) = (lines.next(), lines.next()) else {
         return Err("git rev-parse did not name the git directories".into());
     };
+    let (common, gitdir) = (Path::new(common), Path::new(gitdir));
     let configs = [
-        PathBuf::from(common).join("config"),
-        PathBuf::from(gitdir).join("config.worktree"),
+        common.join("config"),
+        common.join("info/attributes"),
+        gitdir.join("config.worktree"),
+        gitdir.join("commondir"),
+        // The worktree is on a branch of its own (`worktree add -b`), so the runner's commits
+        // move the branch and leave this file as it is.
+        gitdir.join("HEAD"),
     ]
     .into_iter()
     .map(|p| {
@@ -6628,6 +6637,77 @@ mod tests {
         // A changed configuration.
         plain_git(&repo, &["config", "extensions.worktreeConfig", "true"]);
         assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Config));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tamper_checks_cover_the_git_files_that_steer_a_commit() {
+        let (base, repo, tree) = repo_and_tree("tamper-admin");
+        let common = repo.join(".git");
+        let gitdir = PathBuf::from(git(&tree, &["rev-parse", "--absolute-git-dir"]).unwrap());
+        std::fs::create_dir_all(common.join("info")).unwrap();
+        // `commondir` sent to another repository, the real configuration untouched.
+        let other = base.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        plain_git(&other, &["init", "-q"]);
+        let commondir = gitdir.join("commondir");
+        let attributes = common.join("info/attributes");
+        let head_file = gitdir.join("HEAD");
+        let redirect = format!("{}\n", other.join(".git").display());
+        let config = std::fs::read(common.join("config")).unwrap();
+        for (file, planted) in [
+            (&commondir, redirect.as_str()),
+            (&attributes, "*.txt ident\n"),
+            (&head_file, "ref: refs/heads/elsewhere\n"),
+        ] {
+            let name = file.display();
+            let orig = std::fs::read(file).ok();
+            // As the runner made it (`info/attributes` is absent then).
+            let snap = snapshot(&tree, &head(&tree)).unwrap();
+            assert_eq!(check_before_add(&tree, &snap), Ok(()), "{name}");
+            std::fs::write(file, planted).unwrap();
+            assert_eq!(
+                check_before_add(&tree, &snap),
+                Err(Tamper::Config),
+                "{name}"
+            );
+            assert_eq!(std::fs::read(common.join("config")).unwrap(), config);
+            match &orig {
+                Some(o) => {
+                    // Gone is a change too.
+                    std::fs::remove_file(file).unwrap();
+                    assert_eq!(
+                        check_before_add(&tree, &snap),
+                        Err(Tamper::Config),
+                        "{name}"
+                    );
+                    std::fs::write(file, o).unwrap();
+                }
+                None => std::fs::remove_file(file).unwrap(),
+            }
+            assert_eq!(check_before_add(&tree, &snap), Ok(()), "{name}");
+        }
+        // Attributes the user already had: unchanged is fine, changed or removed is not.
+        std::fs::write(&attributes, "*.png binary\n").unwrap();
+        let snap = snapshot(&tree, &head(&tree)).unwrap();
+        assert_eq!(check_before_add(&tree, &snap), Ok(()));
+        std::fs::write(&attributes, "*.txt -diff\n").unwrap();
+        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Config));
+        std::fs::remove_file(&attributes).unwrap();
+        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Config));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_runners_own_commits_are_not_tampering() {
+        // Checkpoints commit more than once from one snapshot.
+        let (base, _repo, tree) = repo_and_tree("tamper-own");
+        let snap = snapshot(&tree, &head(&tree)).unwrap();
+        for n in ["one", "two"] {
+            std::fs::write(tree.join("a.txt"), n).unwrap();
+            assert!(commit_it(&tree, &snap).unwrap().commit.is_some(), "{n}");
+        }
+        assert_eq!(check_before_add(&tree, &snap), Ok(()));
         let _ = std::fs::remove_dir_all(&base);
     }
 

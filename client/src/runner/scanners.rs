@@ -39,10 +39,12 @@
 //! Holding ([`ScanReport::held`]): any finding of any tool holds the work for a person
 //! (gitleaks and the project rules by the plan; OSV-Scanner and GuardDog too, since a
 //! known-vulnerable or suspicious dependency added by another account is for a person to
-//! accept). A present tool that crashes, writes no readable report, writes too much or runs
-//! past its limit also holds the work: hostile input can be made to crash or stall a scanner to
-//! skip it. A missing tool, a tool the change does not need (no dependency change), OSV-Scanner
-//! without a local database, and `scans = false` do not hold.
+//! accept). A present tool that crashes, writes no readable report, reports errors of its own,
+//! says by its exit code that it found something its report does not show, writes too much or
+//! runs past its limit also holds the work: hostile input can be made to crash or stall a
+//! scanner to skip it. So does a changed file cosmea's own check cannot read. A missing tool, a
+//! tool the change does not need (no dependency change), OSV-Scanner without a local database,
+//! and `scans = false` do not hold.
 //!
 //! Blocking: call it with `spawn_blocking`.
 
@@ -113,13 +115,16 @@ pub const NEEDS_NETWORK: &str =
 pub const NO_TIME: &str = "no time was left before the deadline";
 /// Not run, held: the tool ran past its time limit and was stopped.
 pub const TIME_LIMIT: &str = "ran past its time limit and was stopped";
-/// Not run, held: the tool could not start, crashed, or wrote no readable report.
+/// Not run, held: the tool could not start, crashed, or wrote no readable report (none at all, or
+/// one without the findings its exit code tells of); for cosmea's own check, a changed file could
+/// not be read.
 pub const FAILED: &str = "failed: it could not start, crashed, or wrote no readable report";
 /// Not run, held: the tool wrote more than [`REPORT_MAX_BYTES`].
 pub const TOO_MUCH: &str = "wrote more output than allowed";
 /// Not run, held: the scratch folder could not be prepared.
 pub const LOCAL_FAILED: &str = "its scratch folder could not be prepared on this computer";
-/// Not run reason (holds): the rules engine reported errors, or did not read a changed text file.
+/// Not run reason (holds): the rules engine or GuardDog reported errors, or the rules engine did
+/// not read a changed text file.
 pub const INCOMPLETE: &str = "reported errors or did not read every changed file";
 /// Not run reason (holds): OSV-Scanner found no packages though a changed file is of a kind it
 /// reads.
@@ -408,13 +413,21 @@ fn find_silencer(hay: &[u8]) -> Seen {
 }
 
 /// The first line (from 1) of the file `p` holding a scanner silencer (ASCII case ignored), read
-/// in chunks of [`SILENCER_CHUNK`] bytes whatever its length. None: none, or not a plain file.
-/// `osv-scanner:` followed by more than [`SILENCER_CHUNK`] bytes of white space counts as one.
-pub fn silencer_line(p: &Path) -> Option<u64> {
-    if !std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()) {
-        return None;
+/// in chunks of [`SILENCER_CHUNK`] bytes whatever its length. None: none, a deleted file (its
+/// folder may be gone too, or be a file now), or not a plain file. Err: it could not be read, so
+/// nothing is known about it. `osv-scanner:` followed by more than [`SILENCER_CHUNK`] bytes of
+/// white space counts as one.
+pub fn silencer_line(p: &Path) -> std::io::Result<Option<u64>> {
+    use std::io::ErrorKind;
+    match std::fs::symlink_metadata(p) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return Ok(None),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(None)
+        }
+        Err(e) => return Err(e),
     }
-    let mut f = std::fs::File::open(p).ok()?;
+    let mut f = std::fs::File::open(p)?;
     let mut buf = vec![0u8; SILENCER_CHUNK];
     let mut carry: Vec<u8> = Vec::new();
     // The line `carry` starts on.
@@ -422,15 +435,17 @@ pub fn silencer_line(p: &Path) -> Option<u64> {
     let lines = |b: &[u8]| b.iter().filter(|c| **c == b'\n').count() as u64;
     loop {
         let n = match f.read(&mut buf) {
-            Ok(0) | Err(_) => return None,
+            Ok(0) => return Ok(None),
             Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
         };
         let mut hay = std::mem::take(&mut carry);
         hay.extend(buf[..n].iter().map(u8::to_ascii_lowercase));
         let keep = match find_silencer(&hay) {
-            Seen::At(at) => return Some(line + lines(&hay[..at])),
+            Seen::At(at) => return Ok(Some(line + lines(&hay[..at]))),
             Seen::Open(at) if hay.len() - at > SILENCER_CHUNK => {
-                return Some(line + lines(&hay[..at]))
+                return Ok(Some(line + lines(&hay[..at])))
             }
             Seen::Open(at) => at,
             Seen::Nothing => hay.len().saturating_sub(SILENCER_TAIL),
@@ -790,9 +805,19 @@ fn parse_osv(tree: &Path, v: &Value) -> Result<Vec<Located>, &'static str> {
 
 /// GuardDog's JSON report of a local scan: `{results: {rule: [{location: "file:line"}] | text
 /// | null}}`. A list item is a finding at its location; other non-empty values a finding with
-/// no file. The code and message are never kept.
+/// no file. The code and message are never kept. A non-empty `errors` (an object by rule, or a
+/// list) fails the run ([`INCOMPLETE`]): a rule that did not run found nothing.
 fn parse_guarddog(tree: &Path, v: &Value) -> Result<Vec<Located>, &'static str> {
     let results = v["results"].as_object().ok_or(FAILED)?;
+    let clean = match &v["errors"] {
+        Value::Null => true,
+        Value::Object(o) => o.is_empty(),
+        Value::Array(a) => a.is_empty(),
+        _ => false,
+    };
+    if !clean {
+        return Err(INCOMPLETE);
+    }
     let mut out = Vec::new();
     for (rule, val) in results {
         let rule = clean_rule(rule);
@@ -957,7 +982,8 @@ pub fn run_scans(
     }
     // cosmea's own checks, no tool needed: a changed scanner settings or ignore file, and a
     // changed file with a comment that tells a scanner to skip a line (seen whichever tools
-    // are installed).
+    // are installed). A changed file that cannot be read fails the check, once for all files.
+    let mut unread = false;
     for p in changed {
         if CONTROL_FILES.contains(&last_part(p).as_str()) {
             rep.add(Finding {
@@ -967,16 +993,22 @@ pub fn run_scans(
                 line: None,
             });
         }
-        if let Some(line) = silencer_line(&tree.join(p)) {
-            rep.add(Finding {
+        match silencer_line(&tree.join(p)) {
+            Ok(None) => {}
+            Ok(Some(line)) => rep.add(Finding {
                 tool: Tool::Cosmea,
                 rule: SILENCER_RULE.into(),
                 path: clean_path(tree, p),
                 line: Some(line),
-            });
+            }),
+            Err(_) => unread = true,
         }
     }
-    rep.ran.push(Tool::Cosmea);
+    if unread {
+        rep.skip(Tool::Cosmea, FAILED);
+    } else {
+        rep.ran.push(Tool::Cosmea);
+    }
     // A tool reads the whole copy (base and result); only what it reports in a changed file
     // counts, so the base's own content never holds a result. OSV-Scanner's findings count
     // only in a changed dependency file. A finding that names no file counts (it cannot be
@@ -1108,9 +1140,18 @@ fn run_gitleaks(
         "error",
     ]));
     let env = tool_env(scratch, &[]);
-    let (_, v) = run_one(program, args, env, scratch, Some(&report), &[0, 1], limit)?;
+    let (code, v) = run_one(program, args, env, scratch, Some(&report), &[0, 1], limit)?;
     // gitleaks always writes its report ("[]" when nothing is found).
-    parse_gitleaks(tree, &v.ok_or(FAILED)?)
+    agrees(code, parse_gitleaks(tree, &v.ok_or(FAILED)?)?)
+}
+
+/// The findings of a tool that exits 1 when it found something: exit 1 with none in the whole
+/// report (before any look at which files changed) is a failed run, not a clean one.
+fn agrees(code: i32, found: Vec<Located>) -> Result<Vec<Located>, &'static str> {
+    if code == 1 && found.is_empty() {
+        return Err(FAILED);
+    }
+    Ok(found)
 }
 
 fn run_rules(
@@ -1203,10 +1244,7 @@ fn run_osv(
             Ok(Vec::new())
         };
     }
-    match v {
-        Some(v) => parse_osv(tree, &v),
-        None => Ok(Vec::new()),
-    }
+    agrees(code, parse_osv(tree, &v.ok_or(FAILED)?)?)
 }
 
 fn run_guarddog(
