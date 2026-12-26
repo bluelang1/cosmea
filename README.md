@@ -319,6 +319,7 @@ memory) and never changes the setting itself.
 A worker's `ask_question` posts a real question on the board (the task is blocked while it
 waits, its lease kept). The worker ends its turn and stays started; the answer is written to
 it as its next message, quoted as board data.
+
 | Key | Default | What |
 |---|---|---|
 | `answer_wait_secs` | `3600` | how long a question waits for its answer (60-86400, the board's range; sent as the question's timeout). When it passes the board releases the task (`question_timed_out`). The worker keeps its pool slot while it waits. |
