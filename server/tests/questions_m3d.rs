@@ -495,6 +495,38 @@ async fn only_the_decider_answers_and_the_worker_only_when_it_is_the_issuer() {
 }
 
 #[tokio::test]
+async fn another_runner_of_the_issuer_answers_through_mcp_but_not_on_the_plain_api() {
+    let Some(url) = pg_url() else { return };
+    let t = setup_q(&url).await;
+    let f = four(&t).await;
+    let (app, tb) = (&t.app, &f.bob.1);
+    let tm = "sibling";
+    // bob issues the task and works on it himself.
+    let n = add(app, tb, tm, json!({ "title": "mine" })).await;
+    let e = claim(app, tb, tm, n).await;
+    let q = asked(app, tb, tm, n, e).await;
+    let args = json!({ "team": tm, "seq": n, "question": q, "text": "The new one." });
+    // The runner that asked is refused through MCP too.
+    let r = tool(app, tb, "question_answer", args.clone()).await;
+    assert_eq!(r["isError"], true, "{r}");
+    assert!(r.to_string().contains("forbidden"), "{r}");
+    // His other runner: refused on /v1, accepted through /mcp; each list agrees.
+    let (_, tb2) = runner(&t.db, &f.bob.0, "phone").await;
+    assert!(ids(&waiting(app, &tb2).await).is_empty());
+    let r = answer(app, &tb2, tm, n, q, json!({ "text": "x" })).await;
+    assert_eq!(st(&r), (403, "forbidden".into()), "{}", r.body);
+    assert_eq!(q_row(&t.db, q).await.0, "open");
+    let r = tool(app, &tb2, "question_list", json!({ "waiting": "me" })).await;
+    assert_eq!(
+        r["structuredContent"]["facts"]["questions"][0]["id"], q,
+        "{r}"
+    );
+    let r = tool(app, &tb2, "question_answer", args).await;
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(q_row(&t.db, q).await.0, "answered");
+}
+
+#[tokio::test]
 async fn under_a_supervision_lease_only_the_holder_answers() {
     let Some(url) = pg_url() else { return };
     let t = setup_q(&url).await;

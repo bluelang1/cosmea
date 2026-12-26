@@ -11,7 +11,8 @@
 //!   open request per task, at most 5 per attempt. The task is blocked through the store's
 //!   `block` (the lease is kept, as for a question).
 //! - **Decide** (`POST /v1/approvals/{id}/decide`): low risk, an account that may answer the
-//!   task's questions (M3d's rule and M3c's supervision gate; never the runner that asked);
+//!   task's questions (M3d's rule and M3c's supervision gate; never the runner that asked, nor
+//!   the issuer working its own task when that task names another lead as its decider);
 //!   high risk, only a person's browser session (CSRF checked by the session extractor): any
 //!   token is 403 `person_required`. Deciding does not unblock or run anything: the runner
 //!   reads the decision and acts.
@@ -588,9 +589,10 @@ async fn locked_request(
     })
 }
 
-/// Who may decide a request of risk `risk` on task `t` (module notes). The M3d answer rule (the
-/// decider, the orphan fallback, the issuer through a session or MCP, never the account doing
-/// the work otherwise), and for `high` a person's browser session only.
+/// Who may decide a request of risk `risk` on task `t` (module notes). The decider; the account
+/// doing the work only when it is the issuer, still decides the task and calls through a session
+/// or MCP ([`meta::Target::issuer_decides_own`]: unlike an answer, a decision is the named
+/// lead's when the task names one); and for `high` a person's browser session only.
 pub fn judge(t: &meta::Target, who: &Who, risk: &str) -> R<meta::Granted> {
     if risk == "high" && who.runner.is_some() {
         return Err(BoardError::PersonRequired(format!(
@@ -598,11 +600,13 @@ pub fn judge(t: &meta::Target, who: &Who, risk: &str) -> R<meta::Granted> {
             t.seq
         )));
     }
-    let granted = meta::judge_answer(t, who.account, who.lead_channel).map_err(|e| match e {
-        StoreError::Forbidden(_) if t.owner_is(who.account) => BoardError::forbidden(format!(
+    if t.owner_is(who.account) && !t.issuer_decides_own(who.account, who.lead_channel) {
+        return Err(BoardError::forbidden(format!(
             "#{}: your account is doing this work: it cannot approve its own worker's request",
             t.seq
-        )),
+        )));
+    }
+    let granted = meta::judge_answer(t, who.account, who.lead_channel).map_err(|e| match e {
         StoreError::Forbidden(_) => BoardError::forbidden(format!(
             "#{}: only its decider ({}) can decide its approval requests",
             t.seq,
@@ -933,9 +937,8 @@ pub(crate) async fn waiting(
         let Some(mut t) = meta::load_target(db, c, team_uid, *seq, now).await? else {
             continue;
         };
-        if who.runner == Some(*asked_by)
-            || !meta::judge_answer(&t, account, who.lead_channel).is_ok_and(|g| !g.orphan)
-        {
+        // Judged as low risk: a high one is listed for a token too, with `decidable: false`.
+        if who.runner == Some(*asked_by) || judge(&t, who, "low").is_err() {
             continue;
         }
         if meta::holder_ineligible(&t) {
