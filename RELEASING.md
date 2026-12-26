@@ -26,7 +26,10 @@ of the tag:
   entry has an `### Upgrading` subsection (written exactly so), its text appears in the release
   notes; write there what a person must do to update.
   `sh scripts/release/changelog-section.sh 0.Y.Z Upgrading` prints that text, as the notes will
-  have it, and nothing when there is no such subsection.
+  have it, and nothing when there is no such subsection. Keep that subsection to plain
+  paragraphs, `-` lists and ``` code blocks: indented wrapped lines are joined into one line
+  for the release page, which would break an indented table, quote or `~~~` block, and a line
+  starting with `## ` or `### ` inside a code block ends the text.
 - That change is merged on `main`, and the CI run of that commit on `main` is green.
 - Versions from 1.0.0 on need a workflow change first: the workflow refuses any tag that is not
   `v0.N.N`, because every release below 1.0.0 is marked pre-release and its notes say so.
