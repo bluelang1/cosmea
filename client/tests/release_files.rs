@@ -90,11 +90,10 @@ const CHECKOUT: &str = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b
 
 /// The actions of the build, each with the commit that was looked at: another commit of the same
 /// action, or of a fork of it, is a change to review here.
-const ACTIONS: [&str; 3] = [
-    CHECKOUT,
-    DOWNLOAD,
-    "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-];
+const ACTIONS: [&str; 3] = [CHECKOUT, DOWNLOAD, UPLOAD_ARTIFACT];
+
+/// v7.0.2
+const UPLOAD_ARTIFACT: &str = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9";
 
 /// v8.0.2
 const DOWNLOAD: &str = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333";
@@ -218,7 +217,9 @@ cat SHA256SUMS"##,
 /// `workflow_dispatch`, `branches`, `outputs`, and the provenance step's other inputs
 /// (`push-to-registry`, `predicate…`, `github-token`). `id-token` and `attestations` are there
 /// for the publish job alone (`release_permissions`).
-const RELEASE_KEYS: [&str; 33] = [
+const RELEASE_KEYS: [&str; 35] = [
+    "if-no-files-found",
+    "retention-days",
     "id-token",
     "attestations",
     "subject-path",
@@ -283,23 +284,32 @@ const PUBLISH_HEAD: [&str; 13] = [
 ];
 
 /// What the publish job fetches: the four artifacts of the build and its one SHA256SUMS, each in
-/// its own folder.
-const PUBLISH_DOWNLOADS: [&str; 5] = [
+/// its own folder of `in/`. Then the Upgrading text of the version job, outside `in/` and `out/`:
+/// it is no released file.
+const PUBLISH_DOWNLOADS: [&str; 6] = [
     "actions/download-artifact build-darwin: in/darwin",
     "actions/download-artifact build-linux-arm64: in/linux-arm64",
     "actions/download-artifact build-linux-x64: in/linux-x64",
     "actions/download-artifact build-wrappers: in/wrappers",
     "actions/download-artifact SHA256SUMS: in/sums",
+    "actions/download-artifact release-notes-upgrading: notes",
 ];
 
-/// The one checkout of the publish job, the whole step: the tagged source, for the release notes
-/// only (`CHANGELOG.md` and the script that reads it). It goes to a folder of its own, beside the
-/// files that are checked and attached, and leaves no token there.
-const PUBLISH_CHECKOUT: [&str; 4] = [
-    "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+/// The one upload of `release.yml`, the whole step, in the version job: that job has the source
+/// and may only read, so the changelog is read there and the publish job gets a text.
+const NOTES_UPLOAD: [&str; 6] = [
+    "uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
     "with:",
-    "persist-credentials: false",
-    "path: source",
+    "name: release-notes-upgrading",
+    "path: notes/upgrading.md",
+    "if-no-files-found: error",
+    "retention-days: 14",
+];
+
+/// What starts a program or reads a file as commands. No command of the publish job begins with
+/// one of these, or with a path.
+const RUNS_CODE: [&str; 12] = [
+    ".", "source", "eval", "exec", "sh", "bash", "dash", "env", "python3", "perl", "node", "xargs",
 ];
 
 /// The provenance action, by commit (`actions/attest`, which `actions/attest-build-provenance`
@@ -404,17 +414,22 @@ if [ "$tagged" != "$GITHUB_SHA" ]; then
 echo "the tag $TAG names '$tagged' in $GH_REPO, not the built commit $GITHUB_SHA" >&2; exit 1
 fi
 set -u
-../source/scripts/release/changelog-section.sh "${TAG#v}" Upgrading > "$RUNNER_TEMP/upgrading.md"
+find notes -mindepth 1 -printf '%y %P\n' > "$RUNNER_TEMP/notes-present"
+echo 'f upgrading.md' | diff -u -- - "$RUNNER_TEMP/notes-present"
+size="$(wc -c < notes/upgrading.md)"
+if [ "$size" -ge 65536 ]; then
+echo "the Upgrading text has $size bytes, 64 KiB or more" >&2; exit 1
+fi
+set -u
 {
 echo "cosmea ${TAG#v}"
 echo
 echo 'Pre-release: interfaces may change.'
 echo
-if [ -s "$RUNNER_TEMP/upgrading.md" ]; then
+if grep -q '[^[:space:]]' ../notes/upgrading.md; then
 echo '## Upgrading'
 echo
-cat "$RUNNER_TEMP/upgrading.md"
-echo
+cat ../notes/upgrading.md
 fi
 echo "What changed: [CHANGELOG.md](https://github.com/$GH_REPO/blob/$TAG/CHANGELOG.md)."
 echo
@@ -467,7 +482,17 @@ version="$(scripts/release/stamp-version.sh --print)"
 if [ "$GITHUB_REF_NAME" != "v$version" ]; then
 echo "the tag is '$GITHUB_REF_NAME', client/Cargo.toml says 'v$version'" >&2; exit 1
 fi
-scripts/release/changelog-section.sh "$version" > /dev/null"##,
+set -u
+version="${GITHUB_REF_NAME#v}"
+mkdir notes
+scripts/release/changelog-section.sh "$version" Upgrading > notes/upgrading.md
+if [ -s notes/upgrading.md ]; then
+echo "the Upgrading section of $version, for the release notes:"
+cat notes/upgrading.md
+else
+echo "no Upgrading section for $version"
+fi
+echo >> notes/upgrading.md"##,
     ),
 ];
 
@@ -1599,9 +1624,8 @@ fn release_publish(text: &str) -> Vec<String> {
         &strings(&PUBLISH_HEAD),
     );
     let mut downloads = Vec::new();
-    // Every action of the job but the provenance step, which `release_attest` rules, and the
-    // checkout, which `release_uses` rules.
-    let fetches = |e: &&Entry| e.key == "uses" && e.value != ATTEST && e.value != CHECKOUT;
+    // Every action of the job but the provenance step, which `release_attest` rules.
+    let fetches = |e: &&Entry| e.key == "uses" && e.value != ATTEST;
     for (at, entry) in all.iter().enumerate().filter(|(_, e)| fetches(e)) {
         let with: Vec<&Entry> = all[at + 1..].iter().take_while(|e| !e.item).collect();
         let value = |key: &str| {
@@ -1763,39 +1787,70 @@ fn image_push_problems(text: &str) -> Vec<String> {
 }
 
 /// The checkout and the downloads by commit, and the one call of the local build workflow. The
-/// downloads are the publish job's alone. Its one checkout is `PUBLISH_CHECKOUT`, after the files
-/// are checked: it attaches only built files, and reads the source for the release notes.
+/// downloads are the publish job's alone, the one upload (`NOTES_UPLOAD`) the version job's.
 fn release_uses(text: &str) -> Vec<String> {
     let call = RELEASE_BUILD[2];
     let (calls, others): (Vec<&str>, Vec<&str>) =
         text.lines().partition(|line| line.trim() == call);
-    let mut problems = uses_problems(&others.join("\n"), &[CHECKOUT, DOWNLOAD, ATTEST]);
+    let mut problems = uses_problems(
+        &others.join("\n"),
+        &[CHECKOUT, DOWNLOAD, UPLOAD_ARTIFACT, ATTEST],
+    );
     if calls.len() != 1 {
         problems.push(format!("`{call}` is there {} times, not once", calls.len()));
     }
     if without_publish(text).contains("download-artifact") {
         problems.push("only the publish job downloads artifacts".to_string());
     }
-    let all = steps(&job(text, "publish"));
-    let checkouts: Vec<usize> = (0..all.len())
-        .filter(|&at| all[at].contains("actions/checkout"))
-        .collect();
-    let checked = all
+    if job(text, "publish").contains("actions/checkout") {
+        problems
+            .push("the publish job needs no checkout: it attaches only built files".to_string());
+    }
+    let uploads: Vec<String> = steps(&job(text, "version"))
         .iter()
-        .position(|step| step.contains("sha256sum --strict -c SHA256SUMS"));
-    match (&checkouts[..], checked) {
-        ([at], Some(checked)) if checked < *at => {
-            let lines: Vec<String> = entries(&all[*at]).into_iter().map(|e| e.line).collect();
-            problems.extend(difference(
-                "the checkout of the publish job",
-                &lines,
-                &strings(&PUBLISH_CHECKOUT),
+        .filter(|step| step.contains("upload-artifact"))
+        .flat_map(|step| entries(step).into_iter().map(|e| e.line))
+        .collect();
+    problems.extend(difference(
+        "the upload of the version job",
+        &uploads,
+        &strings(&NOTES_UPLOAD),
+    ));
+    if text.matches("upload-artifact").count() != 1 {
+        problems.push("one upload in release.yml, the version job's".to_string());
+    }
+    problems
+}
+
+/// The publish job runs no code of the repository. Every program one of its steps starts could
+/// get a signing certificate in the name of this workflow (`id-token: write`), change what the
+/// later steps run (`GITHUB_PATH`, `GITHUB_ENV`), the step with the token among them, or change
+/// the files before they are signed. `RELEASE_SCRIPTS` pins its lines; this says why, to whoever
+/// updates them. A text test: it sees a path or an interpreter as the first word of a command.
+fn release_runs_no_repository_code(text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    for line in shell_lines(&job(text, "publish")) {
+        let named = [
+            "scripts/",
+            ".sh",
+            "GITHUB_WORKSPACE",
+            "GITHUB_ENV",
+            "GITHUB_PATH",
+        ];
+        // The prose of the notes names files; a command inside `"$(…)"` is still looked at.
+        let prose = line.starts_with("echo '");
+        let starts = |part: &str| {
+            let word = part.split_whitespace().next().unwrap_or_default();
+            let word = word.trim_matches(['"', '\'']);
+            RUNS_CODE.contains(&word) || (word.contains('/') && !word.contains("://"))
+        };
+        if named.iter().any(|word| line.contains(word))
+            || (!prose && line.split([';', '|', '&', '(', '{', '`']).any(starts))
+        {
+            problems.push(format!(
+                "the publish job runs no code of the repository: {line}"
             ));
         }
-        _ => problems.push(
-            "the publish job has one checkout, for the release notes, after the check of the files"
-                .to_string(),
-        ),
     }
     problems
 }
@@ -2078,6 +2133,11 @@ fn no_workflow_pushes_an_image_or_logs_in_to_a_registry() {
 #[test]
 fn the_release_uses_only_the_pinned_checkout_and_the_local_build() {
     none(release_uses(&read(RELEASE)));
+}
+
+#[test]
+fn the_publish_job_runs_no_code_of_the_repository() {
+    none(release_runs_no_repository_code(&read(RELEASE)));
 }
 
 #[test]
@@ -2726,7 +2786,8 @@ fn the_checkers_bite_on_the_release() {
     let tags = "    tags: ['v*']\n";
     let checkout = "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
     let step = "      - name: Compare the tag with the version\n";
-    let source = "          persist-credentials: false\n          path: source\n";
+    let notes = "      - name: Make the release notes\n";
+    let cat = "              cat ../notes/upgrading.md\n";
     let build = "  build:\n";
     bites(
         RELEASE,
@@ -3208,34 +3269,74 @@ fn the_checkers_bite_on_the_release() {
                 "      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
                 "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
             ),
-            // The publish job's checkout: once, beside the attached files, without the token.
-            (release_uses, source, ""),
+            // No code of the repository in the publish job, with a checkout or without one.
             (
                 release_uses,
-                source,
-                "          persist-credentials: false\n          path: out\n",
+                notes,
+                "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n          path: source\n      - name: Make the release notes\n",
+            ),
+            (
+                release_runs_no_repository_code,
+                cat,
+                "              ../source/scripts/release/changelog-section.sh 0.1.3 Upgrading\n",
+            ),
+            (release_scripts, cat, "              ../notes/upgrading.md\n"),
+            (
+                release_runs_no_repository_code,
+                cat,
+                "              ../notes/upgrading.md\n",
+            ),
+            (
+                release_runs_no_repository_code,
+                cat,
+                "              . ../notes/upgrading.md\n",
+            ),
+            (
+                release_runs_no_repository_code,
+                cat,
+                "              eval \"$(cat ../notes/upgrading.md)\"\n",
+            ),
+            (
+                release_runs_no_repository_code,
+                cat,
+                "              cat ../notes/upgrading.md | bash\n",
+            ),
+            (
+                release_runs_no_repository_code,
+                cat,
+                "              echo \"$(../notes/upgrading.md)\"\n",
+            ),
+            // The Upgrading text: one upload, by the version job, fetched beside in/ and out/.
+            (release_publish, "path: notes\n", "path: in/notes\n"),
+            (release_publish, "path: notes\n", "path: out\n"),
+            (
+                release_uses,
+                "          path: notes/upgrading.md\n",
+                "          path: .\n",
             ),
             (
                 release_uses,
-                source,
-                "          persist-credentials: true\n          path: source\n",
+                notes,
+                "      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9\n      - name: Make the release notes\n",
             ),
-            (release_uses, source, "          path: source\n"),
             (
                 release_uses,
-                source,
-                "          persist-credentials: false\n          path: source\n          fetch-depth: 0\n",
+                "uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+                "uses: actions/upload-artifact@v7",
             ),
-            // The changelog: an entry before anything is built, its section in the notes.
+            // One small plain file, or no draft.
             (
                 release_scripts,
-                "          scripts/release/changelog-section.sh \"$version\" > /dev/null\n",
+                "          echo 'f upgrading.md' | diff -u -- - \"$RUNNER_TEMP/notes-present\"\n",
                 "",
             ),
+            (release_scripts, "find notes -mindepth 1 -printf '%y %P\\n'", "find notes -mindepth 1 -printf 'f %P\\n'"),
+            (release_scripts, "-ge 65536 ]", "-ge 655360000 ]"),
+            // The changelog's entry, before anything is built, and its link at the tag.
             (
                 release_scripts,
-                "changelog-section.sh \"${TAG#v}\" Upgrading",
-                "changelog-section.sh 0.1.3 Upgrading",
+                "          scripts/release/changelog-section.sh \"$version\" Upgrading > notes/upgrading.md\n",
+                "",
             ),
             (release_scripts, "/blob/$TAG/", "/blob/main/"),
         ],

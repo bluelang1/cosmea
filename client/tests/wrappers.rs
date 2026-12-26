@@ -2641,25 +2641,118 @@ A first line.
             "### 0.1.3 - 2026-12-26\n",
             "## v0.1.3 - 2026-12-26\n",
             "See ## 0.1.3 - 2026-12-26\n",
+            // Not dated: not ready to be tagged.
+            "## 0.1.3 - TBD\n",
+            "## 0.1.3 - 2026-12\n",
+            "## 0.1.3 - 2026-12-26 or later\n",
             // Twice: which one is meant is not guessed.
             "## 0.1.3 - 2026-12-26\n\n## 0.1.3 - 2026-12-27\n",
+            "## 0.1.3 - TBD\n\n## 0.1.3 - 2026-12-27\n",
         ] {
             let bench = with_changelog(&SAMPLE.replace(ours, heading));
             for args in [&["0.1.3"][..], &["0.1.3", "Upgrading"]] {
-                bench.assert_refused(SECTION, args, "exactly one heading '## 0.1.3 - <date>'");
+                let what = "exactly one heading '## 0.1.3 - <YYYY-MM-DD>'";
+                bench.assert_refused(SECTION, args, what);
             }
         }
         let bench = with_changelog(SAMPLE);
         for version in ["0.1.4", "0.1.0", "10.1.3", "1.3.0"] {
             bench.assert_refused(SECTION, &[version], version);
         }
-        // No changelog at all, or one behind a link.
+    }
+
+    /// A heading with nothing under it, at the end of the file or before the next version.
+    #[test]
+    fn a_changelog_entry_without_text_is_refused() {
+        for text in [
+            "## 0.1.3 - 2026-12-26",
+            "## 0.1.3 - 2026-12-26\n\n \t\n",
+            "## 0.1.3 - 2026-12-26\n\n## 0.1.2 - 2026-12-26\n\n### Upgrading\n\n- Of 0.1.2.\n",
+            "## 0.1.3 - 2026-12-26\r\n\r\n",
+        ] {
+            let bench = with_changelog(text);
+            for args in [&["0.1.3"][..], &["0.1.3", "Upgrading"]] {
+                bench.assert_refused(SECTION, args, "the entry of 0.1.3 in CHANGELOG.md is empty");
+            }
+        }
+    }
+
+    /// No failure to read the file looks like a version without an entry.
+    #[test]
+    fn a_changelog_that_cannot_be_read_is_refused() {
         let bench = Bench::new();
-        bench.assert_refused(SECTION, &["0.1.3"], "CHANGELOG.md is not a regular file");
+        let path = bench.repo().join(CHANGELOG);
+        bench.assert_refused(SECTION, &["0.1.3"], "cannot read CHANGELOG.md");
+        std::fs::write(&path, SAMPLE).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Root reads it all the same.
+        if std::fs::read(&path).is_err() {
+            bench.assert_refused(SECTION, &["0.1.3"], "cannot read CHANGELOG.md");
+        }
+        std::fs::remove_file(&path).unwrap();
         let outside = bench.0.join("outside.md");
         std::fs::write(&outside, SAMPLE).unwrap();
-        symlink(&outside, bench.repo().join(CHANGELOG)).unwrap();
+        symlink(&outside, &path).unwrap();
         bench.assert_refused(SECTION, &["0.1.3"], "CHANGELOG.md is not a regular file");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        bench.assert_refused(SECTION, &["0.1.3"], "CHANGELOG.md is not a regular file");
+    }
+
+    /// GitHub shows a line break of a release's text as one, so a wrapped line of the changelog
+    /// is joined with the line before it. What is not a wrapped line stays as it is.
+    #[test]
+    fn the_wrapped_lines_of_a_subsection_are_joined() {
+        let entry = "## 0.1.3 - 2026-12-26\n\n### Upgrading\n\n";
+        for (text, wanted) in [
+            (
+                "- One,\n  two\n    and three.\n- Four.\n",
+                "- One, two and three.\n- Four.\n",
+            ),
+            // Items below an item, with their own wrapped lines.
+            (
+                "- One,\n  two.\n  - Nested,\n    wrapped.\n  * Star.\n  12. Number,\n      too.\n",
+                "- One, two.\n  - Nested, wrapped.\n  * Star.\n  12. Number, too.\n",
+            ),
+            // Not items: no space after the mark.
+            ("- One\n  -two\n  3.5 times.\n", "- One -two 3.5 times.\n"),
+            // A blank line stays, and what follows it is a paragraph of its own.
+            (
+                "- One.\n\n  Second\n  paragraph.\n",
+                "- One.\n\n  Second paragraph.\n",
+            ),
+            // Not indented, or by one space only.
+            ("One\ntwo\n three.\n", "One\ntwo\n three.\n"),
+            // A fenced block, its marks included, and the line after it.
+            (
+                "- Run\n  this:\n  ```sh\n  one\n    two\n\n  three\n  ```\n  then\n  that.\n",
+                "- Run this:\n  ```sh\n  one\n    two\n\n  three\n  ```\n  then that.\n",
+            ),
+        ] {
+            let bench = with_changelog(&format!("{entry}{text}"));
+            let run = bench.run(SECTION, &["0.1.3", "Upgrading"]);
+            assert_eq!((run.code, run.stderr.as_str()), (0, ""), "{text:?}");
+            assert_eq!(run.stdout, wanted, "{text:?}");
+        }
+    }
+
+    /// Windows line ends change nothing: neither which entry is found nor what is printed.
+    #[test]
+    fn a_changelog_with_windows_line_ends_reads_the_same() {
+        let real = read(&repository().join(CHANGELOG));
+        for text in [SAMPLE, &real] {
+            let unix = with_changelog(text);
+            let windows = with_changelog(&text.replace('\n', "\r\n"));
+            for args in [
+                &["0.1.3"][..],
+                &["0.1.3", "Upgrading"],
+                &["0.1.2", "Upgrading"],
+            ] {
+                let run = windows.run(SECTION, args);
+                assert_eq!((run.code, run.stderr.as_str()), (0, ""), "{args:?}");
+                assert_eq!(run.stdout, unix.run(SECTION, args).stdout, "{args:?}");
+            }
+        }
     }
 
     #[test]
@@ -2689,7 +2782,11 @@ A first line.
         let run = bench.run(SECTION, &["0.1.3", "Upgrading"]);
         assert_eq!((run.code, run.stderr.as_str()), (0, ""));
         assert!(run.stdout.contains("schema is now v26"), "{}", run.stdout);
-        assert!(!run.stdout.contains("\n#"), "{}", run.stdout);
+        // Three items, each on one line.
+        let lines: Vec<&str> = run.stdout.lines().collect();
+        assert_eq!(lines.len(), 3, "{}", run.stdout);
+        assert!(lines.iter().all(|line| line.starts_with("- **")));
+        assert!(lines[0].ends_with("until the schema matches, `/ready` reports 503."));
         let run = bench.run(SECTION, &["0.1.2", "Upgrading"]);
         assert_eq!((run.code, run.stderr.as_str()), (0, ""));
         assert_eq!(run.stdout, "");

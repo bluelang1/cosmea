@@ -9,8 +9,8 @@ of the tag:
 
 - Anyone can read the run's logs. They print the SHA-256 of every file (`SHA256SUMS`) and the
   whole release notes.
-- Any signed-in GitHub user can download the run's artifacts, which are all the built files, from
-  the run page until they expire, 14 days after the run.
+- Any signed-in GitHub user can download the run's artifacts, which are all the built files and
+  the Upgrading text of the notes, from the run page until they expire, 14 days after the run.
 
 ## Before the tag
 
@@ -21,10 +21,12 @@ of the tag:
   exit 0.
 - Refresh `Cargo.lock`: the stamp script does not touch it, and every build runs with
   `--locked`. Run `cargo build` and commit the changed `Cargo.lock` with the version change.
-- `CHANGELOG.md` has the version's entry, under a heading `## 0.Y.Z - <date>`: without it the
-  workflow stops before anything is built. If the entry has an `### Upgrading` subsection, its
-  text appears in the release notes; write there what a person must do to update.
-  `sh scripts/release/changelog-section.sh 0.Y.Z Upgrading` prints that text.
+- `CHANGELOG.md` has the version's entry, under a heading `## 0.Y.Z - YYYY-MM-DD`: without the
+  heading, its date or any text under it, the workflow stops before anything is built. If the
+  entry has an `### Upgrading` subsection (written exactly so), its text appears in the release
+  notes; write there what a person must do to update.
+  `sh scripts/release/changelog-section.sh 0.Y.Z Upgrading` prints that text, as the notes will
+  have it, and nothing when there is no such subsection.
 - That change is merged on `main`, and the CI run of that commit on `main` is green.
 - Versions from 1.0.0 on need a workflow change first: the workflow refuses any tag that is not
   `v0.N.N`, because every release below 1.0.0 is marked pre-release and its notes say so.
@@ -51,6 +53,10 @@ Tag the commit CI tested on `main`, not whatever your local checkout holds:
    Compare the release's `SHA256SUMS` with the checksums printed in the build run's log (the
    checksum job of the Release run prints the whole file). If you like, also download the files
    and run `sha256sum -c SHA256SUMS` (Linux) or `shasum -a 256 -c SHA256SUMS` (macOS).
+
+   If the version's entry in `CHANGELOG.md` has an `### Upgrading` subsection, check that the
+   draft's notes show it. A mistyped heading does not stop the workflow: the notes then have no
+   such section, and the log of the version job says `no Upgrading section for 0.Y.Z`.
 7. Publish the draft.
 
 **A tag cannot be moved or deleted afterwards.** A repository rule protects `v*` tags against
@@ -86,7 +92,10 @@ job refuses on purpose; do not change that. Instead:
 1. Scans the whole history of the tagged commit for secrets (gitleaks).
 2. Checks that the tag has the form `v0.N.N`, that it is `v` plus the version in the files, that
    the client, the server and the manifests agree (`stamp-version.sh --check`), and that
-   `CHANGELOG.md` has an entry for the version (`changelog-section.sh`).
+   `CHANGELOG.md` has a dated entry for the version (`changelog-section.sh`). The same job reads
+   the entry's `### Upgrading`, prints it, and hands it to the last job as an artifact
+   (`release-notes-upgrading`): the last job may sign and write releases, so it checks out nothing
+   and runs no code of the repository.
 3. Builds and checks the files (`.github/workflows/build-release.yml`): `cosmea` for Linux x64
    and arm64 (static) and macOS arm64 and x64, the Claude Code plugin, Codex plugin, Gemini CLI
    extension and skill archives, `LICENSE.md` and `THIRD_PARTY_LICENSES.md`, and one
