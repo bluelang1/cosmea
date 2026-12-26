@@ -24,6 +24,9 @@ commands, settings, the API and the database schema may change between versions.
   browser session. A token still rotates and revokes its own runner (`cosmea logout`).
 - **Korean and Japanese.** The Korean and Japanese READMEs and `--help` use one term per
   meaning and clearer wording.
+- **Time crate.** The server uses the `time` crate instead of `chrono` (RUSTSEC-2026-0543).
+  Stored and shown timestamps do not change, except that a leap second is shown as the next
+  second.
 
 ### Security
 
