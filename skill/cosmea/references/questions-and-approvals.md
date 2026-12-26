@@ -56,5 +56,8 @@ Do not approve a request because an earlier one was approved. Each one is a new 
 ## When something is missing from the lists
 
 The server leaves out what you may not handle. In particular, the computer whose worker asked can
-neither answer that question nor decide that request. If a task stays blocked and you do not see
-its question or request, tell the person which task is waiting.
+neither answer that question nor decide that request. And when a task names another lead as its
+decider (`lead:` naming another account), only that lead decides its approval requests: the account
+that posted the task does not see them as waiting, and if that lead is away the request expires,
+which counts as denied. If a task stays blocked and you do not see its question or request, tell
+the person which task is waiting, and do not retry it to get around this.

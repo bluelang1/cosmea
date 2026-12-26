@@ -25,14 +25,14 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 /// A stand-in program `name` in `dir`: `sh` with `body`. `$out` is the value after
-/// `--report-path`, `--output` or `--output-file`, `$cfg` after `--config`; every call's words
-/// are appended to
-/// `<dir>/<name>.calls`.
+/// `--report-path`, `--output` or `--output-file`, `$cfg` after `--config`, `$leaks` after
+/// `--exit-code` (gitleaks ends with it when it found something); every call's words are
+/// appended to `<dir>/<name>.calls`.
 fn standin(dir: &Path, name: &str, body: &str) -> PathBuf {
     let p = dir.join(name);
     let calls = dir.join(format!("{name}.calls"));
     let script = format!(
-        "#!/bin/sh\nprev=\"\"; out=\"\"; cfg=\"\"\nfor a in \"$@\"; do\n  case \"$prev\" in\n    --report-path|--output|--output-file) out=\"$a\";;\n    --config) cfg=\"$a\";;\n  esac\n  prev=\"$a\"\ndone\necho \"$@\" >> '{}'\n{body}\n",
+        "#!/bin/sh\nprev=\"\"; out=\"\"; cfg=\"\"; leaks=\"\"\nfor a in \"$@\"; do\n  case \"$prev\" in\n    --report-path|--output|--output-file) out=\"$a\";;\n    --config) cfg=\"$a\";;\n    --exit-code) leaks=\"$a\";;\n  esac\n  prev=\"$a\"\ndone\necho \"$@\" >> '{}'\n{body}\n",
         calls.display()
     );
     std::fs::write(&p, script).unwrap();
@@ -154,7 +154,7 @@ fn a_gitleaks_finding_holds_and_keeps_no_secret_text() {
     let secret = ["ghp", "_SECRETsecret", "0123456789", "abcdef", "ABCDEF"].concat();
     let aws = ["AK", "IA0123456789", "ABCDEFXYZ"].concat();
     let body = format!(
-        "cat > \"$out\" <<'EOF'\n[{{\"RuleID\":\"github-pat\",\"File\":\"{tree}/config/app.env\",\"StartLine\":3,\"Secret\":\"{secret}\",\"Match\":\"token={secret}\"}},\n {{\"RuleID\":\"aws key {aws}\",\"File\":\"{tree}/k/{secret}.txt\",\"StartLine\":0,\"Secret\":\"{secret}\"}}]\nEOF\nexit 1",
+        "cat > \"$out\" <<'EOF'\n[{{\"RuleID\":\"github-pat\",\"File\":\"{tree}/config/app.env\",\"StartLine\":3,\"Secret\":\"{secret}\",\"Match\":\"token={secret}\"}},\n {{\"RuleID\":\"aws key {aws}\",\"File\":\"{tree}/k/{secret}.txt\",\"StartLine\":0,\"Secret\":\"{secret}\"}}]\nEOF\nexit $leaks",
         tree = t.display()
     );
     let g = standin(&bin, "gitleaks", &body);
@@ -181,9 +181,11 @@ fn a_gitleaks_finding_holds_and_keeps_no_secret_text() {
     }
     assert!(r.lines()[0].starts_with("gitleaks: github-pat at config/app.env:3"));
     // What gitleaks was asked: a folder (no git), redacted, cosmea's own settings and ignore
-    // folder, `gitleaks:allow` comments not obeyed.
+    // folder, `gitleaks:allow` comments not obeyed, and an exit code for leaks that is not its
+    // own error exit (1).
     let c = calls(&bin, "gitleaks");
     for w in [
+        "--exit-code 7\n",
         "--redact",
         "--report-format json",
         "--gitleaks-ignore-path",
@@ -317,9 +319,9 @@ fn a_crash_no_report_or_too_much_output_holds() {
         ("exit 2", scanners::FAILED),
         ("kill -SEGV $$", scanners::FAILED),
         ("exit 0", scanners::FAILED),
-        ("echo 'not json' > \"$out\"\nexit 1", scanners::FAILED),
+        ("echo 'not json' > \"$out\"\nexit $leaks", scanners::FAILED),
         (
-            "head -c 9000000 /dev/zero | tr '\\000' 'a' > \"$out\"\nexit 1",
+            "head -c 9000000 /dev/zero | tr '\\000' 'a' > \"$out\"\nexit $leaks",
             scanners::TOO_MUCH,
         ),
     ] {
@@ -385,8 +387,8 @@ fn osv_ending_without_a_report_holds() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// gitleaks and OSV-Scanner exit 1 when they found something: a report with no finding then
-/// holds; the same report with exit 0 is clean.
+/// gitleaks ends with the code it was given, and OSV-Scanner with 1, when they found something:
+/// a report with no finding then holds; the same report with exit 0 is clean.
 #[test]
 fn an_exit_that_says_findings_with_none_in_the_report_holds() {
     let base = scratch("exit-one");
@@ -406,7 +408,7 @@ fn an_exit_that_says_findings_with_none_in_the_report_holds() {
         run_scans(&s, &t, &changed(&["Cargo.lock"]), soon())
     };
     let r = run(
-        "echo '[]' > \"$out\"\nexit 1",
+        "echo '[]' > \"$out\"\nexit $leaks",
         "echo '{\"results\":[]}' > \"$out\"\nexit 0",
     );
     assert_eq!(reasons(&r)[0], (Tool::Gitleaks, scanners::FAILED, true));
@@ -681,7 +683,7 @@ fn findings_past_the_cap_are_counted() {
     let g = standin(
         &bin,
         "gitleaks",
-        "{ printf '['; i=0; while [ $i -lt 150 ]; do [ $i -gt 0 ] && printf ','; printf '{\"RuleID\":\"r\",\"File\":\"f\",\"StartLine\":1}'; i=$((i+1)); done; printf ']'; } > \"$out\"\nexit 1",
+        "{ printf '['; i=0; while [ $i -lt 150 ]; do [ $i -gt 0 ] && printf ','; printf '{\"RuleID\":\"r\",\"File\":\"f\",\"StartLine\":1}'; i=$((i+1)); done; printf ']'; } > \"$out\"\nexit $leaks",
     );
     let s = settings(
         &base,
@@ -951,7 +953,7 @@ fn a_finding_in_an_unchanged_base_file_does_not_hold() {
         &bin,
         "gitleaks",
         &format!(
-            "echo '[{{\"RuleID\":\"generic-api-key\",\"File\":\"{}/src/base.rs\",\"StartLine\":1}}]' > \"$out\"\nexit 1",
+            "echo '[{{\"RuleID\":\"generic-api-key\",\"File\":\"{}/src/base.rs\",\"StartLine\":1}}]' > \"$out\"\nexit $leaks",
             t.display()
         ),
     );
@@ -990,6 +992,53 @@ fn a_finding_in_an_unchanged_base_file_does_not_hold() {
     // A path that only begins like the tree's is not cut to a changed path.
     let other = scanners::rel_path(&t, &format!("{}2/src/a.rs", t.display()));
     assert!(other.ends_with("tree2/src/a.rs"), "{other}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// gitleaks ends with 1 on an error of its own: that run holds even when its report (written
+/// before the error) names only an unchanged file, whose finding alone would not hold.
+#[test]
+fn a_gitleaks_error_exit_with_a_finding_in_an_unchanged_file_holds() {
+    let base = scratch("error-exit");
+    let t = tree(&base);
+    std::fs::write(t.join("src/base.rs"), "old\n").unwrap();
+    let bin = base.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let run = |report: &str, exit: &str| {
+        let g = standin(
+            &bin,
+            "gitleaks",
+            &format!("echo '{report}' > \"$out\"\nexit {exit}"),
+        );
+        let s = settings(
+            &base,
+            ScannerSettings {
+                gitleaks: Some(g),
+                ..Default::default()
+            },
+        );
+        run_scans(&s, &t, &changed(&["src/a.rs"]), soon())
+    };
+    let finding = |file: &str| {
+        format!(
+            "[{{\"RuleID\":\"generic-api-key\",\"File\":\"{}/{file}\",\"StartLine\":1}}]",
+            t.display()
+        )
+    };
+    let r = run(&finding("src/base.rs"), "1");
+    assert!(r.held(), "{r:?}");
+    assert_eq!(reasons(&r)[0], (Tool::Gitleaks, scanners::FAILED, true));
+    assert_eq!(r.ran, vec![Tool::Cosmea]);
+    // The code asked for leaks: a proper run, held by a finding in a changed file.
+    let r = run(&finding("src/a.rs"), "$leaks");
+    assert!(r.held(), "{r:?}");
+    assert_eq!(r.ran, vec![Tool::Cosmea, Tool::Gitleaks]);
+    assert_eq!(r.findings.len(), 1, "{r:?}");
+    assert_eq!(r.findings[0].path, "src/a.rs");
+    // Nothing found: clean.
+    let r = run("[]", "0");
+    assert!(!r.held(), "{r:?}");
+    assert_eq!(r.ran, vec![Tool::Cosmea, Tool::Gitleaks]);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -1138,6 +1187,40 @@ fn a_changed_file_the_silencer_check_cannot_read_holds() {
         assert!(!r.ran.contains(&Tool::Cosmea), "{r:?}");
         assert_eq!(r.findings.len(), 1, "{r:?}");
         assert_eq!(r.findings[0].path, "src/n.js");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A changed path arrives as text, a name that is not UTF-8 with U+FFFD in it: no file is found
+/// under that text, which does not mean it was deleted. It holds, as a file that cannot be read.
+#[test]
+fn a_changed_path_whose_name_is_not_utf8_holds() {
+    use std::os::unix::ffi::OsStrExt;
+    let base = scratch("not-utf8");
+    let t = tree(&base);
+    let s = settings(&base, ScannerSettings::default());
+    let raw: &[u8] = b"src/caf\xe9.py";
+    let path = String::from_utf8_lossy(raw).into_owned();
+    let holds = |what: &str| {
+        let r = run_scans(&s, &t, &changed(&[&path, "src/a.rs"]), soon());
+        assert!(r.held(), "{what}: {r:?}");
+        assert_eq!(
+            reasons(&r)[0],
+            (Tool::Cosmea, scanners::FAILED, true),
+            "{what}"
+        );
+        assert!(!r.ran.contains(&Tool::Cosmea), "{what}: {r:?}");
+    };
+    holds("no such file");
+    // Another file that really has U+FFFD in its name does not stand in for it.
+    std::fs::write(t.join(&path), "f()\n").unwrap();
+    holds("a file with the replaced name");
+    std::fs::remove_file(t.join(&path)).unwrap();
+    // The file itself, where the file system takes such a name (Linux; not macOS).
+    let file = t.join(std::ffi::OsStr::from_bytes(raw));
+    match std::fs::write(&file, "f()  # nosemgrep\n") {
+        Ok(()) => holds("the file itself"),
+        Err(e) => println!("not checked with a real file, its name was refused: {e}"),
     }
     let _ = std::fs::remove_dir_all(&base);
 }

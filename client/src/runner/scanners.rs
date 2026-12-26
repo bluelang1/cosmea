@@ -42,9 +42,9 @@
 //! accept). A present tool that crashes, writes no readable report, reports errors of its own,
 //! says by its exit code that it found something its report does not show, writes too much or
 //! runs past its limit also holds the work: hostile input can be made to crash or stall a
-//! scanner to skip it. So does a changed file cosmea's own check cannot read. A missing tool, a
-//! tool the change does not need (no dependency change), OSV-Scanner without a local database,
-//! and `scans = false` do not hold.
+//! scanner to skip it. So does a changed file cosmea's own check cannot read, or one whose name
+//! is not UTF-8 (it cannot be looked up). A missing tool, a tool the change does not need (no
+//! dependency change), OSV-Scanner without a local database, and `scans = false` do not hold.
 //!
 //! Blocking: call it with `spawn_blocking`.
 
@@ -131,6 +131,11 @@ pub const INCOMPLETE: &str = "reported errors or did not read every changed file
 pub const NOTHING_READ: &str = "found no packages though a changed file is of a kind it reads";
 /// cosmea's own rule: a changed file holds a comment that tells a scanner to skip a line.
 pub const SILENCER_RULE: &str = "scanner-silencer";
+/// The exit code gitleaks is asked to end with when it found something (`--exit-code`). Not 1,
+/// its default: it ends with 1 on an error of its own too.
+const GITLEAKS_FOUND: i32 = 7;
+/// OSV-Scanner's exit code when it found something.
+const OSV_FOUND: i32 = 1;
 /// The silencer check reads a file in chunks of this many bytes (memory bound; any length).
 const SILENCER_CHUNK: usize = 64 * 1024;
 /// Bytes of a chunk kept for the next one, so a silencer across two chunks is still seen.
@@ -985,6 +990,9 @@ pub fn run_scans(
     // are installed). A changed file that cannot be read fails the check, once for all files.
     let mut unread = false;
     for p in changed {
+        // The mark of a name that is not UTF-8 (the paths come from git's bytes by a lossy
+        // conversion): the file is not found under this text, or another one is.
+        unread |= p.contains(char::REPLACEMENT_CHARACTER);
         if CONTROL_FILES.contains(&last_part(p).as_str()) {
             rep.add(Finding {
                 tool: Tool::Cosmea,
@@ -1134,21 +1142,28 @@ fn run_gitleaks(
         "--ignore-gitleaks-allow",
         "--redact",
         "--no-banner",
-        "--exit-code",
-        "1",
         "--log-level",
         "error",
+        "--exit-code",
     ]));
+    args.push(GITLEAKS_FOUND.to_string().into());
     let env = tool_env(scratch, &[]);
-    let (code, v) = run_one(program, args, env, scratch, Some(&report), &[0, 1], limit)?;
+    // Exit 1 is an error, whatever the report holds.
+    let ok = [0, GITLEAKS_FOUND];
+    let (code, v) = run_one(program, args, env, scratch, Some(&report), &ok, limit)?;
     // gitleaks always writes its report ("[]" when nothing is found).
-    agrees(code, parse_gitleaks(tree, &v.ok_or(FAILED)?)?)
+    agrees(
+        code,
+        GITLEAKS_FOUND,
+        parse_gitleaks(tree, &v.ok_or(FAILED)?)?,
+    )
 }
 
-/// The findings of a tool that exits 1 when it found something: exit 1 with none in the whole
-/// report (before any look at which files changed) is a failed run, not a clean one.
-fn agrees(code: i32, found: Vec<Located>) -> Result<Vec<Located>, &'static str> {
-    if code == 1 && found.is_empty() {
+/// The findings of a tool that exits with `found_code` when it found something: that code with
+/// none in the whole report (before any look at which files changed) is a failed run, not a
+/// clean one.
+fn agrees(code: i32, found_code: i32, found: Vec<Located>) -> Result<Vec<Located>, &'static str> {
+    if code == found_code && found.is_empty() {
         return Err(FAILED);
     }
     Ok(found)
@@ -1234,7 +1249,7 @@ fn run_osv(
         env,
         scratch,
         Some(&report),
-        &[0, 1, 128],
+        &[0, OSV_FOUND, 128],
         limit,
     )?;
     if code == 128 {
@@ -1244,7 +1259,7 @@ fn run_osv(
             Ok(Vec::new())
         };
     }
-    agrees(code, parse_osv(tree, &v.ok_or(FAILED)?)?)
+    agrees(code, OSV_FOUND, parse_osv(tree, &v.ok_or(FAILED)?)?)
 }
 
 fn run_guarddog(

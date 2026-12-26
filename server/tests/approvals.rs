@@ -1290,6 +1290,56 @@ async fn the_issuer_working_its_own_task_does_not_decide_for_a_named_lead() {
 }
 
 #[tokio::test]
+async fn the_named_lead_denies_and_the_asking_runner_sees_it_denied() {
+    let Some(url) = pg_url() else { return };
+    let t = setup_a(&url).await;
+    let f = four(&t).await;
+    let (app, ta, tb) = (&t.app, &f.alice.1, &f.bob.1);
+    let tm = "named-deny";
+    // bob issues the task, names alice its decider and works on it himself. alice denies a
+    // low-risk request: through MCP, and with her plain /v1 token (both are allowed to a
+    // decider that is not doing the work).
+    for mcp in [true, false] {
+        let n = add_for_bob(app, &f, tm, json!({ "title": "named" })).await;
+        let e = claim(app, tb, tm, n).await;
+        let id = requested(app, tb, tm, n, e, "profile.command_not_allowed").await;
+        if mcp {
+            let r = tool(
+                app,
+                ta,
+                "approval_decide",
+                json!({ "approval": id, "decision": "deny", "reason": "not needed" }),
+            )
+            .await;
+            assert_eq!(r["isError"], false, "{r}");
+            assert_eq!(
+                r["structuredContent"]["facts"]["approval"]["state"],
+                "denied"
+            );
+        } else {
+            let body = json!({ "decision": "deny", "reason": "not needed" });
+            let r = decide(app, ta, id, body).await;
+            assert_eq!(r.status, 200, "{}", r.body);
+            assert_eq!(r.json()["approval"]["state"], "denied");
+        }
+        // The asking runner reads it as denied, with who decided and why.
+        let path = format!("/v1/teams/{tm}/tasks/{n}/approvals");
+        let r = call(app, tb, "GET", &path, None).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let v = r.json();
+        assert_eq!(v["approvals"][0]["id"], id, "{}", r.body);
+        assert_eq!(v["approvals"][0]["state"], "denied", "{}", r.body);
+        assert_eq!(v["approvals"][0]["reason"], "not needed", "{}", r.body);
+        assert_eq!(
+            v["approvals"][0]["decidedBy"]["name"], "alice",
+            "{}",
+            r.body
+        );
+        assert!(show(app, tb, tm, n).await["approval"].is_null());
+    }
+}
+
+#[tokio::test]
 async fn the_action_hash_is_shown_only_to_the_asking_runner() {
     let Some(url) = pg_url() else { return };
     let t = setup_a(&url).await;
