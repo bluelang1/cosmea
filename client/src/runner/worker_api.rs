@@ -37,10 +37,10 @@ pub const MAX_TEXT: usize = 8000;
 /// Most posts of the team read to find the task's thread.
 pub const THREAD_SCAN: u32 = 200;
 
-/// Stage M3j: the longest a `checkpoint` call waits for the runner's commit and push.
+/// The longest a `checkpoint` call waits for the runner's commit and push.
 pub const CHECKPOINT_WAIT: Duration = Duration::from_secs(1800);
 
-/// Stage M4l C-R3 review: the longest a `run_checks` call waits for the runner, which answers
+/// The longest a `run_checks` call waits for the runner, which answers
 /// only after its commit step and the secret scan (each bounded by `commit_timeout_secs`, at
 /// most 3600 s), packing, the upload (bounded by [`super::job::GIT_TIMEOUT`], 600 s) and the
 /// check request (seconds). Sized from the largest settings plus 300 s for packing and the
@@ -59,13 +59,13 @@ pub fn long_call_wait(tool: &str) -> Option<Duration> {
     match tool {
         "checkpoint" => Some(CHECKPOINT_WAIT),
         "run_checks" => Some(CHECKS_CALL_WAIT),
-        // Piece H review: tools run for up to `CALL_LIMIT`; the default wait is shorter.
+        // Tools run for up to `CALL_LIMIT`; the default wait is shorter.
         "check_files" => Some(super::safe_tools::CHECK_FILES_WAIT),
         _ => None,
     }
 }
 
-/// Stage M3j: a `checkpoint` call handed to the run of a `git` task that pushes (the run
+/// A `checkpoint` call handed to the run of a `git` task that pushes (the run
 /// commits, scans, pushes and reports, then answers).
 #[derive(Debug)]
 pub struct CheckpointCall {
@@ -91,48 +91,48 @@ pub struct Grant {
     pub profile: std::sync::OnceLock<Arc<Profile>>,
     record: Mutex<Record>,
     /// This key's connections served at once ([`MAX_CONNECTIONS`]): one worker's slow or
-    /// held calls never use another worker's share (stage M2d).
+    /// held calls never use another worker's share.
     conns: Arc<tokio::sync::Semaphore>,
-    /// Stage M3j: where `checkpoint` calls go when the run pushes checkpoints (a `git` task
+    /// Where `checkpoint` calls go when the run pushes checkpoints (a `git` task
     /// with `push = true`); unset: the call only marks the attempt, as before.
     pub checkpoint: std::sync::OnceLock<tokio::sync::mpsc::Sender<CheckpointCall>>,
-    /// Stage M3l: the board's id of this worker's open question (asked through the
+    /// The board's id of this worker's open question (asked through the
     /// questions route; cleared when the run delivers its answer or withdraws it).
     pub question: Mutex<Option<i64>>,
-    /// Stage M3l: the question's timeout sent to the board (`answer_wait_secs`); unset: the
+    /// The question's timeout sent to the board (`answer_wait_secs`); unset: the
     /// server's default.
     pub answer_wait: std::sync::OnceLock<u64>,
-    /// Stage M3m: this run's approval requests and its allow-once entry.
+    /// This run's approval requests and its allow-once entry.
     pub approvals: Mutex<Approvals>,
-    /// Stage M3m: the runner's secret for action hashes; unset: nothing is ever asked.
+    /// The runner's secret for action hashes; unset: nothing is ever asked.
     pub approval_key: std::sync::OnceLock<Arc<Vec<u8>>>,
-    /// Stage M3m: whether the run may still write (the hook posts requests only then).
+    /// Whether the run may still write (the hook posts requests only then).
     pub hold: std::sync::OnceLock<super::lease::HoldView>,
-    /// Stage M4l C-R3: where `run_checks` calls go (set only by a write-only job's run).
+    /// Where `run_checks` calls go (set only by a write-only job's run).
     pub checks: std::sync::OnceLock<tokio::sync::mpsc::Sender<ChecksCall>>,
-    /// Stage M4l C-R3: the board's id of this worker's open check (cleared when the run
+    /// The board's id of this worker's open check (cleared when the run
     /// delivers its result).
     pub check: Mutex<Option<i64>>,
-    /// Piece H (C-T1): the safe tool list `check_files` runs (set only by a write-only job's
+    /// The safe tool list `check_files` runs (set only by a write-only job's
     /// run, with the runner's work folder and checkouts no tool may be in).
     pub safe_tools: std::sync::OnceLock<Arc<super::safe_tools::Runner>>,
 }
 
-/// Stage M4l C-R3: a `run_checks` call handed to the run of a write-only job (the run commits,
+/// A `run_checks` call handed to the run of a write-only job (the run commits,
 /// scans, packs, uploads the checkpoint and posts the check request, then answers).
 #[derive(Debug)]
 pub struct ChecksCall {
     pub reply: tokio::sync::oneshot::Sender<Answer>,
 }
 
-/// Stage M4l C-R3: `run_checks` outside a write-only job.
+/// `run_checks` outside a write-only job.
 pub const NO_CHECKS_HERE: &str = "run_checks is not available for this task: it exists only for another account's task in write-only mode.";
 
-/// Stage M3m: how long the hook waits for the board to take an approval request (the hook
+/// How long the hook waits for the board to take an approval request (the hook
 /// program waits [`crate::worker_mcp::HOOK_WAIT_SECS`] for the runner).
 pub const APPROVAL_POST_WAIT: Duration = Duration::from_secs(10);
 
-/// Stage M3m: a run's approval requests (in memory, for this run only).
+/// A run's approval requests (in memory, for this run only).
 #[derive(Debug, Default)]
 pub struct Approvals {
     /// Requests this run may post (`approval_requests_max`; 0: none).
@@ -155,7 +155,7 @@ pub struct Approvals {
     pub asked: std::collections::HashSet<String>,
 }
 
-/// Stage M3m: what the hook answers one call, before any board call.
+/// What the hook answers one call, before any board call.
 #[derive(Debug)]
 pub enum Judged {
     Decided(Decision),
@@ -167,7 +167,7 @@ pub enum Judged {
     Ask(Action, String),
 }
 
-/// Stage M3l: the server's rules for a question's text (those of a post).
+/// The server's rules for a question's text (those of a post).
 pub const QUESTION_MAX_CHARS: usize = 2000;
 pub const QUESTION_MAX_LINES: usize = 40;
 
@@ -264,16 +264,16 @@ struct Use {
     at: std::time::Instant,
 }
 
-/// Most worker socket connections served at once per worker key (stage M2d; every worker
-/// together in M2b/M2c).
+/// Most worker socket connections served at once per worker key (not for every worker
+/// together).
 pub const MAX_CONNECTIONS: usize = 8;
 /// Connections not yet identified by a key: at most [`MAX_CONNECTIONS`] per pool slot plus
 /// this many, each waiting at most [`ACCEPT_WAIT`] for a place before it is refused.
 pub const SPARE_CONNECTIONS: usize = 8;
 pub const ACCEPT_WAIT: Duration = Duration::from_secs(5);
 /// A connection must send its request (the key with it) within this long, before it takes
-/// one of the places counted by `max_connections`; one that does not is dropped (stage M2e:
-/// a silent connection no longer holds a place for 10 s).
+/// one of the places counted by `max_connections`; one that does not is dropped
+/// (a silent connection no longer holds a place for 10 s).
 pub const REQUEST_WAIT: Duration = Duration::from_secs(1);
 /// Connections still sending their request, per place. Past it a new connection waits (in
 /// order, up to [`ACCEPT_WAIT`]) for one of them to send or be dropped, then is refused. There
@@ -315,7 +315,7 @@ impl Grant {
         }
     }
 
-    /// Stage M4l C-R3: the open check's id, if any.
+    /// The open check's id, if any.
     pub fn open_check(&self) -> Option<i64> {
         *self.check.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -328,7 +328,7 @@ impl Grant {
         self.approvals.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Stage M3m: the approval request the run waits on, if any.
+    /// The approval request the run waits on, if any.
     pub fn open_approval(&self) -> Option<Pending> {
         self.appr().open.clone()
     }
@@ -337,17 +337,17 @@ impl Grant {
         self.appr().open = p;
     }
 
-    /// Stage M3m: the approved request's exact action may run once.
+    /// The approved request's exact action may run once.
     pub fn allow_once(&self, p: Pending) {
         self.appr().allow_once = Some(p);
     }
 
-    /// Stage M3m: the requests this run may post.
+    /// The requests this run may post.
     pub fn set_approval_max(&self, n: u32) {
         self.appr().max = n;
     }
 
-    /// Stage M3l: the open question's id, if any.
+    /// The open question's id, if any.
     pub fn open_question(&self) -> Option<i64> {
         *self.question.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -362,7 +362,7 @@ impl Grant {
 
     /// Keep a refusal (once per call id); false when it was already kept.
     pub fn refuse(&self, tool: &str, rule: Rule, summary: String, id: Option<&str>) -> bool {
-        // Stage M3k: under the closed tool list (`none`, and write-only since C-W3) the input
+        // Under the closed tool list (`none`, and write-only) the input
         // is never recorded (nothing local reaches the board): a fixed text and the rule id.
         let summary = if self.profile.get().is_some_and(|p| p.closed) {
             scratch_summary(rule)
@@ -452,7 +452,7 @@ impl Grant {
         }
     }
 
-    /// [`Grant::pre_tool`] with stage M3m's approvals: an allow-once entry the call matches
+    /// [`Grant::pre_tool`] with the approvals: an allow-once entry the call matches
     /// exactly is used up; a refusal under an askable rule (`may_ask`) may become a request.
     pub fn judge(
         &self,
@@ -598,7 +598,7 @@ pub fn hook_answer(d: Decision) -> Value {
     }
 }
 
-/// Stage M3m: a refusal with its own text (it starts with `refused`, as the hook requires).
+/// A refusal with its own text (it starts with `refused`, as the hook requires).
 pub fn hook_deny(r: Rule, reason: String) -> Value {
     json!({ "decision": "deny", "rule": r.id(), "reason": reason })
 }
@@ -631,7 +631,7 @@ impl Grants {
     }
 }
 
-/// Stage M3k: what a refused call in a `none` workspace records instead of its input.
+/// What a refused call in a `none` workspace records instead of its input.
 pub fn scratch_summary(rule: Rule) -> String {
     let what = match rule {
         Rule::OutsideWorktree | Rule::Credentials | Rule::GitDir | Rule::DeleteOutside => {
@@ -642,19 +642,19 @@ pub fn scratch_summary(rule: Rule) -> String {
     format!("{what} ({})", rule.id())
 }
 
-/// Stage M3k: the `checkpoint` answer in a `none` workspace (no repository: nothing to save).
+/// The `checkpoint` answer in a `none` workspace (no repository: nothing to save).
 pub const NO_CHECKPOINT: &str = "no checkpoints for this task: it has no repository (workspace none), so there is nothing to save. Your result is the text of your `submit` summary; files in your directory are not kept or uploaded.";
 
-/// Stage M4j C-W3: the `checkpoint` answer for a write-only job (another account's task): no
+/// The `checkpoint` answer for a write-only job (another account's task): no
 /// commit or push happens during the work; the runner bundles the changed files once, when the
 /// turn ends.
 pub const NO_CHECKPOINT_WRITE_ONLY: &str = "no checkpoints for this task: it is another account's task in write-only mode, so nothing is committed or pushed while you work. Leave your changed files in this worktree; the runner packs them once, after your turn ends.";
 
-/// Stage M4j C-W3: the `submit` answer for a write-only job: there is no shell to commit with;
+/// The `submit` answer for a write-only job: there is no shell to commit with;
 /// the runner commits the changed files itself.
 pub const SUBMITTED_WRITE_ONLY: &str = "Your summary is recorded. Leave your changed files in this worktree (you cannot commit: there is no shell); the runner commits them and hands them to the requester, whose side runs the checks, when this turn ends. Finish your turn now.";
 
-/// Stage M3k: the `submit` answer in a `none` workspace.
+/// The `submit` answer in a `none` workspace.
 pub const SUBMITTED_TEXT: &str = "Your summary is recorded; it is this task's whole result (files in your directory are not uploaded). The runner submits it when this turn ends. Finish your turn now.";
 
 /// The tools, as `tools/list` shows them. Every schema is closed; none takes a team or task.
@@ -662,11 +662,11 @@ pub fn tools() -> Value {
     tools_for(false)
 }
 
-/// Stage M4k C-W4: the `checkpoint` and `submit` descriptions of a closed (write-only) job:
+/// The `checkpoint` and `submit` descriptions of a closed (write-only) job:
 /// nothing about committing or pushing (the worker has no shell; the runner packs the files).
 pub const CHECKPOINT_CLOSED: &str = "Checkpoints are not saved for this task: nothing is committed or pushed while you work. Calling this only tells you so.";
 pub const SUBMIT_CLOSED: &str = "Hand in your work with a summary. Leave your changed files in your directory; the runner takes them when your turn ends.";
-/// Stage M4l C-R3: `run_checks`, offered only in a write-only job (`--closed`).
+/// `run_checks`, offered only in a write-only job (`--closed`).
 pub const RUN_CHECKS: &str = "Nothing can be run here. This asks the requester's side to run the task's checks (its build and tests) on the current state of your files, and returns their output. It takes no arguments. It can take many minutes: after calling it, end your turn; the result arrives as your next message, quoted as data. Use it sparingly: there are limits per task and per day, so do not call it after every small edit.";
 
 /// [`tools`], with the closed descriptions when `closed` (`cosmea worker-mcp --closed`).
@@ -691,10 +691,10 @@ pub fn tools_for(closed: bool) -> Value {
         tool("checkpoint", if closed { CHECKPOINT_CLOSED } else { "Save a checkpoint when a step of the work is finished: for tasks on a remote repository the runner commits the worktree and pushes it, so another computer can continue from it if this one stops. Add a short note on what is done." }, json!({ "note": text("What is finished.") }), vec![]),
         tool("submit", if closed { SUBMIT_CLOSED } else { "Hand in your work for review with a summary. Commit your work first; the runner submits when your turn ends." }, json!({ "summary": text("What you did, what you checked, anything left open.") }), vec!["summary"]),
     ];
-    // Stage M4l C-R3: only a write-only job (the only one started with `--closed`).
+    // Only a write-only job (the only one started with `--closed`).
     if closed {
         list.push(tool("run_checks", RUN_CHECKS, json!({}), vec![]));
-        // Piece H (C-T1): the safe tool list, also only in a write-only job.
+        // The safe tool list, also only in a write-only job.
         use super::safe_tools::{CHECK_FILES, MAX_PATHS, MAX_PATH_CHARS, NAMES};
         list.push(tool(
             "check_files",
@@ -840,7 +840,7 @@ pub fn err(text: impl Into<String>) -> Answer {
     }
 }
 
-/// Stage M4h step 2: what [`WorkerApi::serve_on`] answers on: the runner's shared unix
+/// What [`WorkerApi::serve_on`] answers on: the runner's shared unix
 /// socket (host workers), or one container worker's own listener (TCP on 127.0.0.1, or a unix
 /// socket in its own directory).
 pub trait Listen: Send + Sync + 'static {
@@ -869,7 +869,7 @@ impl Listen for tokio::net::TcpListener {
     }
 }
 
-/// Stage M4h step 2: on one worker's own listener, a request whose key is not `k` carries no
+/// On one worker's own listener, a request whose key is not `k` carries no
 /// key at all (so it gets exactly the refusal of an unknown key).
 pub fn only_key(req: &mut Value, k: &str) {
     if let Some(o) = req.as_object_mut() {
@@ -891,7 +891,7 @@ pub fn same_key(a: &str, b: &str) -> bool {
         && std::hint::black_box(a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y))) == 0
 }
 
-/// Stage M4h step 2: connections open at once on one worker's own listener (accepted, still
+/// Connections open at once on one worker's own listener (accepted, still
 /// reading or being answered). Past it the listener accepts no more until one ends: the rest
 /// wait in the kernel's backlog and hold no descriptor of the runner's (any local process can
 /// connect to a 127.0.0.1 listener). Twice the gate's relays at once
@@ -917,7 +917,7 @@ impl WorkerApi {
         self.serve_on(listener, None).await
     }
 
-    /// Stage M4h step 2: [`WorkerApi::serve`] on any [`Listen`]er. With `only` (one worker's
+    /// [`WorkerApi::serve`] on any [`Listen`]er. With `only` (one worker's
     /// own listener), a request carrying any other key is answered as for an unknown key: the
     /// listener a call came in on, not only the key, says which worker it is.
     pub async fn serve_on<L: Listen>(self, listener: L, only: Option<String>) {
@@ -987,8 +987,8 @@ impl WorkerApi {
                             .await;
                     return;
                 };
-                // Stage M3j: a checkpoint commits and pushes before it answers (M4l C-R3:
-                // `run_checks` commits, scans, uploads and asks).
+                // A checkpoint commits and pushes before it answers;
+                // `run_checks` commits, scans, uploads and asks.
                 let limit = req
                     .as_ref()
                     .ok()
@@ -1124,7 +1124,7 @@ impl WorkerApi {
         answer
     }
 
-    /// Stage M3m: post one approval request for `action` (fenced with the lease epoch; never
+    /// Post one approval request for `action` (fenced with the lease epoch; never
     /// after the lease is lost). The board may have made it although its reply was lost: an
     /// open request of this epoch with this hash is adopted. None: not made (a plain refusal).
     /// The bool: sure that no request was made when None.
@@ -1283,7 +1283,7 @@ impl WorkerApi {
             "task_read" => self.task_read(&g).await,
             "post_note" => self.post(&g, "note", &text("text")).await,
             "ask_question" => self.ask(&g, &text("text")).await,
-            // Stage M4l C-R3: the run commits, packs, uploads and requests; it answers.
+            // The run commits, packs, uploads and requests; it answers.
             "run_checks" => {
                 let Some(tx) = g
                     .checks
@@ -1306,7 +1306,7 @@ impl WorkerApi {
                     .await
                     .unwrap_or_else(|_| err("the check was not requested: the task is ending"))
             }
-            // Piece H (C-T1): the safe tool list; its refusals are plain answers.
+            // The safe tool list; its refusals are plain answers.
             "check_files" => {
                 let (Some(run), Some(p)) = (
                     g.safe_tools.get().cloned(),
@@ -1322,7 +1322,7 @@ impl WorkerApi {
                     .flatten()
                     .filter_map(|v| v.as_str().map(String::from))
                     .collect();
-                // Piece H review: if this call is dropped (its connection's wait ended), the
+                // If this call is dropped (its connection's wait ended), the
                 // guard tells the blocking run to start no further file.
                 struct GiveUp(Arc<std::sync::atomic::AtomicBool>);
                 impl Drop for GiveUp {
@@ -1342,15 +1342,15 @@ impl WorkerApi {
                 }
             }
             "checkpoint" => {
-                // Stage M3k: a `none` workspace has nothing to save; nothing is written.
+                // A `none` workspace has nothing to save; nothing is written.
                 if g.profile.get().is_some_and(|p| p.scratch) {
                     return err(NO_CHECKPOINT);
                 }
-                // Stage M4j C-W3: write-only saves nothing while the worker runs.
+                // Write-only saves nothing while the worker runs.
                 if g.profile.get().is_some_and(|p| p.write_only()) {
                     return err(NO_CHECKPOINT_WRITE_ONLY);
                 }
-                // Stage M3j: the run commits, scans, pushes and reports; it answers.
+                // The run commits, scans, pushes and reports; it answers.
                 if let Some(tx) = g.checkpoint.get() {
                     let (reply, answer) = tokio::sync::oneshot::channel();
                     let call = CheckpointCall {
@@ -1379,7 +1379,7 @@ impl WorkerApi {
                     }
                 }
                 let note = text("note");
-                // Stage M3j: only a `git` task with `push = true` saves checkpoints remotely.
+                // Only a `git` task with `push = true` saves checkpoints remotely.
                 let recorded = "checkpoint recorded (the time and your note only: this task's work is not pushed at checkpoints, so another computer cannot continue from it; the runner commits your changes when your turn ends)";
                 if note.is_empty() {
                     ok(recorded)
@@ -1406,7 +1406,7 @@ impl WorkerApi {
         }
     }
 
-    /// Stage M3l: a real question through the board's questions route (fenced with the
+    /// A real question through the board's questions route (fenced with the
     /// lease epoch; its timeout is the runner's answer wait). The task is blocked until the
     /// run delivers the answer; every refusal is a tool error the agent can read.
     async fn ask(&self, g: &Grant, text: &str) -> Answer {
@@ -1421,7 +1421,7 @@ impl WorkerApi {
                 "refused: your question {q} is still open (one open question at a time). End your turn now: its answer arrives as your next message."
             ));
         }
-        // Stage M4l C-R3: one wait at a time.
+        // One wait at a time.
         if let Some(k) = g.open_check() {
             return err(format!(
                 "refused: your check {k} is still running. End your turn now: its result arrives as your next message; ask afterwards if you still need to."
@@ -1448,7 +1448,7 @@ impl WorkerApi {
         };
         // The board may have made the question although its reply (or its id) never came
         // back, and a refusal may be about such a question ("one open question"): an open
-        // question of this attempt's epoch is this worker's (review M3l).
+        // question of this attempt's epoch is this worker's.
         let lease_gone = matches!(&reply, Ok(r) if r.status == reqwest::StatusCode::CONFLICT && r.error() == "lease_lost");
         let id = match made {
             Some(id) => Some(id),
@@ -1566,7 +1566,7 @@ mod tests {
     fn checkpoint_and_run_checks_get_the_long_call_wait() {
         assert_eq!(long_call_wait("checkpoint"), Some(CHECKPOINT_WAIT));
         assert_eq!(long_call_wait("run_checks"), Some(CHECKS_CALL_WAIT));
-        // Piece H review: the wait for `check_files` covers the whole call: its limit, the
+        // The wait for `check_files` covers the whole call: its limit, the
         // reader margin of the run in progress at the limit, and slack; above the 60 s
         // default the socket uses otherwise, at or below the worker MCP program's own wait.
         use crate::runner::safe_tools::{CALL_LIMIT, CHECK_FILES_WAIT, READER_MARGIN, RUN_LIMIT};
@@ -1673,7 +1673,7 @@ mod tests {
         assert_eq!((d.calls, d.posts), (200, 50));
     }
 
-    /// Piece H (C-T1): `check_files` is listed only for write-only jobs, its `paths` list is
+    /// `check_files` is listed only for write-only jobs, its `paths` list is
     /// checked (count, length, text only), it is refused elsewhere, and in a write-only job a
     /// tool the runner does not offer is a plain answer, not an error.
     #[tokio::test]
@@ -1774,13 +1774,13 @@ mod tests {
         )
     }
 
-    /// Stage M4j C-W3: a write-only job (closed tool list over a repository): a refusal
+    /// A write-only job (closed tool list over a repository): a refusal
     /// records a fixed text and the rule id, `checkpoint` saves nothing (and calls no board),
     /// and `submit` says the runner commits the files (no shell here); a `none` job keeps its
     /// own answers.
     #[tokio::test]
     async fn run_checks_is_listed_only_for_write_only_jobs_and_refused_elsewhere() {
-        // (Stage M4l C-R3; the doc comment above belongs to the next test.)
+        // (The doc comment above belongs to the next test.)
         let names = |closed: bool| -> Vec<String> {
             tools_for(closed)
                 .as_array()
@@ -1873,7 +1873,7 @@ mod tests {
                 "<input not recorded> (profile.no_shell)",
             ]
         );
-        // A `none` job keeps its M3k answers.
+        // A `none` job keeps its own answers.
         let none = crate::runner::profile::profile_none(&crate::runner::profile::Fixed {
             checkout: std::path::PathBuf::new(),
             ..f
@@ -1889,7 +1889,7 @@ mod tests {
         assert_eq!(a.text, SUBMITTED_TEXT);
     }
 
-    /// Stage M3k: in a `none` workspace a refusal records a fixed text and the rule id, never
+    /// In a `none` workspace a refusal records a fixed text and the rule id, never
     /// the path or command as typed (from the hook or from the program's own rules).
     #[test]
     fn a_none_workspaces_refusals_record_no_input() {
@@ -1938,7 +1938,7 @@ mod tests {
         assert_eq!(l.unsent().unwrap().refused[0].summary, "Read: ~/x");
     }
 
-    /// Stage M4h step 2: a container worker's grant judges `/work…` as the worktree: an edit in
+    /// A container worker's grant judges `/work…` as the worktree: an edit in
     /// it passes, its `.git` and a `..` escape are refused, and an outside path is never asked
     /// about (its host spelling would reach the board and the agent); a host grant is unchanged.
     #[test]
@@ -2333,7 +2333,7 @@ mod connection_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Stage M4h step 2: a worker's own listener serves its key only; another live worker's
+    /// A worker's own listener serves its key only; another live worker's
     /// key gets the unknown-key refusal there (and is served on the shared socket).
     #[tokio::test]
     async fn a_workers_own_listener_refuses_every_other_key() {
@@ -2416,7 +2416,7 @@ mod connection_tests {
         assert!(!same_key(&last, KA));
     }
 
-    /// Stage M4h step 2: one worker's own listener holds at most [`OPEN_PER_WORKER`]
+    /// One worker's own listener holds at most [`OPEN_PER_WORKER`]
     /// connections; the next is not accepted (no answer) until one of them ends.
     #[tokio::test]
     async fn a_workers_own_listener_caps_its_open_connections() {
