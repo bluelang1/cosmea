@@ -37,7 +37,7 @@ use crate::runner::service::{
 };
 use crate::runner::settings::{self, Settings};
 use crate::runner::worker::claude::child_env;
-use crate::runner::{control, pool, remote};
+use crate::runner::{control, matching, pool, presence, remote, AcceptStatus};
 
 /// The longest text or fix of one check (characters).
 const TEXT_MAX: usize = 1000;
@@ -60,7 +60,7 @@ const SERVICE_TIMEOUT: Duration = Duration::from_secs(10);
 const NO_DOCKER_CONFIG: &str = "/nonexistent/cosmea-doctor";
 
 /// Every check, in the order shown.
-const IDS: [&str; 14] = [
+const IDS: [&str; 15] = [
     "config_folder",
     "signed_in",
     "token_place",
@@ -72,6 +72,7 @@ const IDS: [&str; 14] = [
     "product_claude",
     "product_codex",
     "product_gemini",
+    "accept",
     "memory",
     "container",
     "service",
@@ -297,7 +298,7 @@ async fn run_with(
         let path = path.clone();
         (
             p,
-            tokio::task::spawn_blocking(move || product_check(p, &path, me)),
+            tokio::task::spawn_blocking(move || product_check_read(p, &path, me)),
         )
     });
     let docker = loaded
@@ -347,13 +348,20 @@ async fn run_with(
         None => Check::new("runner", State::Skipped, false, NO_SERVER),
         Some(s) => runner_check(&dir, s).await,
     });
+    let mut sign_in_kind = None;
     for (p, task) in products {
         let left = PRODUCT_TIMEOUT.saturating_sub(started.elapsed());
         checks.push(match tokio::time::timeout(left, task).await {
-            Ok(Ok(c)) => c,
+            Ok(Ok((c, kind))) => {
+                if p == Product::Claude {
+                    sign_in_kind = kind;
+                }
+                c
+            }
             _ => Check::note(p.id(), "not read (it timed out)"),
         });
     }
+    checks.push(accept_check(&settings, sign_in_kind, cfg!(windows)));
     let free = match tokio::time::timeout(PRODUCT_TIMEOUT, memory).await {
         Ok(Ok(free)) => free,
         _ => None,
@@ -1251,13 +1259,25 @@ fn version_of(run: Probe) -> Result<String, &'static str> {
 }
 
 /// One product: found, safe to start, its version and whether it is signed in. Blocking.
+#[cfg(test)]
 fn product_check(product: Product, path: &OsStr, me: Option<u32>) -> Check {
+    product_check_read(product, path, me).0
+}
+
+/// [`product_check`], and for Claude Code the sign-in kind read from the same
+/// `claude auth status` run ([`plan::kind_of_run`], as the runner reads it; None: not run).
+fn product_check_read(
+    product: Product,
+    path: &OsStr,
+    me: Option<u32>,
+) -> (Check, Option<plan::PlanRead>) {
     let id = product.id();
     let p = match locate(product.command(), path, me) {
         Ok(p) => p,
-        Err(NotStarted::Missing) => return Check::note(id, "not found"),
-        Err(NotStarted::Unsafe(text, fix)) => return Check::failed(id, text, fix),
+        Err(NotStarted::Missing) => return (Check::note(id, "not found"), None),
+        Err(NotStarted::Unsafe(text, fix)) => return (Check::failed(id, text, fix), None),
     };
+    let mut kind = None;
     let safe = safe_path(path, me);
     let mut state = State::Ok;
     let mut text = p.found.display().to_string();
@@ -1275,7 +1295,9 @@ fn product_check(product: Product, path: &OsStr, me: Option<u32>) -> Check {
     }
     let sign_in = match product {
         Product::Claude => {
-            match plan::signed_in_of_run(ask_product(&p, &safe, &plan::AUTH_STATUS)) {
+            let run = ask_product(&p, &safe, &plan::AUTH_STATUS);
+            kind = Some(plan::kind_of_run(run.clone()));
+            match plan::signed_in_of_run(run) {
                 SignIn::In => "signed in".to_string(),
                 SignIn::Out => {
                     state = State::Note;
@@ -1303,7 +1325,69 @@ fn product_check(product: Product, path: &OsStr, me: Option<u32>) -> Check {
         let _ = write!(text, "; the group of {} can change it", g.display());
         paths.push(g);
     }
-    Check::new(id, state, false, Text::around(&text, &paths))
+    (
+        Check::new(id, state, false, Text::around(&text, &paths)),
+        kind,
+    )
+}
+
+// ---- Other accounts' tasks -----------------------------------------------------------------
+
+/// What `[accept] scope = "any"` needs, in the words of [`accept_check`].
+const ACCEPT_NEEDS: &str = "[accept] scope = \"any\" takes other accounts' tasks only with a model sign-in kind that is read and is not a personal subscription (an API key, cloud credentials or a Team/Enterprise plan), and never on Windows";
+
+/// What this computer would take from other accounts with these settings: the runner's own
+/// judgement ([`matching::foreign_policy`], [`AcceptStatus::of`]) on the sign-in kind read
+/// here (`read`; None: `claude` was not started, which the runner counts as a personal
+/// subscription too). Information only: a settings file the runner would not start with is
+/// the `settings` check's failure.
+fn accept_check(
+    settings: &Result<Option<Settings>, BadSettings>,
+    read: Option<plan::PlanRead>,
+    windows: bool,
+) -> Check {
+    const ID: &str = "accept";
+    let s = match settings {
+        Err(_) => {
+            let text =
+                "not read: the runner would not start with this settings file (see settings)";
+            return Check::new(ID, State::Skipped, false, text);
+        }
+        Ok(None) => {
+            let text = "no other account's tasks, only this account's own (no settings file: the default, [accept] scope = \"own\")";
+            return Check::note(ID, text);
+        }
+        Ok(Some(s)) => s,
+    };
+    if !s.accept.any {
+        let text = "no other account's tasks, only this account's own (the default, [accept] scope = \"own\")";
+        return Check::note(ID, text);
+    }
+    let f = matching::foreign_policy(
+        &s.accept,
+        read.map(|r| r.kind),
+        presence::SERVER_HAS_COMPANY_FIELDS,
+        matching::BUNDLE_JOBS_BUILT,
+        windows,
+    );
+    let a = AcceptStatus::of(&s.accept, &f, read);
+    let kind = match read {
+        Some(r) => format!("model sign-in kind here: {} ({})", r.kind.name(), r.how),
+        None => "model sign-in kind here: not read (claude was not started)".into(),
+    };
+    let mut text = format!(
+        "{ACCEPT_NEEDS}; {kind}; {}: takes {}",
+        if f.any() {
+            "this computer meets it"
+        } else {
+            "this computer does not meet it"
+        },
+        a.takes
+    );
+    if !a.not_taken.is_empty() {
+        let _ = write!(text, "; not taken: {}", a.not_taken.join("; "));
+    }
+    Check::note(ID, text)
 }
 
 // ---- Memory --------------------------------------------------------------------------------
@@ -1571,7 +1655,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     /// Every id, in the order of the report.
-    const IDS: [&str; 14] = [
+    const IDS: [&str; 15] = [
         "config_folder",
         "signed_in",
         "token_place",
@@ -1583,6 +1667,7 @@ mod tests {
         "product_claude",
         "product_codex",
         "product_gemini",
+        "accept",
         "memory",
         "container",
         "service",
@@ -1686,6 +1771,77 @@ mod tests {
         let c = memory_check(Some(4), None);
         assert_eq!(c.state, State::Note);
         assert!(c.text.contains("could not be read"), "{}", c.text);
+    }
+
+    #[test]
+    fn the_accept_check_says_what_other_accounts_tasks_this_computer_would_take() {
+        use plan::{PlanKind, PlanRead};
+        const B: &str = "teams = [\"t\"]\nproducts = [\"claude\"]\ntypes = [\"implement\"]\n";
+        let with = |t: &str| Ok(Some(Settings::parse(&format!("{B}{t}")).unwrap()));
+        let read = |kind| Some(PlanRead { kind, how: "read" });
+        let own = "no other account's tasks, only this account's own (the default, [accept] scope = \"own\")";
+        // The default: nothing, whatever the sign-in kind.
+        for s in [with(""), with("[accept]\nscope = \"own\"\n")] {
+            let c = accept_check(&s, read(PlanKind::Company), false);
+            assert_eq!((c.state, c.text.as_str()), (State::Note, own));
+        }
+        let c = accept_check(&Ok(None), None, false);
+        assert_eq!(c.state, State::Note);
+        assert!(
+            c.text.contains("no settings file: the default"),
+            "{}",
+            c.text
+        );
+        // A file the runner would not start with: the settings check fails, this one says so.
+        let bad = Err(BadSettings {
+            why: "x".into(),
+            fix: "y".into(),
+        });
+        let c = accept_check(&bad, None, false);
+        assert_eq!(c.state, State::Skipped);
+        assert!(c.text.contains("the runner would not start"), "{}", c.text);
+        // A wider scope: what it needs, the kind read here and the runner's own verdict.
+        let company =
+            with("[accept]\nscope = \"any\"\nclasses = [\"read\"]\nsame_company = true\n");
+        let c = accept_check(&company, read(PlanKind::Company), false);
+        assert_eq!(c.state, State::Note);
+        assert_eq!(
+            c.text,
+            format!("{ACCEPT_NEEDS}; model sign-in kind here: company (read); this computer meets it: takes other accounts' read (workspace none), same company only")
+        );
+        let c = accept_check(&company, read(PlanKind::Consumer), false);
+        assert_eq!(c.state, State::Note);
+        assert_eq!(
+            c.text,
+            format!("{ACCEPT_NEEDS}; model sign-in kind here: consumer (read); this computer does not meet it: takes own account's tasks only; not taken: {}", matching::SAME_COMPANY_PERSONAL)
+        );
+        // Not read (claude not started) counts as a personal subscription, as in the runner.
+        let c = accept_check(&company, None, false);
+        assert!(
+            c.text.contains("model sign-in kind here: not read (claude was not started); this computer does not meet it"),
+            "{}",
+            c.text
+        );
+        // Never on Windows, whatever the kind.
+        let c = accept_check(&company, read(PlanKind::ApiKey), true);
+        assert_eq!(c.state, State::Note);
+        assert!(
+            c.text.contains("does not meet it") && c.text.contains("not taken on Windows"),
+            "{}",
+            c.text
+        );
+        // The same verdict as the runner's status for the same inputs.
+        let s = company.as_ref().unwrap().as_ref().unwrap();
+        let f = matching::foreign_policy(
+            &s.accept,
+            Some(PlanKind::ApiKey),
+            presence::SERVER_HAS_COMPANY_FIELDS,
+            matching::BUNDLE_JOBS_BUILT,
+            false,
+        );
+        let a = AcceptStatus::of(&s.accept, &f, read(PlanKind::ApiKey));
+        let c = accept_check(&company, read(PlanKind::ApiKey), false);
+        assert!(c.text.contains(&format!("takes {}", a.takes)), "{}", c.text);
     }
 
     #[test]
