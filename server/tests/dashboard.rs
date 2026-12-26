@@ -1,6 +1,6 @@
 //! The read-only score dashboard (`/scores`) and profiles (`/scores/{subject}`), against a
 //! real PostgreSQL. Ledger rows are written straight into `gravity_events` (standing for what
-//! the server wrote; the API never takes them from a client), as in `gravity_m4e.rs`.
+//! the server wrote; the API never takes them from a client), as in `gravity.rs`.
 //! `[gravity] min_events` is 3 here so a listed subject needs only a few rows. Skipped without
 //! `BBARIT_TEST_PG_URL` (a failure with `BBARIT_TEST_PG_REQUIRED=1`).
 

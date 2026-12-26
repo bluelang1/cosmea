@@ -386,7 +386,7 @@ async fn code_with_a_local_workspace_is_never_granted_even_with_isolation_contai
         .contains("workspace bundle"));
     assert!(next(app, tb, tm, json!({})).await.json()["task"].is_null());
     // A container no longer opens another account's code task with a local
-    // workspace (only a bundle one goes, see writeonly_m4j.rs).
+    // workspace (only a bundle one goes, see writeonly.rs).
     assert!(present(
         app,
         tb,

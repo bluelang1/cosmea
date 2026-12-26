@@ -733,7 +733,7 @@ leaves it there, so point them at a throwaway server. `tests/pg.rs` covers migra
 readiness, `tests/accounts.rs` accounts, tokens and the `/v1` API, `tests/signin.rs` browser
 sign-in against a fake GitHub and OpenID Connect provider it runs on loopback, `tests/device.rs`
 device login (including the decision and double-poll races), `tests/pages.rs` the account pages, `tests/board.rs` the board API,
-`tests/board_m1e.rs` decision rights, attempts and epochs, the gravity ledger, text rules and the
+`tests/board_rules.rs` decision rights, attempts and epochs, the gravity ledger, text rules and the
 v5 → v6 upgrade, `tests/changes.rs` the change stream (commit order, resume, reset, filters,
-listener reconnect, caps, ending), `tests/mcp.rs` the MCP endpoint, `tests/gravity_m4e.rs` gravity scores, `tests/min_version_m5b.rs` the minimum client version (`tests/support/` holds their shared helpers). The `cosmea` client's tests (`client/tests/`)
+listener reconnect, caps, ending), `tests/mcp.rs` the MCP endpoint, `tests/gravity.rs` gravity scores, `tests/min_version.rs` the minimum client version (`tests/support/` holds their shared helpers). The `cosmea` client's tests (`client/tests/`)
 run `cosmea login` against a Barycenter served on loopback with the same variables.
