@@ -703,7 +703,7 @@ async fn an_open_check_expires_or_closes_with_its_attempt_and_counts_against_nob
     );
 }
 
-// ── 4. Review fixes: pair caps, the gate row, checkpoints, deadlines, output ──
+// ── 4. Pair caps, the gate row, checkpoints, deadlines, output ──
 
 #[tokio::test]
 async fn one_executor_cannot_loop_releases_to_queue_unbounded_checks() {

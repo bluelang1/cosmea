@@ -937,7 +937,7 @@ async fn a_version_13_database_migrates_to_14_with_local_tasks_and_no_checkpoint
     .unwrap();
 }
 
-// ── 7. Review fixes ──────────────────────────────────────────────────────
+// ── 7. More cases ──────────────────────────────────────────────────────
 
 /// Values a runner's git on another computer would run or read.
 const UNSAFE_REMOTES: [&str; 12] = [

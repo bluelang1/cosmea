@@ -480,7 +480,7 @@ async fn scope_and_capability_change_only_by_issuer_or_decider_and_never_while_h
     let r = op(app, tb, tm, n, "edit", json!({ "capability": "secrets" })).await;
     assert_eq!(code(&r), (403, "forbidden".into()), "{}", r.body);
     assert_eq!(show(app, ta, tm, n).await["capability"], "read");
-    // Review fix: a named decider may only narrow, never widen.
+    // A named decider may only narrow, never widen.
     let decider = format!("lead:{}", bob_uid(&f.t.db).await);
     let m = add(
         app,
@@ -830,7 +830,7 @@ async fn a_version_16_database_migrates_to_17_with_the_safe_defaults() {
     .await
     .unwrap();
     assert_eq!((s.as_str(), c.len(), i.as_str()), ("own", 0, "none"));
-    // Review fix: an attempt made before v17 by another account than the issuer is foreign,
+    // An attempt made before v17 by another account than the issuer is foreign,
     // and the hold limit applies to it from its own claim time; alice's own attempt is not.
     let foreign: Vec<(i64, bool)> = sqlx::query_as(&mdb.s(
         "SELECT m.seq, x.is_foreign FROM @@.task_attempts x JOIN @@.task_meta m ON m.task_uid = x.task_uid ORDER BY m.seq",
@@ -866,7 +866,7 @@ async fn a_version_16_database_migrates_to_17_with_the_safe_defaults() {
     }
 }
 
-// ── 8. Review fixes ──────────────────────────────────────────────────────
+// ── 8. More cases ──────────────────────────────────────────────────────
 
 #[tokio::test]
 async fn after_the_hold_limit_that_accounts_runners_wait_out_the_cooldown() {

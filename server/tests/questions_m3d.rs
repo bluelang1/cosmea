@@ -952,7 +952,7 @@ async fn a_version_12_database_migrates_to_13_with_no_questions() {
         .unwrap();
 }
 
-// ── 8. Review fixes ───────────────────────────────────────────────────────
+// ── 8. More cases ───────────────────────────────────────────────────────
 
 async fn setup_orphan(url: &str) -> T {
     setup_open_with(url, "bc_m3d", "", |cfg| {

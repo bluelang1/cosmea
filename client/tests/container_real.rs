@@ -1292,7 +1292,7 @@ fn egress_args(
 ) -> Vec<String> {
     let mut env = isolation::container_env(&[], &[]).unwrap();
     env.extend(isolation::egress_env());
-    // Fix round: the dummy by a private env file (as the transport writes it), never argv.
+    // The dummy by a private env file (as the transport writes it), never argv.
     let env_file = std::env::temp_dir().join(format!("{name}.env"));
     {
         use std::io::Write;
@@ -1384,13 +1384,13 @@ async fn real_egress_reaches_only_the_model_api_and_never_holds_the_key() {
         Upstream::Unix(_) => 1,
     };
     println!(
-        "(M4i) egress gate {} -> {:?}; fake upstream {upstream}",
+        "egress gate {} -> {:?}; fake upstream {upstream}",
         a.gate.egress.as_ref().unwrap().name,
         a.gate.egress.as_ref().unwrap().upstream
     );
     let (labelled_c, _) = labelled(&docker, &spec.runner_id);
     println!(
-        "(M4i) containers while open (2 workers' gates and egress gates): {}",
+        "containers while open (2 workers' gates and egress gates): {}",
         labelled_c.split_whitespace().count()
     );
     assert_eq!(labelled_c.split_whitespace().count(), 4);
@@ -1432,7 +1432,7 @@ echo "== end""#
     ] {
         let first = section(&out, s).lines().next().unwrap_or("").to_string();
         let last = section(&out, s).lines().last().unwrap_or("").to_string();
-        println!("(M4i) {s}: {first} … {last}");
+        println!("{s}: {first} … {last}");
     }
     assert!(r.ok, "stdout: {}\nstderr: {}", r.stdout, r.stderr);
     assert_eq!(section(&out, "base").trim(), "http://127.0.0.1:8787");
@@ -1451,7 +1451,7 @@ echo "== end""#
     // The fake API saw exactly one request: the runner's key, never the dummy.
     let heads = seen.lock().unwrap().clone();
     println!(
-        "(M4i) fake upstream saw {} request(s): {:?}",
+        "fake upstream saw {} request(s): {:?}",
         heads.len(),
         heads
             .iter()
@@ -1493,7 +1493,7 @@ echo "== end""#
     let out_b = r.stdout.replace('\r', "");
     let cross = section(&out_b, "a");
     println!(
-        "(M4i) A's dummy on B's proxy: {}",
+        "A's dummy on B's proxy: {}",
         cross.lines().next().unwrap_or("")
     );
     assert!(cross.starts_with("HTTP/1.1 401"), "{cross}\n{}", r.stderr);
@@ -1532,7 +1532,7 @@ echo "== end""#;
         "files",
         "files-control",
     ] {
-        println!("(M4i) {s}: {:?}", section(&out, s).trim());
+        println!("{s}: {:?}", section(&out, s).trim());
     }
     assert!(r.ok, "stdout: {}\nstderr: {}", r.stdout, r.stderr);
     assert_eq!(section(&out, "env-key").trim(), "0");
@@ -1554,7 +1554,7 @@ echo "== end""#;
     // The proxy's own count: one forwarded call with the fake API's usage; compared with what
     // the product would report.
     let u = a.egress.usage();
-    println!("(M4i) A's proxy: {u:?}");
+    println!("A's proxy: {u:?}");
     assert_eq!((u.forwarded, u.tokens.input, u.tokens.output), (1, 11, 7));
     assert!(u.refused >= 3, "{u:?}");
     let reported = cosmea::runner::usage::Usage {
@@ -1574,7 +1574,7 @@ echo "== end""#;
             .unwrap());
     }
     let (c, v) = labelled(&docker, &spec.runner_id);
-    println!("(M4i) after close: containers {c:?} volumes {v:?}");
+    println!("after close: containers {c:?} volumes {v:?}");
     assert_eq!((c.trim(), v.trim()), ("", ""));
 }
 

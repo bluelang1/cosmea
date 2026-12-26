@@ -1055,7 +1055,7 @@ async fn a_version_11_database_migrates_to_12_with_nobody_silent_and_nothing_sup
     .unwrap();
 }
 
-// ── 6. Review fixes ──────────────────────────────────────────────────────
+// ── 6. More cases ──────────────────────────────────────────────────────
 
 /// The task's stored supervision row: (holder, lease end is in the future, epoch).
 async fn sup_row(db: &Db, team: &str, seq: i64) -> (Option<uuid::Uuid>, Option<bool>, i64) {

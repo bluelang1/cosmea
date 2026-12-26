@@ -1086,7 +1086,7 @@ async fn a_version_18_database_migrates_to_19_and_takes_bundle_tasks() {
     drop(guard);
 }
 
-// ── 9. Review fixes: mid-stream rechecks, races, dropped uploads, an unavailable folder ──
+// ── 9. Mid-stream rechecks, races, dropped uploads, an unavailable folder ──
 
 /// A body fed chunk by chunk by the test.
 fn chan_body() -> (tokio::sync::mpsc::Sender<Bytes>, Body) {

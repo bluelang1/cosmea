@@ -702,7 +702,7 @@ async fn a_transport_starts_in_order_and_is_torn_down_after_the_worker() {
         run.contains("[-e] [ANTHROPIC_BASE_URL=http://127.0.0.1:8787]"),
         "{run}"
     );
-    // Fix round: the dummy by the private env file, never in the argv.
+    // The dummy by the private env file, never in the argv.
     assert!(
         run.contains(&format!("[--env-file] [{}]", t.env_file.display())),
         "{run}"
@@ -736,7 +736,7 @@ async fn a_transport_starts_in_order_and_is_torn_down_after_the_worker() {
     assert!(v_ls < c_rm && c_rm < c_ls, "{log}");
     assert!(!listening(port).await, "the listener is closed");
     assert!(!listening(eport).await, "the egress listener is closed");
-    // Fix round: the env file (the dummy) goes with the teardown.
+    // The env file (the dummy) goes with the teardown.
     assert!(!t.env_file.exists(), "{}", t.env_file.display());
     // Closing again is a no-op.
     assert!(t.close());

@@ -743,7 +743,7 @@ async fn a_version_17_database_with_usage_migrates_to_18_and_counts_only_new_usa
     drop(guard);
 }
 
-// ── 8. Review fixes: a foreign over-report, cost clauses, overrides, usage.models ──
+// ── 8. A foreign over-report, cost clauses, overrides, usage.models ──
 
 #[tokio::test]
 async fn a_foreign_over_report_adds_at_most_the_task_budget_to_the_issuer() {

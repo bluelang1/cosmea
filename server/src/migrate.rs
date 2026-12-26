@@ -86,7 +86,7 @@ fn v1(db_schema: &str) -> Step {
     }
 }
 
-/// Version 2:accounts, runners, access tokens and the audit log.
+/// Version 2: accounts, runners, access tokens and the audit log.
 ///
 /// - `accounts.nickname` is unique case-insensitively (an index on `lower(nickname)`); the
 ///   CHECK repeats the rule `accounts::check_nickname` applies in Rust.
@@ -165,7 +165,7 @@ fn v2(db_schema: &str) -> Step {
     }
 }
 
-/// Version 3:browser sign-in.
+/// Version 3: browser sign-in.
 ///
 /// - `sessions`: a browser session keeps only the SHA-256 of its cookie value (`id_hash`);
 ///   `expires_at` is the absolute end, the idle end is `last_seen_at` plus the configured idle
@@ -234,7 +234,7 @@ fn v3(db_schema: &str) -> Step {
     }
 }
 
-/// Version 4:device login (RFC 8628) for the `cosmea` CLI.
+/// Version 4: device login (RFC 8628) for the `cosmea` CLI.
 ///
 /// - `device_requests`: one row per `POST /auth/device/code`, keyed by the SHA-256 of the
 ///   device code (256 random bits, held only by the CLI); the user code is stored as a hash
@@ -290,7 +290,7 @@ fn v4(db_schema: &str) -> Step {
     }
 }
 
-/// Version 5:who created which board team, for the per-account team quota
+/// Version 5: who created which board team, for the per-account team quota
 /// (`max_teams_created_per_account`). `team_uid` is the store's `teams.uid` (no foreign key:
 /// the board tables are the store's); one row per team, written in the transaction of the
 /// write that created the team.
@@ -315,7 +315,7 @@ fn v5(db_schema: &str) -> Step {
     }
 }
 
-/// Version 6:what Barycenter keeps beside the store's tasks and posts, keyed by
+/// Version 6: what Barycenter keeps beside the store's tasks and posts, keyed by
 /// the store's ids (no foreign key into the store's tables), written in the transaction of the
 /// board write: task type and decider with the lifecycle times (`task_meta`), one row per try
 /// (`task_attempts`), the gravity ledger (`gravity_events`, append-only) and who wrote a post
@@ -440,7 +440,7 @@ $$"
     }
 }
 
-/// Version 7:the change stream. `change_log` has one row per board change
+/// Version 7: the change stream. `change_log` has one row per board change
 /// (ids, seqs, kinds, state, type, the acting account: never post or task text), written in
 /// the transaction of the board write. `change_head` is one row: `last` hands out the ids
 /// (gapless, in commit order: the row stays locked from the id to the commit) and
@@ -479,7 +479,7 @@ fn v7(db_schema: &str) -> Step {
     }
 }
 
-/// Version 8:runner presence and what a task needs from a runner.
+/// Version 8: runner presence and what a task needs from a runner.
 ///
 /// - `runner_presence`: one row per runner that reported itself (`PUT /v1/runner/presence`),
 ///   a side table of `runners` rather than columns on it: a heartbeat every 30 s per runner
@@ -527,7 +527,7 @@ fn v8(db_schema: &str) -> Step {
     }
 }
 
-/// Version 9:the automatic permission decisions of an attempt, written by the
+/// Version 9: the automatic permission decisions of an attempt, written by the
 /// runner holding its lease (`POST …/attempt` with `permissions`, fenced by the lease epoch
 /// like every attempt report). A bounded JSON object on the attempt rather than a table: the
 /// record is read only with its attempt, is bounded per attempt (at most 100 refusals kept,
@@ -544,7 +544,7 @@ fn v9(db_schema: &str) -> Step {
     }
 }
 
-/// Version 10:why an attempt ended when the server or the runner ended it
+/// Version 10: why an attempt ended when the server or the runner ended it
 /// (`end_reason`, a short code; the closed set is `board_meta::END_REASONS`, checked in code,
 /// the column only checks the code's shape), and the index the sweeper reads open attempts by
 /// heartbeat with.
@@ -564,7 +564,7 @@ fn v10(db_schema: &str) -> Step {
     }
 }
 
-/// Version 11:failed attempts counted per task since the last reset
+/// Version 11: failed attempts counted per task since the last reset
 /// (`failures_since_reset`), and the `discarded` mark set when that count reaches the store's
 /// `max_attempts` (`discarded_at`, `discard_reason`: the end reason of the failure that reached
 /// it, a short code). The store's own state is never changed: views show `discarded`.
@@ -588,7 +588,7 @@ fn v11(db_schema: &str) -> Step {
     }
 }
 
-/// Version 12:the supervision lease of a task (`supervisor_uid`, the account that
+/// Version 12: the supervision lease of a task (`supervisor_uid`, the account that
 /// holds it, until `supervisor_lease_until`; `supervisor_epoch` goes up on every take), when a
 /// review was last taken (`review_claimed_at`), when an issuer-decided task was first decided
 /// by another lead because its issuer was silent (`orphan_fallback_at`), and the account's last
@@ -621,7 +621,7 @@ fn v12(db_schema: &str) -> Step {
     }
 }
 
-/// Version 13:a worker's questions about its task and their answers
+/// Version 13: a worker's questions about its task and their answers
 /// (`task_questions`: one row per question, linked to the store's `question` post and, once
 /// answered, its `decision` post; at most one open question per task), and the design's
 /// question times on the task (`task_meta.question_asked_at`, `question_answered_at`: the last
@@ -676,7 +676,7 @@ fn v13(db_schema: &str) -> Step {
     }
 }
 
-/// Version 14:the task's workspace kind (`workspace`: `local`, `git` or `none`;
+/// Version 14: the task's workspace kind (`workspace`: `local`, `git` or `none`;
 /// NULL is today's `local`) and the ref its work starts from (`base_ref`), the task's own budget
 /// (`budget_max_tokens`, `budget_max_cost_micros`: integers, the cost in micro-dollars, never a
 /// float), when the workspace, repository or base ref last changed (`workspace_changed_at`: a
@@ -732,7 +732,7 @@ fn v14(db_schema: &str) -> Step {
     }
 }
 
-/// Version 15:the answers kept for `Idempotency-Key` (`idempotency_keys`: per
+/// Version 15: the answers kept for `Idempotency-Key` (`idempotency_keys`: per
 /// account and key, the request's SHA-256 fingerprint, the answer's status (2xx or a 4xx
 /// refusal, never 5xx or 429) and its exact body bytes, capped at 64 KiB, and when it was
 /// kept; rows older than 24 h are removed by `barycenter cleanup` and the sweeper). No foreign
@@ -759,7 +759,7 @@ fn v15(db_schema: &str) -> Step {
     }
 }
 
-/// Version 16:a worker's requests for one action its permission profile refused
+/// Version 16: a worker's requests for one action its permission profile refused
 /// (`approval_requests`: the task, the attempt and lease epoch it was asked in, the runner and
 /// account that asked, the tool and the profile rule that refused it, the risk class the
 /// server computed from the rule, the runner's normalised action as a bounded summary and its
@@ -815,7 +815,7 @@ fn v16(db_schema: &str) -> Step {
     }
 }
 
-/// Version 17:trust scope and capability class, enforced by the server.
+/// Version 17: trust scope and capability class, enforced by the server.
 /// `task_meta.scope` (`own`: only runners of the issuer's account; `any`: any member's runner
 /// that accepts it) and `task_meta.capability` (`read`, `code`, `secrets`); existing tasks get
 /// `own` / `code`, the safe defaults. `runner_presence.accepts_scope` (`own`, `any`),
@@ -868,7 +868,7 @@ fn v17(db_schema: &str) -> Step {
     }
 }
 
-/// Version 18:budgets and prices on the server.
+/// Version 18: budgets and prices on the server.
 /// `task_attempts.cost_server_micros` (the server's own cost of the reported tokens at the
 /// operator's prices; NULL: unknown), `ledger_tokens` / `ledger_cost_micros` (what the attempt
 /// has already added to the daily ledger; existing attempts start with their current tokens and
@@ -947,7 +947,7 @@ fn v18(db_schema: &str) -> Step {
     }
 }
 
-/// Version 19:the artifact store. `artifacts` (one row per stored file: the task,
+/// Version 19: the artifact store. `artifacts` (one row per stored file: the task,
 /// the kind `base`/`checkpoint`/`result`, the attempt and lease epoch of a checkpoint or result,
 /// the SHA-256 and size, the uploading runner and account, `writing` → `stored` → `deleting`;
 /// at most one stored base per task and one stored result per attempt),
