@@ -292,6 +292,16 @@ const PUBLISH_DOWNLOADS: [&str; 5] = [
     "actions/download-artifact SHA256SUMS: in/sums",
 ];
 
+/// The one checkout of the publish job, the whole step: the tagged source, for the release notes
+/// only (`CHANGELOG.md` and the script that reads it). It goes to a folder of its own, beside the
+/// files that are checked and attached, and leaves no token there.
+const PUBLISH_CHECKOUT: [&str; 4] = [
+    "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "with:",
+    "persist-credentials: false",
+    "path: source",
+];
+
 /// The provenance action, by commit (`actions/attest`, which `actions/attest-build-provenance`
 /// now only wraps), and its one input: every file of `out/`, the folder the draft attaches whole.
 const ATTEST: &str = "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6";
@@ -394,10 +404,19 @@ if [ "$tagged" != "$GITHUB_SHA" ]; then
 echo "the tag $TAG names '$tagged' in $GH_REPO, not the built commit $GITHUB_SHA" >&2; exit 1
 fi
 set -u
+../source/scripts/release/changelog-section.sh "${TAG#v}" Upgrading > "$RUNNER_TEMP/upgrading.md"
 {
 echo "cosmea ${TAG#v}"
 echo
 echo 'Pre-release: interfaces may change.'
+echo
+if [ -s "$RUNNER_TEMP/upgrading.md" ]; then
+echo '## Upgrading'
+echo
+cat "$RUNNER_TEMP/upgrading.md"
+echo
+fi
+echo "What changed: [CHANGELOG.md](https://github.com/$GH_REPO/blob/$TAG/CHANGELOG.md)."
 echo
 echo '## Files and their SHA-256'
 echo
@@ -447,7 +466,8 @@ scripts/release/stamp-version.sh --check
 version="$(scripts/release/stamp-version.sh --print)"
 if [ "$GITHUB_REF_NAME" != "v$version" ]; then
 echo "the tag is '$GITHUB_REF_NAME', client/Cargo.toml says 'v$version'" >&2; exit 1
-fi"##,
+fi
+scripts/release/changelog-section.sh "$version" > /dev/null"##,
     ),
 ];
 
@@ -1579,8 +1599,9 @@ fn release_publish(text: &str) -> Vec<String> {
         &strings(&PUBLISH_HEAD),
     );
     let mut downloads = Vec::new();
-    // Every action of the job but the provenance step, which `release_attest` rules.
-    let fetches = |e: &&Entry| e.key == "uses" && e.value != ATTEST;
+    // Every action of the job but the provenance step, which `release_attest` rules, and the
+    // checkout, which `release_uses` rules.
+    let fetches = |e: &&Entry| e.key == "uses" && e.value != ATTEST && e.value != CHECKOUT;
     for (at, entry) in all.iter().enumerate().filter(|(_, e)| fetches(e)) {
         let with: Vec<&Entry> = all[at + 1..].iter().take_while(|e| !e.item).collect();
         let value = |key: &str| {
@@ -1742,7 +1763,8 @@ fn image_push_problems(text: &str) -> Vec<String> {
 }
 
 /// The checkout and the downloads by commit, and the one call of the local build workflow. The
-/// downloads are the publish job's alone.
+/// downloads are the publish job's alone. Its one checkout is `PUBLISH_CHECKOUT`, after the files
+/// are checked: it attaches only built files, and reads the source for the release notes.
 fn release_uses(text: &str) -> Vec<String> {
     let call = RELEASE_BUILD[2];
     let (calls, others): (Vec<&str>, Vec<&str>) =
@@ -1754,9 +1776,26 @@ fn release_uses(text: &str) -> Vec<String> {
     if without_publish(text).contains("download-artifact") {
         problems.push("only the publish job downloads artifacts".to_string());
     }
-    if job(text, "publish").contains("actions/checkout") {
-        problems
-            .push("the publish job needs no checkout: it attaches only built files".to_string());
+    let all = steps(&job(text, "publish"));
+    let checkouts: Vec<usize> = (0..all.len())
+        .filter(|&at| all[at].contains("actions/checkout"))
+        .collect();
+    let checked = all
+        .iter()
+        .position(|step| step.contains("sha256sum --strict -c SHA256SUMS"));
+    match (&checkouts[..], checked) {
+        ([at], Some(checked)) if checked < *at => {
+            let lines: Vec<String> = entries(&all[*at]).into_iter().map(|e| e.line).collect();
+            problems.extend(difference(
+                "the checkout of the publish job",
+                &lines,
+                &strings(&PUBLISH_CHECKOUT),
+            ));
+        }
+        _ => problems.push(
+            "the publish job has one checkout, for the release notes, after the check of the files"
+                .to_string(),
+        ),
     }
     problems
 }
@@ -2687,6 +2726,7 @@ fn the_checkers_bite_on_the_release() {
     let tags = "    tags: ['v*']\n";
     let checkout = "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
     let step = "      - name: Compare the tag with the version\n";
+    let source = "          persist-credentials: false\n          path: source\n";
     let build = "  build:\n";
     bites(
         RELEASE,
@@ -3168,6 +3208,36 @@ fn the_checkers_bite_on_the_release() {
                 "      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
                 "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
             ),
+            // The publish job's checkout: once, beside the attached files, without the token.
+            (release_uses, source, ""),
+            (
+                release_uses,
+                source,
+                "          persist-credentials: false\n          path: out\n",
+            ),
+            (
+                release_uses,
+                source,
+                "          persist-credentials: true\n          path: source\n",
+            ),
+            (release_uses, source, "          path: source\n"),
+            (
+                release_uses,
+                source,
+                "          persist-credentials: false\n          path: source\n          fetch-depth: 0\n",
+            ),
+            // The changelog: an entry before anything is built, its section in the notes.
+            (
+                release_scripts,
+                "          scripts/release/changelog-section.sh \"$version\" > /dev/null\n",
+                "",
+            ),
+            (
+                release_scripts,
+                "changelog-section.sh \"${TAG#v}\" Upgrading",
+                "changelog-section.sh 0.1.3 Upgrading",
+            ),
+            (release_scripts, "/blob/$TAG/", "/blob/main/"),
         ],
     );
 }

@@ -1895,6 +1895,8 @@ mod release_scripts {
 
     const STAMP: &str = "stamp-version.sh";
     const PACK: &str = "pack-wrappers.sh";
+    const SECTION: &str = "changelog-section.sh";
+    const CHANGELOG: &str = "CHANGELOG.md";
     const ARCHIVES: [&str; 4] = [
         "cosmea-claude-plugin.tar.gz",
         "cosmea-codex-plugin.tar.gz",
@@ -2339,6 +2341,10 @@ mod release_scripts {
             (PACK, &[]),
             (PACK, &[""]),
             (PACK, &["a", "b"]),
+            (SECTION, &[]),
+            (SECTION, &["0.1.3", ""]),
+            (SECTION, &["0.1.3", "Up.*"]),
+            (SECTION, &["0.1.3", "Upgrading", "Added"]),
         ] {
             let run = bench.run(script, args);
             assert_eq!(run.code, 2, "{script} {args:?}");
@@ -2535,11 +2541,165 @@ mod release_scripts {
         assert_eq!(tree(&out).into_keys().collect::<Vec<_>>(), [".old"]);
     }
 
+    /// A changelog with the headings that are easy to confuse. `0.1.3` has text in its section
+    /// that a shell would run and that awk would read as an escape.
+    const SAMPLE: &str = r#"# Changelog
+
+## Unreleased
+
+### Upgrading
+
+- Not released yet.
+
+## 0.1.30 - 2027-01-02
+
+### Upgrading
+
+- Of 0.1.30.
+
+## 0x1y3 - 2027-01-01
+
+### Upgrading
+
+- Of another heading.
+
+## 0.1.3 - 2026-12-26
+
+A first line.
+
+### Upgrading
+
+
+- **Migrate.** Run `barycenter migrate`, not $(false) or \n "this".
+
+  #### A smaller heading
+
+- Second line.
+
+
+### Added
+
+- Something new.
+
+## 0.1.2 - 2026-12-26
+
+### Added
+
+- Of 0.1.2.
+
+### Upgrading notes
+
+- Another subsection.
+
+## 0.1.1 - 2026-12-26
+
+### Upgrading
+
+- The last line.
+"#;
+
+    /// A copy whose changelog is `text`.
+    fn with_changelog(text: &str) -> Bench {
+        let bench = Bench::new();
+        std::fs::write(bench.repo().join(CHANGELOG), text).unwrap();
+        bench
+    }
+
+    #[test]
+    fn a_changelog_section_is_printed_without_its_heading() {
+        let bench = with_changelog(SAMPLE);
+        let before = tree(&bench.repo());
+        let upgrading = "- **Migrate.** Run `barycenter migrate`, not $(false) or \\n \"this\".\n\n  #### A smaller heading\n\n- Second line.\n";
+        let whole = format!(
+            "A first line.\n\n### Upgrading\n\n\n{upgrading}\n\n### Added\n\n- Something new.\n"
+        );
+        for (args, wanted) in [
+            (&["0.1.3", "Upgrading"][..], upgrading),
+            (&["0.1.3", "Added"], "- Something new.\n"),
+            (&["0.1.3"], &whole),
+            (&["0.1.30", "Upgrading"], "- Of 0.1.30.\n"),
+            // Up to the end of the file.
+            (&["0.1.1", "Upgrading"], "- The last line.\n"),
+            // A version without the subsection is no mistake, and no other version's is taken.
+            (&["0.1.2", "Upgrading"], ""),
+        ] {
+            let run = bench.run(SECTION, args);
+            assert_eq!((run.code, run.stderr.as_str()), (0, ""), "{args:?}");
+            assert_eq!(run.stdout, wanted, "{args:?}");
+        }
+        assert_eq!(tree(&bench.repo()), before, "it wrote");
+    }
+
+    /// Every other heading looks like the wanted one to a regular expression or a prefix.
+    #[test]
+    fn a_version_without_a_changelog_heading_is_refused() {
+        let ours = "## 0.1.3 - 2026-12-26\n";
+        for heading in [
+            "",
+            "## 0.1.3\n",
+            "## 0.1.3 - \n",
+            "### 0.1.3 - 2026-12-26\n",
+            "## v0.1.3 - 2026-12-26\n",
+            "See ## 0.1.3 - 2026-12-26\n",
+            // Twice: which one is meant is not guessed.
+            "## 0.1.3 - 2026-12-26\n\n## 0.1.3 - 2026-12-27\n",
+        ] {
+            let bench = with_changelog(&SAMPLE.replace(ours, heading));
+            for args in [&["0.1.3"][..], &["0.1.3", "Upgrading"]] {
+                bench.assert_refused(SECTION, args, "exactly one heading '## 0.1.3 - <date>'");
+            }
+        }
+        let bench = with_changelog(SAMPLE);
+        for version in ["0.1.4", "0.1.0", "10.1.3", "1.3.0"] {
+            bench.assert_refused(SECTION, &[version], version);
+        }
+        // No changelog at all, or one behind a link.
+        let bench = Bench::new();
+        bench.assert_refused(SECTION, &["0.1.3"], "CHANGELOG.md is not a regular file");
+        let outside = bench.0.join("outside.md");
+        std::fs::write(&outside, SAMPLE).unwrap();
+        symlink(&outside, bench.repo().join(CHANGELOG)).unwrap();
+        bench.assert_refused(SECTION, &["0.1.3"], "CHANGELOG.md is not a regular file");
+    }
+
+    #[test]
+    fn a_changelog_version_of_another_form_is_refused() {
+        let bench = with_changelog(SAMPLE);
+        for version in [
+            "",
+            "Unreleased",
+            "v0.1.3",
+            "0.1",
+            "0.1.3.",
+            "0.1.3-rc1",
+            "0.1.*",
+            "0x1y3",
+            "0.1.3 ",
+            "0.1.3\n0.1.2",
+            "--help",
+        ] {
+            bench.assert_refused(SECTION, &[version, "Upgrading"], "is not a version N.N.N");
+        }
+    }
+
+    /// The file the release notes are made from, for two versions that are out.
+    #[test]
+    fn the_real_changelog_gives_its_upgrading_sections() {
+        let bench = with_changelog(&read(&repository().join(CHANGELOG)));
+        let run = bench.run(SECTION, &["0.1.3", "Upgrading"]);
+        assert_eq!((run.code, run.stderr.as_str()), (0, ""));
+        assert!(run.stdout.contains("schema is now v26"), "{}", run.stdout);
+        assert!(!run.stdout.contains("\n#"), "{}", run.stdout);
+        let run = bench.run(SECTION, &["0.1.2", "Upgrading"]);
+        assert_eq!((run.code, run.stderr.as_str()), (0, ""));
+        assert_eq!(run.stdout, "");
+    }
+
     /// A word list, not a proof: the scripts fetch nothing, run no text as a program, and take no
     /// setting from the environment (their own variables have small letters).
     #[test]
     fn the_scripts_keep_the_word_rules() {
-        for script in [STAMP, PACK] {
+        for script in [STAMP, PACK, SECTION] {
             let path = repository().join("scripts/release").join(script);
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o111, 0o111, "{script} is not executable");

@@ -65,6 +65,8 @@ jobs:
           if [ "$GITHUB_REF_NAME" != "v$version" ]; then
             echo "the tag is '$GITHUB_REF_NAME', client/Cargo.toml says 'v$version'" >&2; exit 1
           fi
+          # A release needs its entry in CHANGELOG.md: the notes are made from it.
+          scripts/release/changelog-section.sh "$version" > /dev/null
 
   build:
     name: Build
@@ -174,15 +176,32 @@ jobs:
           if [ "$tagged" != "$GITHUB_SHA" ]; then
             echo "the tag $TAG names '$tagged' in $GH_REPO, not the built commit $GITHUB_SHA" >&2; exit 1
           fi
-      # Made here from the checked SHA256SUMS: nothing is fetched, no change log is invented.
+      # The tagged source, for the release notes only: CHANGELOG.md and the script that reads it.
+      # In a folder of its own: nothing of it is checked, signed or attached.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          path: source
+      # Made here from the checked SHA256SUMS and the `### Upgrading` of this version's entry in
+      # CHANGELOG.md, if it has one: no change log is invented. The version job checked already
+      # that there is an entry.
       - name: Make the release notes
         working-directory: out
         run: |
           set -u
+          ../source/scripts/release/changelog-section.sh "${TAG#v}" Upgrading > "$RUNNER_TEMP/upgrading.md"
           {
             echo "cosmea ${TAG#v}"
             echo
             echo 'Pre-release: interfaces may change.'
+            echo
+            if [ -s "$RUNNER_TEMP/upgrading.md" ]; then
+              echo '## Upgrading'
+              echo
+              cat "$RUNNER_TEMP/upgrading.md"
+              echo
+            fi
+            echo "What changed: [CHANGELOG.md](https://github.com/$GH_REPO/blob/$TAG/CHANGELOG.md)."
             echo
             echo '## Files and their SHA-256'
             echo

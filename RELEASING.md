@@ -21,6 +21,10 @@ of the tag:
   exit 0.
 - Refresh `Cargo.lock`: the stamp script does not touch it, and every build runs with
   `--locked`. Run `cargo build` and commit the changed `Cargo.lock` with the version change.
+- `CHANGELOG.md` has the version's entry, under a heading `## 0.Y.Z - <date>`: without it the
+  workflow stops before anything is built. If the entry has an `### Upgrading` subsection, its
+  text appears in the release notes; write there what a person must do to update.
+  `sh scripts/release/changelog-section.sh 0.Y.Z Upgrading` prints that text.
 - That change is merged on `main`, and the CI run of that commit on `main` is green.
 - Versions from 1.0.0 on need a workflow change first: the workflow refuses any tag that is not
   `v0.N.N`, because every release below 1.0.0 is marked pre-release and its notes say so.
@@ -35,8 +39,8 @@ Tag the commit CI tested on `main`, not whatever your local checkout holds:
 3. `git tag v0.Y.Z origin/main` (the version in the files, with a `v`).
 4. `git push origin v0.Y.Z`
 5. Wait for the **Release** workflow of that tag to finish (Actions tab). A tag that is not
-   `v0.N.N`, or not `v` plus the version in the files, fails within a minute or two, in the
-   version job, before anything is built.
+   `v0.N.N`, not `v` plus the version in the files, or without an entry in `CHANGELOG.md`, fails
+   within a minute or two, in the version job, before anything is built.
 6. Open the draft release of `v0.Y.Z` (Releases page). Check that it has these eleven files:
    - `cosmea-darwin-arm64`, `cosmea-darwin-x64`, `cosmea-linux-arm64`, `cosmea-linux-x64`
    - `cosmea-claude-plugin.tar.gz`, `cosmea-codex-plugin.tar.gz`,
@@ -80,8 +84,9 @@ job refuses on purpose; do not change that. Instead:
 `.github/workflows/release.yml`, started by the push of a `v*` tag:
 
 1. Scans the whole history of the tagged commit for secrets (gitleaks).
-2. Checks that the tag has the form `v0.N.N`, that it is `v` plus the version in the files, and
-   that the client, the server and the manifests agree (`stamp-version.sh --check`).
+2. Checks that the tag has the form `v0.N.N`, that it is `v` plus the version in the files, that
+   the client, the server and the manifests agree (`stamp-version.sh --check`), and that
+   `CHANGELOG.md` has an entry for the version (`changelog-section.sh`).
 3. Builds and checks the files (`.github/workflows/build-release.yml`): `cosmea` for Linux x64
    and arm64 (static) and macOS arm64 and x64, the Claude Code plugin, Codex plugin, Gemini CLI
    extension and skill archives, `LICENSE.md` and `THIRD_PARTY_LICENSES.md`, and one
@@ -89,8 +94,9 @@ job refuses on purpose; do not change that. Instead:
 4. Only for a tag pushed to this repository: downloads those files, checks them again against
    `SHA256SUMS` (no file missing, changed or extra), checks the tag form again, checks that the
    tag still names the built commit, refuses a tag that has a release already (a draft
-   included), writes the notes (version, files and SHA-256, how to verify, license) and creates
-   the draft with `gh release create --draft --prerelease --verify-tag`.
+   included), writes the notes (version, the changelog entry's `### Upgrading` if there is one, a
+   link to the changelog, files and SHA-256, how to verify, license) and creates the draft with
+   `gh release create --draft --prerelease --verify-tag`.
 
 ## What it does not do
 
