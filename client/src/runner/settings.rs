@@ -1167,7 +1167,7 @@ pub enum KeySource {
 /// The `[egress]` table, checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EgressSettings {
-    /// Not set: no `[egress] credential` (phase 2 decides what container mode needs then).
+    /// Not set: no `[egress] credential`.
     pub credential: Option<CredentialKind>,
     /// Set exactly when `credential` is `api_key`.
     pub key: Option<KeySource>,
