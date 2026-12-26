@@ -1186,6 +1186,7 @@ pub(crate) fn person(me: &Signed, headers: &HeaderMap) -> crate::auth::Caller {
         token_prefix: None,
         request_id: request_id_of(headers),
         via_mcp: false,
+        sessions_possible: true,
     }
 }
 

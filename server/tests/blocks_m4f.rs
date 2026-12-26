@@ -291,17 +291,19 @@ async fn blocks_leave_own_tasks_alone_and_each_account_sees_only_its_own() {
 
 // ── B. Suspension ────────────────────────────────────────────────────────
 
-async fn suspend(app: &Router, admin_tok: &str, who: Uuid) {
+/// An admin's suspension through the API, from the admin's browser session (admin routes refuse
+/// a runner's token while sign-in is on).
+async fn suspend(app: &Router, admin_cookie: &str, who: Uuid) {
     let until = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
     let path = format!("/v1/admin/accounts/{who}/suspend");
-    let r = call(
-        app,
-        admin_tok,
-        "POST",
-        &path,
-        Some(json!({ "until": until, "reason": "test" })),
-    )
-    .await;
+    let h = vec![
+        ("cookie", admin_cookie.to_string()),
+        ("content-type", "application/json".into()),
+        ("origin", ORIGIN.into()),
+        ("x-csrf-token", csrf_of(admin_cookie)),
+    ];
+    let body = json!({ "until": until, "reason": "test" }).to_string();
+    let r = send(app, "POST", &path, &h, Some(body)).await;
     assert_eq!(r.status, 200, "{}", r.body);
 }
 
@@ -321,7 +323,7 @@ async fn suspension_frees_leases_within_one_sweep_refuses_claims_and_posts_and_c
     let f = two(&url, |_| {}).await;
     let (app, ta, tb, tm, db) = (&f.t.app, &f.ta, &f.tb, "susp", &f.t.db);
     let root = account(db, "root", true).await;
-    let (_, troot) = runner(db, &root, "ops").await;
+    let troot = session(db, &root, "ops").await;
     let n = any_task(app, ta, tm, "alice's").await;
     let m = any_task(app, tb, tm, "bob's").await;
     let r = op(app, tb, tm, n, "claim", json!({})).await;
@@ -752,7 +754,7 @@ async fn a_suspended_accounts_lease_that_runs_out_first_is_not_counted() {
     let f = two(&url, |_| {}).await;
     let (app, ta, tb, tm, db) = (&f.t.app, &f.ta, &f.tb, "short", &f.t.db);
     let root = account(db, "root", true).await;
-    let (_, troot) = runner(db, &root, "ops").await;
+    let troot = session(db, &root, "ops").await;
     let n = any_task(app, ta, tm, "short lease").await;
     claim_epoch(app, tb, tm, n).await;
     suspend(app, &troot, f.bob.uid).await;

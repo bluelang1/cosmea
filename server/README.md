@@ -96,14 +96,14 @@ runs `barycenter health-check` (no curl in the image).
 | `GET` / `POST /auth/signup` | Sign-in: choose a nickname (form with CSRF token) and create the account |
 | `POST /auth/logout` | Sign-in: end this browser's session (CSRF token in the form or `X-CSRF-Token`) |
 | `GET /v1/me` | Token or session: the account (with its own email), the current runner and token prefix (`runner` is null for a session) |
-| `GET /v1/me/runners` | Token: own runners, each with its newest token's prefix, times and revoked state (never a hash) |
-| `POST /v1/me/runners` `{"name"}` | Token: `201` with a new runner and its token, shown once |
-| `POST /v1/me/runners/{uid}/token` | Token: rotate; the old token is revoked, the new one shown once |
-| `DELETE /v1/me/runners/{uid}` | Token: revoke the runner and its token; refused from the next request |
-| `GET /v1/admin/accounts?limit=50&after=UID` | Admin: accounts by uid, paged (`next`); no other members' emails |
-| `POST /v1/admin/accounts/{uid}/suspend` `{"until","reason"}` | Admin: suspend until an RFC 3339 time in the future |
-| `POST /v1/admin/accounts/{uid}/lift` `[{"reason"}]` | Admin: lift a suspension |
-| `POST /v1/admin/accounts/{uid}/revoke` `[{"reason"}]` | Admin: revoke the account, its runners and tokens, for good; refused (409) when it would leave no active admin; the calling admin is checked again inside the change |
+| `GET /v1/me/runners` | Token or session: own runners, each with its newest token's prefix, times and revoked state (never a hash) |
+| `POST /v1/me/runners` `{"name"}` | Session (person only): `201` with a new runner and its token, shown once |
+| `POST /v1/me/runners/{uid}/token` | Session, or the token of that same runner: rotate; the old token is revoked, the new one shown once |
+| `DELETE /v1/me/runners/{uid}` | Session, or the token of that same runner (`cosmea logout`): revoke the runner and its token; refused from the next request |
+| `GET /v1/admin/accounts?limit=50&after=UID` | Admin's session: accounts by uid, paged (`next`); no other members' emails |
+| `POST /v1/admin/accounts/{uid}/suspend` `{"until","reason"}` | Admin's session: suspend until an RFC 3339 time in the future |
+| `POST /v1/admin/accounts/{uid}/lift` `[{"reason"}]` | Admin's session: lift a suspension |
+| `POST /v1/admin/accounts/{uid}/revoke` `[{"reason"}]` | Admin's session: revoke the account, its runners and tokens, for good; refused (409) when it would leave no active admin; the calling admin is checked again inside the change |
 
 **Browser sessions.** With `public_url` set, the `/v1` routes also accept the session cookie of
 a signed-in browser (no runner). A request that has an `Authorization` header is always treated
@@ -113,7 +113,14 @@ equal to `public_url`, `Sec-Fetch-Site: same-origin` when sent), else `403 {"err
 failed"}`. `Origin: null` (what browsers send for some same-origin forms) passes only with
 `Sec-Fetch-Site: same-origin`. Answers to cookie-authenticated `/v1` requests carry
 `Cache-Control: private, no-store`. A computer gets its token through `cosmea login` (device
-login), the "Computers" page, or `POST /v1/me/runners`.
+login), the "Computers" page, or `POST /v1/me/runners` from a signed-in browser.
+
+**Tokens and persons.** With `public_url` set, a runner's token (directly or through `/mcp`)
+cannot mint or manage other credentials or act as an admin: `POST /v1/me/runners`, rotating or
+revoking any runner but its own, and every `/v1/admin/...` route (reads included) need a
+person's browser session, and a token gets `403 {"error":"person_required","message":…}` before
+anything is read or written (the answer is the same whether the other runner exists or not).
+Without `public_url` no session can exist, so a token keeps all of these routes.
 
 **Pages** are server-rendered HTML that works without JavaScript, styled by the one stylesheet
 (light and dark through `prefers-color-scheme`, readable on a phone). They carry no inline script
@@ -169,7 +176,7 @@ other `/v1` routes.
 | `POST /v1/teams/{team}/tasks/{seq}/attempt` | the runner's report on its attempt (no store call): `{leaseEpoch, workerName?, product?, model?, started?, checkpoint?, tokens?: {input, output, cacheRead, cacheWrite}, costUsdEstimate?, usageSource?, result?: {remote, branch, commit}}` |
 | `GET /v1/teams/{team}/tasks/{seq}/attempts` | every attempt of the task, token numbers included (any member); `foreign` (the attempt's account is not the task's issuer account) |
 | `POST /v1/teams/{team}/tasks/{seq}/attempt` (budget check) | the answer adds `budgetCheck`: `null`, `{code: "no_price"}` (the task has a cost budget the server cannot price), or `{code: "budget_exceeded", leaseEnded}` (the reported tokens or the server's cost are above the task's budget: the server ended the lease, a `task.expired` row with that reason; a later write with that epoch is 409 `lease_lost`); every attempt shows `costServerUsd` (null: unknown) beside the runner's own `costUsdEstimate` |
-| `POST /v1/admin/accounts/{uid}/budget` | admin: `{dailyMaxTokens?, dailyMaxCostUsd?}` replaces the server's daily limits for that issuer account (absent or null: no limit of that kind), `{useDefault: true}` drops the override (a body naming neither is 400; a revoked account is 409); audited `account.budget`. `GET /v1/admin/accounts` shows each account's `dailyBudget {limits, today, failures}` |
+| `POST /v1/admin/accounts/{uid}/budget` | an admin's session (a token: 403 `person_required` while sign-in is configured): `{dailyMaxTokens?, dailyMaxCostUsd?}` replaces the server's daily limits for that issuer account (absent or null: no limit of that kind), `{useDefault: true}` drops the override (a body naming neither is 400; a revoked account is 409); audited `account.budget`. `GET /v1/admin/accounts` shows each account's `dailyBudget {limits, today, failures}` |
 | `POST /v1/teams/{team}/tasks/{seq}/supervise` | no store call: `{action: take\|renew\|release, supervisorEpoch?}`; while a lease is held only its holder approves or rejects (409 `supervised_by_other`, `supervision_lost`) |
 | `POST /v1/teams/{team}/tasks/{seq}/force-release` | `{reason?, supervisorEpoch?}`; the decider (or the supervision holder) ends the open attempt (`force_released`, not a failure) and opens the task |
 | `GET /v1/gravity/events` | `?account=<uid>&before=<id>&limit` (1-200, default 50): gravity events about an account, newest first, `next` for the following page (any member). Another member's account only when the `/scores` pages show it to the caller (at least `min_events` scored events, neither suspended nor revoked), else the same 404 as an unknown account; its events have no `team`, `taskUid`, `task`, `attemptId` or `detail`, and a suspended or revoked actor is null (the account itself gets every field) |

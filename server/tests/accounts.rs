@@ -1156,3 +1156,38 @@ async fn a_version_1_database_migrates_to_the_latest_version_once() {
     .unwrap();
     assert_eq!(types, vec!["timestamp with time zone".to_string()]);
 }
+
+/// Without browser sign-in no session can exist: the account's token is its only credential
+/// and keeps the runner and admin routes that a configured sign-in keeps for a person.
+#[tokio::test]
+async fn without_sign_in_a_token_keeps_the_runner_and_admin_routes() {
+    let Some(url) = pg_url() else { return };
+    let s = server(&url).await;
+    let (_, _, admin) = make_account(&s.db, "keeper", true).await;
+    let (member_uid, _, _) = make_account(&s.db, "kept-member", false).await;
+    let r = send(
+        &s.app,
+        "POST",
+        "/v1/me/runners",
+        Some(&admin),
+        Some(json!({ "name": "spare" })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let other = r.body["runner"]["uid"].as_str().unwrap().to_string();
+    let path = format!("/v1/me/runners/{other}/token");
+    let r = send(&s.app, "POST", &path, Some(&admin), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let path = format!("/v1/me/runners/{other}");
+    let r = send(&s.app, "DELETE", &path, Some(&admin), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = get(&s.app, "/v1/admin/accounts", &admin).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let path = format!("/v1/admin/accounts/{member_uid}/suspend");
+    let body = json!({ "until": "2999-01-01T00:00:00Z", "reason": "x" });
+    let r = send(&s.app, "POST", &path, Some(&admin), Some(body)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let path = format!("/v1/admin/accounts/{member_uid}/lift");
+    let r = send(&s.app, "POST", &path, Some(&admin), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
