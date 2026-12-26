@@ -60,13 +60,13 @@ pub enum Script {
     Slow { ms: u64 },
     /// Panic while the runner starts the worker (a bug inside the runner's run).
     Panic,
-    /// Stage M3l: run `hook`, finish the turn, then exit with `code` (None: by a signal)
+    /// Run `hook`, finish the turn, then exit with `code` (None: by a signal)
     /// although the input is still open (a program that ends while parked).
     SucceedThenExit {
         hook: Option<Hook>,
         code: Option<i32>,
     },
-    /// Stage M2e: report each step's tokens as the turn's running total (one model call each,
+    /// Report each step's tokens as the turn's running total (one model call each,
     /// `step_ms` apart), then finish the turn (`finish`) or go silent.
     Spend {
         steps: Vec<Usage>,
@@ -84,12 +84,12 @@ pub struct Seen {
     pub killed: bool,
     /// The settings file's contents when the worker started.
     pub settings: Option<String>,
-    /// Stage M4l C-R4: started as a security review worker.
+    /// Started as a security review worker.
     pub review: bool,
-    /// Stage M4l C-R4: a review worker's command line as Claude Code would get it
+    /// A review worker's command line as Claude Code would get it
     /// ([`super::claude::ClaudeCode::review_args`] for this start).
     pub args: Vec<String>,
-    /// Stage M4l C-R4: a review worker's MCP configuration file's contents.
+    /// A review worker's MCP configuration file's contents.
     pub mcp: Option<String>,
 }
 
@@ -116,7 +116,7 @@ impl Fake {
         }
     }
 
-    /// A fake of another product (a second pool, stage M2d).
+    /// A fake of another product (a second pool).
     pub fn named(script: Script, name: &str) -> Fake {
         Fake {
             name: name.into(),
@@ -159,7 +159,7 @@ impl Product for Fake {
         self.start_as(spec, false)
     }
 
-    /// Stage M4l C-R4: the same scripted worker, recorded as a review with the command line
+    /// The same scripted worker, recorded as a review with the command line
     /// and environment Claude Code's review start would use.
     fn start_review(&self, spec: StartSpec) -> Result<Worker, String> {
         if spec.settings_file.is_none() {
