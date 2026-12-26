@@ -102,7 +102,7 @@ pub struct Relay {
     /// This runner's uid (`/v1/me`): the check writes' idempotency keys, and
     /// which `running` checks this runner claimed.
     pub runner_uid: String,
-    /// Piece G: `[scanners]` (each relayed remote's `scans` turns them on or off).
+    /// `[scanners]` (each relayed remote's `scans` turns them on or off).
     pub scanners: super::settings::ScannerSettings,
 }
 
@@ -243,12 +243,12 @@ pub struct Handled {
     /// `RECORD_MAX_LIST`; 0 in entries saved before this field: the list's length).
     #[serde(default)]
     pub outside_count: usize,
-    /// Piece G: the outside scanners' report (None: handled before piece G).
+    /// The outside scanners' report (None: no report was kept).
     #[serde(default)]
     pub scans: Option<ScanRecord>,
 }
 
-/// Piece G: what the outside scanners reported on one result, as kept in the relay's state:
+/// What the outside scanners reported on one result, as kept in the relay's state:
 /// counts and the report's short lines ([`super::scanners::ScanReport::lines`]: tool, rule,
 /// path and line, already masked; never the matched text).
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
@@ -265,13 +265,13 @@ pub struct ScanRecord {
     pub lines: Vec<String>,
 }
 
-/// Piece G: most report lines kept (in the state, the review's brief and the record).
+/// Most report lines kept (in the state, the review's brief and the record).
 pub const SCAN_MAX_LINES: usize = 120;
-/// Piece G: longest report line kept (characters).
+/// Longest report line kept (characters).
 pub const SCAN_MAX_LINE_CHARS: usize = 400;
-/// Piece G: longest scanner finding in a landing record (characters; the server allows 2000).
+/// Longest scanner finding in a landing record (characters; the server allows 2000).
 pub const SCAN_FINDING_MAX_CHARS: usize = 1500;
-/// Piece G: the start of the one finding a held scan adds to the landing record (fixed text).
+/// The start of the one finding a held scan adds to the landing record (fixed text).
 pub const SCAN_FINDING_PREFIX: &str =
     "outside scanners on the issuer's computer held this result (scanner output may be wrong):";
 
@@ -444,7 +444,7 @@ pub fn record_body(id: &str, sha: &str, wire: &str, h: &Handled, plain: bool) ->
         let findings: Vec<String> = if plain {
             vec!["findings not shown: the server's text rules refused them".into()]
         } else {
-            // Piece G: a held scan adds one finding (the review's own are at most 20).
+            // A held scan adds one finding (the review's own are at most 20).
             let scan = h.scans.as_ref().and_then(ScanRecord::finding);
             r.findings
                 .iter()
@@ -1561,7 +1561,7 @@ pub struct Checked {
     /// The review's private folder (`relay/review-<hex>`) with the result's files in `tree/`
     /// (links as plain files, no `.git`). None: not prepared.
     pub review_dir: Option<PathBuf>,
-    /// Piece G: the outside scanners' own throwaway copy (`relay/scan-<hex>`, the result's
+    /// The outside scanners' own throwaway copy (`relay/scan-<hex>`, the result's
     /// files in `tree/` as in `review_dir`). None: scans are off for this remote.
     pub scan_dir: Option<PathBuf>,
 }
@@ -1575,7 +1575,7 @@ pub fn held_ref(id: &str) -> String {
 /// the check repository borrowing the mirror's objects, `check_result`, marks, the graft), then
 /// keep the grafted tip in the mirror as `refs/cosmea/held/<id>` (never a branch) and, when
 /// `review_max` is given and the diff fits in it, prepare the review's folder (and, when
-/// `scan`, the outside scanners' own copy of the files, piece G). Nothing lands
+/// `scan`, the outside scanners' own copy of the files). Nothing lands
 /// here. The check repository is removed in every case.
 #[allow(clippy::too_many_arguments)]
 pub fn check_blocking(
@@ -1717,7 +1717,7 @@ pub fn check_blocking(
                 prepare_tree(&tmp, &tip, &dir, deadline)?;
             }
         }
-        // Piece G: the scanners' own copy (never the review's: a tool's leftovers there would
+        // The scanners' own copy (never the review's: a tool's leftovers there would
         // be read by the reviewer), made even when no review runs or the diff is too long.
         if scan {
             let dir = relay_dir.join(format!(
@@ -2812,7 +2812,7 @@ impl Worker {
                 self.retry.insert((team.to_string(), seq));
                 return;
             }
-            // Piece D fix round: an earlier check's container may still be alive until the
+            // An earlier check's container may still be alive until the
             // leftovers are cleared (reaped first); no new check starts meanwhile. A finished
             // job is taken first (it may have kept its folder), then the leftovers cleared.
             self.take_finished_check_job().await;
@@ -3625,7 +3625,7 @@ impl Worker {
                     .review
                     .enabled
                     .then_some(self.r.review.max_diff_bytes);
-                // Piece G: the scanners' copy only when they are on for this remote.
+                // The scanners' copy only when they are on for this remote.
                 let scan = self.scans_on(remote);
                 tokio::task::spawn_blocking(move || {
                     check_blocking(
@@ -3851,13 +3851,13 @@ impl Worker {
         c: Checked,
     ) {
         let key = Self::key(team, seq);
-        // Piece G: the outside scanners first; their lines go to the reviewer as data.
+        // The outside scanners first; their lines go to the reviewer as data.
         let scans = self.scan_one(remote, &c).await;
         self.r
             .log
             .info(format!("{key}: result {id} scanned: {}", scans.summary()));
-        // Scans off for this remote: no scanner line in the brief (byte for byte the brief of
-        // before piece G).
+        // Scans off for this remote: no scanner line in the brief (byte for byte the brief
+        // without scanners).
         let scan_lines: &[String] = if c.scan_dir.is_some() {
             &scans.lines
         } else {
@@ -3876,7 +3876,7 @@ impl Worker {
             .iter()
             .map(|m| (m.kind.name().to_string(), m.path.clone()))
             .collect();
-        // The server's rule, and (piece G, the runner's own) no held scan: a held scan is
+        // The server's rule, and (the runner's own) no held scan: a held scan is
         // posted `held` like a mark, which the server always accepts.
         let clean =
             super::review::lands_alone(marks.len(), c.verdict.outside_allowed.len(), &review, None)
@@ -3957,13 +3957,13 @@ impl Worker {
         }
     }
 
-    /// Piece G: whether the outside scanners run on returned work of the remote named `remote`
+    /// Whether the outside scanners run on returned work of the remote named `remote`
     /// (its `scans`; on when the entry is no longer there).
     fn scans_on(&self, remote: &str) -> bool {
         self.entry_named(remote).is_none_or(|e| e.scans)
     }
 
-    /// Piece G: run the outside scanners on the checked result's own throwaway copy (its
+    /// Run the outside scanners on the checked result's own throwaway copy (its
     /// `scan_dir`, removed here), with the changed paths. Every tool within `[scanners]
     /// run_secs` and all within the review's own time limit (`[review] timeout_secs`, 600 s by
     /// default) from now: the scans never take longer than the review may.
@@ -4008,7 +4008,7 @@ impl Worker {
 
     /// The review of a checked result (doubt with a fixed finding when it is
     /// off, the diff is over the cap, or no reviewer can start). `scans`: the outside
-    /// scanners' report lines (piece G), given to the reviewer as data.
+    /// scanners' report lines, given to the reviewer as data.
     #[allow(clippy::too_many_arguments)]
     async fn review_one(
         &mut self,
@@ -4719,10 +4719,10 @@ mod tests {
         assert_eq!(LANDING_FAILED_HERE, "landing failed on this computer");
     }
 
-    /// Piece G: a held scan adds exactly one finding to the landing record (the fixed start,
+    /// A held scan adds exactly one finding to the landing record (the fixed start,
     /// then the lines; capped), after the review's own; a scan that holds nothing adds none;
     /// `plain` keeps the fixed text only; the log summary has counts, no path or rule; a state
-    /// entry saved before piece G (no `scans`) still loads.
+    /// entry saved without `scans` still loads.
     #[test]
     fn a_held_scan_adds_one_capped_finding_to_the_record_and_old_state_loads() {
         use crate::runner::scanners as sc;
@@ -4791,7 +4791,7 @@ mod tests {
         h.review.as_mut().unwrap().findings = vec!["model finding".into()];
         let v = record_body("r1", &sha, "landed", &h, false);
         assert_eq!(v["review"]["findings"], json!(["model finding"]));
-        // A state entry from before piece G.
+        // A state entry without a scan report.
         let old: Handled = serde_json::from_str(
             r#"{"task":"core#1","landed":false,"branch":null,"commit":null,"reason":null,"at":1}"#,
         )
