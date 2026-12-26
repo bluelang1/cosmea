@@ -967,7 +967,7 @@ async fn a_version_24_database_upgrades_to_25_with_no_landings() {
     let done = barycenter::migrate::apply(&mdb).await.unwrap();
     assert_eq!(
         done.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
-        vec![25]
+        vec![25, 26]
     );
     let n: i64 = sqlx::query_scalar(&mdb.s("SELECT count(*) FROM @@.task_landings"))
         .fetch_one(&mdb.pool)

@@ -35,6 +35,12 @@ commands, settings, the API and the database schema may change between versions.
   token can no longer add runners, rotate or revoke other runners, or use admin routes; it gets
   403 `person_required` before anything is read or written.
 
+### Fixed
+
+- **Issuer budget and other accounts' usage.** With a daily issuer budget set
+  (`issuer_daily_max_tokens`, `issuer_daily_max_cost_usd`), usage reported by other accounts'
+  runners no longer stops the issuer's own runners from claiming its tasks. Database schema v26.
+
 ## 0.1.2 - 2026-12-26
 
 ### Added

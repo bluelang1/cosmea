@@ -348,9 +348,10 @@ pub mod pause_defaults {
 }
 
 /// `[pause]`: after `failures` consecutive bad ends of **foreign** attempts (a counted failure,
-/// which includes the server's `lease_ran_out` / `runner_gone` / `not_held` and the task's own
-/// `budget_exceeded`, or a `hold_limit` end), the runner (and, counted over all its runners,
-/// the account) may not claim other accounts' tasks for `pause_secs`. A submitted or finished
+/// which includes the server's `lease_ran_out` / `runner_gone` / `not_held`, or a `hold_limit`
+/// end; never an issuer-caused end such as the task's own `budget_exceeded`, see
+/// [`STREAK_REASONS`]), the runner (and, counted over all its runners, the account) may not
+/// claim other accounts' tasks for `pause_secs`. A submitted or finished
 /// foreign attempt resets the streak. `failures = 0` turns the pause off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PauseConfig {

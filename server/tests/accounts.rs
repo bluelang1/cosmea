@@ -1115,17 +1115,18 @@ async fn a_version_1_database_migrates_to_the_latest_version_once() {
     assert_eq!(
         plan.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
         vec![
-            2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25
+            2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+            26
         ]
     );
     assert!(plan.board_steps.is_empty());
     assert!(
-        plan.render().contains("version 1 -> 25"),
+        plan.render().contains("version 1 -> 26"),
         "{}",
         plan.render()
     );
     let done = migrate::apply(&db).await.unwrap();
-    assert_eq!(done.steps.len(), 24);
+    assert_eq!(done.steps.len(), 25);
     let ledger: Vec<i64> =
         sqlx::query_scalar(&db.s("SELECT version FROM @@.barycenter_migrations ORDER BY version"))
             .fetch_all(&db.pool)
@@ -1135,7 +1136,7 @@ async fn a_version_1_database_migrates_to_the_latest_version_once() {
         ledger,
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25
+            25, 26
         ]
     );
     let version: i64 = sqlx::query_scalar(&db.s("SELECT schema_version FROM @@.barycenter_meta"))

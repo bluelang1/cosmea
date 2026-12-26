@@ -1092,7 +1092,7 @@ async fn a_version_23_database_upgrades_to_24_with_no_checks() {
     let done = barycenter::migrate::apply(&mdb).await.unwrap();
     assert_eq!(
         done.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
-        vec![24, 25]
+        vec![24, 25, 26]
     );
     let n: i64 = sqlx::query_scalar(&mdb.s("SELECT count(*) FROM @@.task_checks"))
         .fetch_one(&mdb.pool)

@@ -673,7 +673,7 @@ async fn a_version_22_database_upgrades_to_23_with_nobody_verified_or_company_on
     let done = barycenter::migrate::apply(&mdb).await.unwrap();
     assert_eq!(
         done.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
-        vec![23, 24, 25]
+        vec![23, 24, 25, 26]
     );
     let verified: bool =
         sqlx::query_scalar(&mdb.s("SELECT email_verified FROM @@.accounts WHERE uid = $1"))

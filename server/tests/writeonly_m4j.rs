@@ -652,7 +652,7 @@ async fn a_version_21_database_upgrades_to_22_with_nothing_write_only() {
     let done = barycenter::migrate::apply(&mdb).await.unwrap();
     assert_eq!(
         done.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
-        vec![22, 23, 24, 25]
+        vec![22, 23, 24, 25, 26]
     );
     let (accepts, isolation): (bool, String) =
         sqlx::query_as(&mdb.s(
