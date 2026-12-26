@@ -100,10 +100,32 @@ job refuses on purpose; do not change that. Instead:
 - It creates no tag and pushes no commit.
 - It holds no secret but the run's own token. Only the last job may write, and only to the
   repository's releases (`contents: write`).
-- It makes no build provenance attestation yet. Without one, users can check that a file is intact
-  against `SHA256SUMS`, but not that it was built by this workflow from this commit. With one, an
-  entry in a public transparency log would exist for good, even for a draft that is never
-  published. It is a candidate for a later release.
+- Its build provenance does not vouch for the source: see the next section.
 
 `client/tests/release_files.rs` pins the text of the workflows and fails on any change it does not
 list, including any other way to create or change a release.
+
+## Build provenance
+
+From the release after 0.1.1 on (0.1.1 has none), the publish job signs a build provenance
+attestation (`actions/attest`, SLSA provenance) for every file it attaches: the four `cosmea-*`
+binaries, the four archives, `SHA256SUMS`, and also `LICENSE.md` and `THIRD_PARTY_LICENSES.md`.
+The step signs the whole `out/` folder that the draft step attaches, so the two sets cannot drift
+apart; the licence files are attached and listed in `SHA256SUMS` like the rest. It runs after the
+files are checked against `SHA256SUMS` and before the draft is created: if signing fails, there is
+no draft and the job can be run again. Only the publish job gets `id-token: write` and
+`attestations: write`; the build and CI's dry run sign nothing.
+
+- What it proves: the file, byte for byte, was built by this repository's release workflow
+  (`.github/workflows/release.yml`) in a run for that tag, at the tag's commit.
+- What it does not prove: that the source at that commit is good, or that a workflow change
+  merged before the tag was reviewed well. It also says nothing about 0.1.1.
+- It is public at once: for a public repository the signed statement goes to the public
+  Sigstore transparency log and to this repository's attestations as soon as the job makes it,
+  before you publish the draft, and the log entry stays even if the draft is deleted.
+
+Before you publish the draft, download its files and check each one, for example:
+
+    gh attestation verify cosmea-linux-x64 --repo bluelang1/cosmea
+
+Every file must verify. If one does not, do not publish the draft.

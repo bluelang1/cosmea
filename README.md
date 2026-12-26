@@ -126,6 +126,12 @@ file must say `OK`:
     shasum -a 256 -c SHA256SUMS --ignore-missing    # macOS
     sha256sum -c SHA256SUMS --ignore-missing        # Linux
 
+Optional, for releases after 0.1.1 (0.1.1 has none): each file has a signed build provenance
+attestation, which says the file was built by this repository's release workflow. With the
+GitHub CLI:
+
+    gh attestation verify cosmea-darwin-arm64 --repo bluelang1/cosmea
+
 Then install it under the name `cosmea` (the same command updates it; use your file's name and
 any other folder on your `PATH`):
 
