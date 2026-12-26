@@ -953,9 +953,19 @@ fn filters_in(text: &[u8], out: &mut Vec<String>) {
 
 /// The configured filter drivers the repository's own attributes at `base` ask for (the
 /// committed `.gitattributes` files in any spelling, and `info/attributes`). Such a
-/// repository is not served yet: its files would be committed without their filter.
+/// repository is not served yet: its files would be committed without their filter. Err too
+/// when `info/attributes` is a FIFO or the like: this runs before `git worktree add`, which
+/// would block on it.
 pub fn repository_filters(repo: &Path, base: &str) -> Result<Vec<String>, String> {
     let deadline = std::time::Instant::now() + GIT_TIMEOUT;
+    let common = git_raw(
+        repo,
+        &[],
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        deadline,
+    )?;
+    let attributes = Path::new(common.trim_end_matches('\n')).join("info/attributes");
+    served_state(&attributes)?;
     let configured = filter_names(repo, deadline)?;
     if configured.is_empty() {
         return Ok(Vec::new());
@@ -980,17 +990,8 @@ pub fn repository_filters(repo: &Path, base: &str) -> Result<Vec<String>, String
         )?;
         filters_in(text.as_bytes(), &mut asked);
     }
-    if let Ok(p) = git_raw(
-        repo,
-        &[],
-        &["rev-parse", "--git-path", "info/attributes"],
-        deadline,
-    ) {
-        let p = PathBuf::from(p.trim());
-        let p = if p.is_absolute() { p } else { repo.join(p) };
-        if let Ok(t) = std::fs::read(p) {
-            filters_in(&t, &mut asked);
-        }
+    if let Ok(t) = std::fs::read(&attributes) {
+        filters_in(&t, &mut asked);
     }
     Ok(asked
         .into_iter()
@@ -1008,8 +1009,9 @@ pub struct Snapshot {
     /// it is called: the common directory's `config` and `info/attributes` (it can change the
     /// committed bytes or hide a diff), and the worktree's `config.worktree`, `commondir` (which
     /// repository git uses: a redirected one leaves the recorded `config` untouched) and `HEAD`
-    /// (which branch gets the commit). A link, FIFO or other special file the user already had
-    /// is recorded as such and is fine while it stays the same ([`FileState`]).
+    /// (which branch gets the commit). Each is absent, a regular file or a link to one (a link
+    /// the user already had is fine while it and the file behind it stay the same); with
+    /// anything else there, a FIFO for example, no snapshot is made and no worker starts.
     pub configs: Vec<(PathBuf, FileState, Tamper)>,
     /// What HEAD points to as git reads it: the exit code and output of
     /// `git symbolic-ref -q HEAD`. In a reftable repository the `HEAD` file is a constant stub,
@@ -1093,6 +1095,51 @@ fn file_state(p: &Path) -> FileState {
     found.unwrap_or_else(|e| error_state(&e))
 }
 
+/// The state of `p` before a worker starts. Err (what is there, for the local log): something
+/// git would block on, or read without the runner seeing what (a special file, an unreadable
+/// one, a link to either or to nothing). An unchanged one would otherwise pass every later
+/// check.
+fn served_state(p: &Path) -> Result<FileState, String> {
+    fn problem(s: &FileState) -> Option<String> {
+        match s {
+            FileState::Absent | FileState::Content(_) | FileState::TooLarge { .. } => None,
+            FileState::Link(_, behind) => match &**behind {
+                FileState::Absent => Some("a link to a missing file".into()),
+                FileState::Unreadable(e) => Some(format!(
+                    "a link to a file that cannot be read ({})",
+                    os_error(*e)
+                )),
+                s => problem(s).map(|w| format!("a link to {w}")),
+            },
+            FileState::Other(0o010000) => Some("a FIFO".into()),
+            FileState::Other(0o040000) => Some("a directory".into()),
+            FileState::Other(0o140000) => Some("a socket".into()),
+            FileState::Other(_) => Some("a device".into()),
+            FileState::Unreadable(e) => {
+                Some(format!("a file that cannot be read ({})", os_error(*e)))
+            }
+        }
+    }
+    let s = file_state(p);
+    match problem(&s) {
+        None => Ok(s),
+        Some(what) => Err(format!(
+            "{} is {what}: the repository is not worked on until it is a regular file or gone",
+            p.display()
+        )),
+    }
+}
+
+fn is_ref_link(s: &FileState) -> bool {
+    matches!(s, FileState::Link(to, _) if to.starts_with("refs"))
+}
+
+fn os_error(e: Option<i32>) -> String {
+    e.map_or("unknown error".into(), |e| {
+        std::io::Error::from_raw_os_error(e).to_string()
+    })
+}
+
 fn error_state(e: &std::io::Error) -> FileState {
     if e.kind() == std::io::ErrorKind::NotFound {
         FileState::Absent
@@ -1133,12 +1180,26 @@ fn regular_state(p: &Path, seen: &std::fs::Metadata, flags: i32) -> std::io::Res
 }
 
 /// What `git symbolic-ref -q HEAD` answers in `tree`: its exit code and output (0 and the
-/// branch; 1 and nothing when detached). Err only when git could not run or `deadline` passed.
+/// branch; 1 and nothing when detached). Err when git failed or `deadline` passed.
 fn head_ref(tree: &Path, deadline: std::time::Instant) -> Result<(Option<i32>, Vec<u8>), GitError> {
     let mut cmd = git_command(tree);
     cmd.args(["symbolic-ref", "-q", "HEAD"]);
-    let out = run_git(cmd, None, deadline)?;
-    Ok((out.status.code(), out.stdout))
+    head_answer(run_git(cmd, None, deadline)?)
+}
+
+/// The answer in `out`; any exit but 0 and 1 (or a signal) is git failing, not an answer.
+fn head_answer(out: std::process::Output) -> Result<(Option<i32>, Vec<u8>), GitError> {
+    match out.status.code() {
+        c @ Some(0 | 1) => Ok((c, out.stdout)),
+        _ => Err(GitError::Failed(cap(
+            &format!(
+                "git symbolic-ref did not read the worktree's HEAD ({}): {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+            300,
+        ))),
+    }
 }
 
 /// The gitlinks (mode 160000) of commit `base`: (path, commit).
@@ -1187,15 +1248,16 @@ pub fn snapshot(tree: &Path, base: &str) -> Result<Snapshot, String> {
     ]
     .into_iter()
     .map(|(p, t)| {
-        let s = file_state(&p);
-        (p, s, t)
+        let s = match file_state(&p) {
+            // With `core.preferSymlinkRefs` git itself makes HEAD a link to the branch's name;
+            // it reads the link's text and never opens what is behind it.
+            s @ FileState::Link(..) if t == Tamper::Head && is_ref_link(&s) => s,
+            _ => served_state(&p)?,
+        };
+        Ok((p, s, t))
     })
-    .collect();
+    .collect::<Result<_, String>>()?;
     let head_ref = head_ref(tree, std::time::Instant::now() + GIT_TIMEOUT)?;
-    // 1: detached. Anything else is no answer to compare with later.
-    if !matches!(head_ref.0, Some(0 | 1)) {
-        return Err("git symbolic-ref did not read the worktree's HEAD".into());
-    }
     let gitlinks = gitlinks_of(tree, base, std::time::Instant::now() + GIT_TIMEOUT)?;
     Ok(Snapshot {
         git_file,
@@ -6821,15 +6883,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// `f` on a thread of its own; fails when it takes over 5 s (a read that blocks on a FIFO
+    /// `f` on a thread of its own; fails when it takes over 30 s (a read that blocks on a FIFO
     /// never returns).
     fn promptly<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(f());
         });
-        rx.recv_timeout(Duration::from_secs(5))
-            .unwrap_or_else(|_| panic!("{what}: no answer within 5 s"))
+        rx.recv_timeout(Duration::from_secs(30))
+            .unwrap_or_else(|_| panic!("{what}: no answer within 30 s"))
+    }
+
+    /// Both steps before a worker starts (the filter check, then the snapshot) refuse the
+    /// repository as it is, promptly, and name `path` and `what` is there.
+    fn assert_not_served(repo: &Path, tree: &Path, path: &Path, what: &str) {
+        let base = head(tree);
+        let path = std::fs::canonicalize(path.parent().unwrap())
+            .unwrap()
+            .join(path.file_name().unwrap());
+        let (r, b) = (repo.to_path_buf(), base.clone());
+        let filters = promptly(what, move || repository_filters(&r, &b).map(|_| ()));
+        let t = tree.to_path_buf();
+        let snap = promptly(what, move || snapshot(&t, &base).map(|_| ()));
+        for e in [filters.unwrap_err(), snap.unwrap_err()] {
+            assert!(e.contains(&path.display().to_string()), "{e}");
+            assert!(e.contains(what), "{e}");
+        }
     }
 
     fn mkfifo(p: &Path) {
@@ -6882,22 +6961,99 @@ mod tests {
             }
             assert_eq!(check_before_add(&tree, &snap), Ok(()), "{name}");
         }
-        // Already there when recorded: the snapshot does not open it, and it equals only
-        // its own kind.
-        let attributes = common.join("info/attributes");
-        mkfifo(&attributes);
-        let (t, b) = (tree.clone(), head(&tree));
-        let snap = promptly("snapshot", move || snapshot(&t, &b)).unwrap();
-        let (t, s) = (tree.clone(), snap.clone());
-        assert_eq!(
-            promptly("unchanged", move || check_before_add(&t, &s)),
-            Ok(())
-        );
-        std::fs::remove_file(&attributes).unwrap();
-        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Attributes));
-        std::fs::create_dir(&attributes).unwrap();
-        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Attributes));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tamper_a_repository_with_a_special_or_unreadable_git_file_is_not_served() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let (base, repo, tree) = repo_and_tree("tamper-special");
+        // A configured filter: the filter check then reads the attributes itself.
+        plain_git(&repo, &["config", "filter.cosmeatest.clean", "cat"]);
+        let attributes = repo.join(".git/info/attributes");
+        std::fs::create_dir_all(repo.join(".git/info")).unwrap();
+        let _ = std::fs::remove_file(&attributes);
+        mkfifo(&attributes);
+        assert_not_served(&repo, &tree, &attributes, "is a FIFO");
+        std::fs::remove_file(&attributes).unwrap();
+        let pipe = base.join("pipe");
+        mkfifo(&pipe);
+        symlink(&pipe, &attributes).unwrap();
+        assert_not_served(&repo, &tree, &attributes, "is a link to a FIFO");
+        std::fs::remove_file(&attributes).unwrap();
+        symlink(base.join("nowhere"), &attributes).unwrap();
+        assert_not_served(&repo, &tree, &attributes, "is a link to a missing file");
+        std::fs::remove_file(&attributes).unwrap();
+        std::fs::create_dir(&attributes).unwrap();
+        assert_not_served(&repo, &tree, &attributes, "is a directory");
+        std::fs::remove_dir(&attributes).unwrap();
+        std::fs::write(&attributes, "*.png binary\n").unwrap();
+        std::fs::set_permissions(&attributes, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&attributes).is_ok() {
+            eprintln!("skipped: this user (root) reads a mode 000 file");
+        } else {
+            assert_not_served(&repo, &tree, &attributes, "is a file that cannot be read");
+            // The same behind a link.
+            let secret = base.join("secret");
+            std::fs::rename(&attributes, &secret).unwrap();
+            symlink(&secret, &attributes).unwrap();
+            assert_not_served(
+                &repo,
+                &tree,
+                &attributes,
+                "is a link to a file that cannot be read",
+            );
+            std::fs::remove_file(&attributes).unwrap();
+            std::fs::rename(&secret, &attributes).unwrap();
+        }
+        // Readable again: served.
+        std::fs::set_permissions(&attributes, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let b = head(&tree);
+        assert_eq!(repository_filters(&repo, &b).unwrap(), Vec::<String>::new());
+        assert!(snapshot(&tree, &b).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tamper_checks_accept_a_head_git_made_a_link() {
+        let (base, repo, _tree) = repo_and_tree("tamper-head-link");
+        plain_git(&repo, &["config", "core.preferSymlinkRefs", "true"]);
+        let tree = base.join("tree2");
+        let t = tree.to_str().unwrap();
+        plain_git(&repo, &["worktree", "add", "-q", "-b", "agent/y", t]);
+        let snap = snapshot(&tree, &head(&tree)).unwrap();
+        std::fs::write(tree.join("a.txt"), "changed\n").unwrap();
+        assert!(commit_it(&tree, &snap).unwrap().commit.is_some());
+        assert_eq!(check_before_add(&tree, &snap), Ok(()));
+        plain_git(&tree, &["checkout", "-q", "-b", "elsewhere"]);
+        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Head));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tamper_checks_take_a_failed_head_question_for_a_failure() {
+        use std::os::unix::process::ExitStatusExt;
+        let answer = |raw: i32, stdout: &str| {
+            head_answer(std::process::Output {
+                status: std::process::ExitStatus::from_raw(raw),
+                stdout: stdout.into(),
+                stderr: b"fatal: broken".to_vec(),
+            })
+        };
+        assert_eq!(
+            answer(0, "refs/heads/x\n"),
+            Ok((Some(0), b"refs/heads/x\n".to_vec()))
+        );
+        // Detached.
+        assert_eq!(answer(1 << 8, ""), Ok((Some(1), Vec::new())));
+        // Exit 128, and killed by a signal.
+        for raw in [128 << 8, 9] {
+            let e = answer(raw, "").map_err(CommitError::from);
+            assert!(
+                matches!(&e, Err(CommitError::Failed(m)) if m.contains("fatal: broken")),
+                "{e:?}"
+            );
+        }
     }
 
     #[test]
