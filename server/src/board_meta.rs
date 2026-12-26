@@ -1,8 +1,7 @@
-//! What Barycenter keeps beside the store's tasks and posts (stage M1e, schema v6): task type
+//! What Barycenter keeps beside the store's tasks and posts (schema v6): task type
 //! and decider, decision rights, attempts with the lease epoch, lifecycle times, the gravity
 //! ledger and the origin of every post and task. Everything here runs inside the request's one
 //! transaction (`board::once`), keyed by the store's task id; the store itself is unchanged.
-//! Decisions and the rights table: stage M1e design notes (not in this repository).
 
 use board_store::pg::PgConnection;
 use board_store::{StoreError, TaskFacts, TaskOpInput};
@@ -44,7 +43,7 @@ pub fn parse_type(raw: &str) -> Result<String, String> {
     }
 }
 
-// ── Trust scope and capability class (stage M4a) ─────────────────────────
+// ── Trust scope and capability class ─────────────────────────────────────
 
 /// Who may run a task: `own` (only runners of the issuer's account; the default) or `any`
 /// (any member's runner that accepts other accounts' tasks of its class).
@@ -58,8 +57,8 @@ pub const CAPABILITIES: [&str; 3] = ["read", "code", "secrets"];
 pub const FOREIGN_CLASSES: [&str; 2] = ["read", "code"];
 
 /// The isolation a runner declares: `none` (the default) or `container` (each task in its own
-/// container). Stage M4j (S-W1): another account's `code` task needs a `bundle` workspace and
-/// a runner that declares `container` or write-only mode (`accepts.writeOnly`).
+/// container). Another account's `code` task needs a `bundle` workspace and a runner that
+/// declares `container` or write-only mode (`accepts.writeOnly`).
 pub const ISOLATIONS: [&str; 2] = ["none", "container"];
 
 /// A task's scope (trimmed, exact lower case). `group:<name>` is refused until groups exist.
@@ -94,17 +93,17 @@ pub fn parse_capability(raw: &str) -> Result<String, String> {
     ))
 }
 
-/// What a runner declared in its latest presence report about other accounts' tasks (stage
-/// M4a). A runner that never reported, or a client that sends none of these fields, is
-/// own-only with no isolation; `pool_max` is None only when the runner never reported.
+/// What a runner declared in its latest presence report about other accounts' tasks. A
+/// runner that never reported, or a client that sends none of these fields, is own-only with
+/// no isolation; `pool_max` is None only when the runner never reported.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunnerTrust {
     pub accepts_any: bool,
     pub classes: Vec<String>,
     pub container: bool,
-    /// Stage M4j (S-W1): presence `accepts.writeOnly`.
+    /// Presence `accepts.writeOnly`.
     pub write_only: bool,
-    /// Stage M4j (S-W2): presence `accepts.companyOnly`.
+    /// Presence `accepts.companyOnly`.
     pub company_only: bool,
     pub pool_max: Option<i32>,
 }
@@ -137,18 +136,17 @@ impl RunnerTrust {
     }
 }
 
-/// Why a runner may not run another account's task (None: it may). The rule of stage M4a:
-/// the task's scope is `any`, the runner accepts `any`, the runner accepts the task's class,
-/// the class is not `secrets`. Stage M4j (S-W1) replaced M4a's "a `code` task needs a
-/// container": a `code` task goes only with `workspace = bundle` (the runner never holds the
-/// issuer's repository credentials) and only to a runner that declares `isolation = container`
-/// or write-only mode (`accepts.writeOnly`). `workspace` is the task's stored value (None:
-/// `local`). The issuer's own runners are never asked this.
+/// Why a runner may not run another account's task (None: it may). The rule: the
+/// task's scope is `any`, the runner accepts `any`, the runner accepts the task's class, the
+/// class is not `secrets`. A `code` task goes only with `workspace = bundle` (the runner never
+/// holds the issuer's repository credentials) and only to a runner that declares
+/// `isolation = container` or write-only mode (`accepts.writeOnly`). `workspace` is the task's
+/// stored value (None: `local`). The issuer's own runners are never asked this.
 ///
-/// Stage M4j (S-W2): a runner that declares `accepts.companyOnly` takes it only when its
-/// account and the issuer are the same company (`same_company`, [`crate::company`]; callers
-/// may pass anything when the runner does not declare it). The reason is the fixed
-/// [`NOT_SAME_COMPANY`] (it reveals only the runner's own setting).
+/// A runner that declares `accepts.companyOnly` takes it only when its account and the
+/// issuer are the same company (`same_company`, [`crate::company`]; callers may pass anything
+/// when the runner does not declare it). The reason is the fixed [`NOT_SAME_COMPANY`] (it
+/// reveals only the runner's own setting).
 pub fn foreign_refusal(
     scope: &str,
     capability: &str,
@@ -197,10 +195,10 @@ pub fn foreign_refusal(
     None
 }
 
-/// Stage M4j (S-W2): the refusal of a `companyOnly` runner for an issuer of another company.
+/// The refusal of a `companyOnly` runner for an issuer of another company.
 pub const NOT_SAME_COMPANY: &str = "not the same company";
 
-/// Stage M4j (S-W1): whether a claim of another account's task is granted through write-only
+/// Whether a claim of another account's task is granted through write-only
 /// mode (stored as `task_attempts.write_only`): a `code` task (its `bundle` workspace is
 /// checked by [`foreign_refusal`]) taken by a runner that declares write-only and no container.
 /// A runner that declares both runs it in its container.
@@ -217,7 +215,7 @@ fn protection(capability: &str) -> u8 {
     }
 }
 
-/// Whether an edit widens who may run the task (stage M4a, review fix): scope `own` → `any`,
+/// Whether an edit widens who may run the task: scope `own` → `any`,
 /// or the class moves toward less protection (`secrets` → `code`/`read`, `code` → `read`).
 /// Narrowing (`any` → `own`, toward `secrets`) and leaving a value as it is never widen.
 pub fn widens(t: &Target, ext: &TaskExt) -> bool {
@@ -229,7 +227,7 @@ pub fn widens(t: &Target, ext: &TaskExt) -> bool {
         .capability
         .as_deref()
         .is_some_and(|c| protection(c) < protection(&t.capability));
-    // S-R2: adding a pattern to a non-empty list, or clearing it, widens.
+    // Adding a pattern to a non-empty list, or clearing it, widens.
     let paths = ext
         .allowed_paths
         .as_ref()
@@ -237,13 +235,13 @@ pub fn widens(t: &Target, ext: &TaskExt) -> bool {
     scope || class || paths
 }
 
-/// Stage M4a (review fix): only the issuer account widens a task's trust fields (the decider
-/// rule of [`rights`] alone would let every member widen an `any_lead` task, and a named lead
-/// could first set `any_lead`). A decider who is not the issuer may only narrow. A task with
-/// no issuer account is widened only from a person's browser session (`person`), never
-/// through a token (a runner, a worker or a lead agent). Re-review fix: moving a task away
-/// from `secrets` needs a person's session even for the issuer (a prompt-injected worker on the
-/// issuer's own runner must not unlock it).
+/// Only the issuer account widens a task's trust fields (the decider rule of [`rights`] alone
+/// would let every member widen an `any_lead` task, and a named lead could first set
+/// `any_lead`). A decider who is not the issuer may only narrow. A task with no issuer account
+/// is widened only from a person's browser session (`person`), never through a token (a
+/// runner, a worker or a lead agent). Moving a task away from `secrets` needs a person's
+/// session even for the issuer (a prompt-injected worker on the issuer's own runner must not
+/// unlock it).
 pub fn trust_edit_gate(t: &Target, ext: &TaskExt, account: Uuid, person: bool) -> R<()> {
     if !ext.trust_fields() || !widens(t, ext) {
         return Ok(());
@@ -268,7 +266,7 @@ pub fn trust_edit_gate(t: &Target, ext: &TaskExt, account: Uuid, person: bool) -
     }
 }
 
-/// Base fields (notes-m4j-base-fields.md): on a task with an issuer account, `repository`,
+/// Base fields: on a task with an issuer account, `repository`,
 /// `workspace` and `baseRef` are changed only by that account. The issuer's runner exports the
 /// base of a bundle task from the remote the task names at its `baseRef` and hands it to
 /// whichever account claims it, so another account's decider must not repoint it (in any
@@ -306,7 +304,7 @@ pub fn base_fields_gate(t: &Target, ext: &TaskExt, account: Uuid) -> R<()> {
 pub enum Decider {
     /// The account that added the task (the default).
     Issuer,
-    /// Any account (every account is a lead in this stage).
+    /// Any account (every account is a lead for now).
     AnyLead,
     /// One named account.
     Lead(Uuid),
@@ -358,48 +356,47 @@ pub struct TaskExt {
     /// add / edit: the repository the task works in, a name or a remote URL (`Some("")` on
     /// edit: none again).
     pub repository: Option<String>,
-    /// approve / reject (stage M3c): the supervision epoch the caller holds; a stale one is
+    /// approve / reject: the supervision epoch the caller holds; a stale one is
     /// refused.
     pub supervisor_epoch: Option<i64>,
-    /// add / edit (stage M3f): the workspace kind (`local`, `git`, `none`; `Some("")` on edit:
+    /// add / edit: the workspace kind (`local`, `git`, `none`; `Some("")` on edit:
     /// none set again, shown as `local`).
     pub workspace: Option<String>,
-    /// add / edit (stage M3f): the ref the work starts from (`Some("")` on edit: none again).
+    /// add / edit: the ref the work starts from (`Some("")` on edit: none again).
     pub base_ref: Option<String>,
-    /// add / edit (stage M3f): the task's own budget; on edit it replaces the stored one
+    /// add / edit: the task's own budget; on edit it replaces the stored one
     /// (`{}`: no budget again).
     pub budget: Option<TaskBudget>,
-    /// add / edit (stage M4a): who may run the task (`own`, `any`).
+    /// add / edit: who may run the task (`own`, `any`).
     pub scope: Option<String>,
-    /// add / edit (stage M4a): the task's capability class (`read`, `code`, `secrets`).
+    /// add / edit: the task's capability class (`read`, `code`, `secrets`).
     pub capability: Option<String>,
-    /// add / edit (stage M4f): the lowest account score (micro-points) for another account's
+    /// add / edit: the lowest account score (micro-points) for another account's
     /// runner; `Some(None)` on edit clears it.
     pub min_gravity: Option<Option<i64>>,
-    /// submit (part A of S-R2): `result.noChanges`, the attempt ends with nothing to land
+    /// submit: `result.noChanges`, the attempt ends with nothing to land
     /// (another account's bundle attempt only; see [`no_changes_refusal`]).
     pub no_changes: bool,
-    /// add / edit (S-R2): where another account's work may write (checked patterns; `[]`
+    /// add / edit: where another account's work may write (checked patterns; `[]`
     /// on edit clears the list, which means no restriction).
     pub allowed_paths: Option<Vec<String>>,
 }
 
 impl TaskExt {
-    /// Whether the write changes the trust fields (stage M4a): scope or capability class;
-    /// S-R2: or the allowed paths (same rights: issuer or decider, not while held, only the
-    /// issuer widens).
+    /// Whether the write changes the trust fields: scope, capability class or the
+    /// allowed paths (same rights: issuer or decider, not while held, only the issuer widens).
     pub fn trust_fields(&self) -> bool {
         self.scope.is_some() || self.capability.is_some() || self.allowed_paths.is_some()
     }
 
-    /// Whether the write changes where the work happens (stage M3f): workspace, repository or
-    /// base ref.
+    /// Whether the write changes where the work happens: workspace, repository or base
+    /// ref.
     pub fn workspace_fields(&self) -> bool {
         self.workspace.is_some() || self.repository.is_some() || self.base_ref.is_some()
     }
 
     /// Whether the write changes Barycenter's issuer-controlled fields that route or bound the
-    /// work: product, repository and (stage M3f) workspace, base ref and budget.
+    /// work: product, repository, workspace, base ref and budget.
     pub fn routing(&self) -> bool {
         self.product.is_some()
             || self.repository.is_some()
@@ -410,12 +407,12 @@ impl TaskExt {
     }
 }
 
-// ── Workspaces, base refs and budgets (stage M3f) ────────────────────────
+// ── Workspaces, base refs and budgets ────────────────────────────────────
 
 /// The workspace kinds a task may name. A task without one (NULL) is `local`, today's meaning:
 /// a worktree of a repository already on the runner's computer.
-/// Stage M4c: `bundle` (the issuer's runner uploads the base as a git bundle to the artifact
-/// store; no remote is kept on the board).
+/// `bundle`: the issuer's runner uploads the base as a git bundle to the artifact store; no
+/// remote is kept on the board.
 pub const WORKSPACES: [&str; 4] = ["local", "git", "none", "bundle"];
 
 /// Longest ref name accepted (`baseRef`, a checkpoint branch).
@@ -636,7 +633,7 @@ pub fn check_git_remote(field: &str, raw: &str) -> Result<String, String> {
 
 /// The workspace fields of a task together: `git` needs a repository (a name or remote that
 /// passed [`check_repository`]); `none` carries neither a repository nor a base ref. `local`
-/// (or none set) may carry a base ref (the M2 runner ignores it; M3i reads it).
+/// (or none set) may carry a base ref (the runner ignores it).
 pub fn check_workspace(
     workspace: Option<&str>,
     repository: Option<&str>,
@@ -658,7 +655,7 @@ pub fn check_workspace(
         Some("none") if base_ref.is_some() => {
             Err("workspace none works without a repository: leave baseRef out".into())
         }
-        // Stage M4c: the board keeps no remote for a bundle task. Its repository may only be
+        // The board keeps no remote for a bundle task. Its repository may only be
         // a name the issuer's own runner maps to its remote (never a URL or an scp-like path).
         Some("bundle") if repository.is_some_and(|r| r.contains(':') || r.contains('@')) => Err(
             "workspace bundle keeps no remote on the board: name the repository (the issuer's runner maps the name to its remote), not a URL"
@@ -806,12 +803,12 @@ pub fn check_repository(field: &str, raw: &str) -> Result<String, String> {
 /// Why an attempt ended, when the server or the runner said (`task_attempts.end_reason`,
 /// schema v10; the column checks only the shape). Server: `lease_ran_out` (store expiry),
 /// `runner_gone` (rescue by the sweeper), `not_held` (left out of a complete tick),
-/// `force_released` (M3c), `question_timed_out` (M3d: the sweeper released a task whose
-/// worker's question had no answer in time), `hold_limit` (M4a: the sweeper ended another
-/// account's attempt held past `foreign_hold_max_secs`), `account_suspended` (M4f: the sweeper
-/// released an attempt of a suspended account). Runner: `runner_restarted` and the release codes of
-/// the M2 runner (`client/src/runner/job.rs` `Reason`; [`M3I_RELEASE_TEXTS`] for the git
-/// workspace stage), `released` for any other release text.
+/// `force_released`, `question_timed_out` (the sweeper released a task whose worker's question
+/// had no answer in time), `hold_limit` (the sweeper ended another account's attempt held past
+/// `foreign_hold_max_secs`), `account_suspended` (the sweeper released an attempt of a
+/// suspended account). Runner: `runner_restarted` and the runner's release codes
+/// (`client/src/runner/job.rs` `Reason`; [`M3I_RELEASE_TEXTS`] for the git workspace),
+/// `released` for any other release text.
 pub const END_REASONS: [&str; 35] = [
     "lease_ran_out",
     "runner_gone",
@@ -899,10 +896,9 @@ pub fn release_code(reason: Option<&str>) -> &'static str {
         .unwrap_or("released")
 }
 
-/// The release texts of the client stage M3i (git workspace; `client/src/runner/job.rs`
-/// `Reason` on that branch, not merged yet) and their codes. Kept here, not read from the
-/// client's source, until M3i is on main; then the unit test that reads the client's texts
-/// finds them there too. Classified in [`FAILURE_REASONS`] / [`VOLUNTARY_REASONS`].
+/// The release texts of the runner's git workspace (`client/src/runner/job.rs` `Reason`) and
+/// their codes. A unit test reads the client's source and checks that it names the same texts.
+/// Classified in [`FAILURE_REASONS`] / [`VOLUNTARY_REASONS`].
 pub const M3I_RELEASE_TEXTS: [(&str, &str); 6] = [
     // `Reason::BaseRefMissing`: the task names a base ref the remote does not have.
     ("base ref not found on the remote", "base_ref_missing"),
@@ -926,14 +922,14 @@ pub const M3I_RELEASE_TEXTS: [(&str, &str); 6] = [
     ("mirror busy for too long", "mirror_busy"),
 ];
 
-// ── Failed attempts and the discarded mark (stage M3b) ───────────────────
+// ── Failed attempts and the discarded mark ───────────────────────────────
 
 /// End reasons that count as a failed attempt against the task's `maxAttempts`: the server
 /// ended the lease (`lease_ran_out`, `runner_gone`, `not_held`), or the worker ran on the task
 /// and crashed or misbehaved. An attempt that ends `failed` counts too (its reason column
 /// stays NULL; the discard reason is `failed`). Every code is in exactly one of this list and
-/// [`VOLUNTARY_REASONS`] (a unit test checks it). Stage M3i: `base_ref_missing` and
-/// `base_tree_refused` count too: the task names a base anyone would fail on.
+/// [`VOLUNTARY_REASONS`] (a unit test checks it). `base_ref_missing` and `base_tree_refused`
+/// count too: the task names a base anyone would fail on.
 pub const FAILURE_REASONS: [&str; 14] = [
     "lease_ran_out",
     "runner_gone",
@@ -951,7 +947,7 @@ pub const FAILURE_REASONS: [&str; 14] = [
     "base_tree_refused",
 ];
 
-/// The release codes of a crossed budget (stage M3f). The runner says only `budget exceeded`
+/// The release codes of a crossed budget. The runner says only `budget exceeded`
 /// (`client/src/runner/job.rs` `Reason::BudgetExceeded`; which limit it was is only in the note
 /// it posts afterwards, board text the server does not parse), so the server decides by
 /// comparing the attempt's reported usage with the task's own budget ([`budget_crossed`]):
@@ -967,15 +963,14 @@ pub const BUDGET_CODES: [&str; 2] = ["budget_exceeded", "runner_budget_exceeded"
 /// the server's expiry or rescue; `submit_refused`: the server or the network refused the
 /// submit, a lost lease again counted by the server), it gave the task back for its own sake
 /// (`runner_stopping`, `runner_restarted`), an ordinary release by a person or lead
-/// (`released`), a decider's `force_released` (M3c), and `question_timed_out` (M3d: nobody
-/// answered the worker's question in time; the task is not at fault), `hold_limit` (stage
-/// M4a: another account's runner held the task past the hold limit; counting it would let a
-/// foreign runner use up the task's attempts on purpose), `account_suspended` (stage M4f: an
-/// admin suspended the runner's account; the task is not at fault), and (stage M3f)
-/// `runner_budget_exceeded` (a runner's own limit, see [`BUDGET_CODES`]) and `no_price` (the
-/// runner has no price for a model while a cost limit is set: its own settings), and the
-/// runner's side: `runner_error` (the run stopped unexpectedly) and, stage M3i, `push_failed`,
-/// `push_withheld`, `remote_rewritten`, `mirror_busy`.
+/// (`released`), a decider's `force_released`, `question_timed_out` (nobody answered the
+/// worker's question in time; the task is not at fault), `hold_limit` (another account's
+/// runner held the task past the hold limit; counting it would let a foreign runner use up the
+/// task's attempts on purpose), `account_suspended` (an admin suspended the runner's account;
+/// the task is not at fault), `runner_budget_exceeded` (a runner's own limit, see
+/// [`BUDGET_CODES`]) and `no_price` (the runner has no price for a model while a cost limit is
+/// set: its own settings), and the runner's side: `runner_error` (the run stopped
+/// unexpectedly), `push_failed`, `push_withheld`, `remote_rewritten`, `mirror_busy`.
 pub const VOLUNTARY_REASONS: [&str; 21] = [
     "workspace_not_prepared",
     "task_unreadable",
@@ -1036,27 +1031,27 @@ pub struct Target {
     pub lease_epoch: i64,
     pub has_meta: bool,
     pub reopens: i32,
-    /// Stage M3b: the discarded mark is set (shown only while the store's state is open or
+    /// The discarded mark is set (shown only while the store's state is open or
     /// failed, see [`Target::discarded`]).
     pub discard_mark: bool,
-    /// Stage M3c: the supervision lease, when one is held and has not run out (at the
+    /// The supervision lease, when one is held and has not run out (at the
     /// request's database time).
     pub supervisor: Option<Supervisor>,
-    /// Stage M3c: the task's supervision epoch (raised by every take; 0: never taken).
+    /// The task's supervision epoch (raised by every take; 0: never taken).
     pub supervisor_epoch: i64,
-    /// Stage M3c: the last supervision lease as stored, live or not (`holder`, its end, the
+    /// The last supervision lease as stored, live or not (`holder`, its end, the
     /// start of its hold): a release keeps it (ended at once) for the hold limit.
     pub last_lease: Option<(Uuid, OffsetDateTime, Option<OffsetDateTime>)>,
-    /// Stage M3c: the decider is `issuer` and the issuer has shown no lead activity for
+    /// The decider is `issuer` and the issuer has shown no lead activity for
     /// `orphan_after` (the orphan fallback lets any other lead decide).
     pub issuer_silent: bool,
-    /// Stage M4a: who may run the task (`own` for a task without a meta row).
+    /// Who may run the task (`own` for a task without a meta row).
     pub scope: String,
-    /// Stage M4a: the capability class (`code` for a task without a meta row).
+    /// The capability class (`code` for a task without a meta row).
     pub capability: String,
-    /// Stage M4j (S-W1): the stored workspace kind (None: unset, which means `local`).
+    /// The stored workspace kind (None: unset, which means `local`).
     pub workspace: Option<String>,
-    /// S-R2: where another account's work may write (empty: no restriction).
+    /// Where another account's work may write (empty: no restriction).
     pub allowed_paths: Vec<String>,
     /// The stored repository (None: none set).
     pub repository: Option<String>,
@@ -1064,7 +1059,7 @@ pub struct Target {
     pub base_ref: Option<String>,
 }
 
-/// A supervision lease that is held (stage M3c).
+/// A supervision lease that is held.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Supervisor {
     pub account: Uuid,
@@ -1099,9 +1094,9 @@ impl Target {
         }
     }
 
-    /// Stage M4a: `account` is not the task's issuer account. A task with no issuer account (a
-    /// legacy task whose store creator is not an account here) is foreign to nobody: it is
-    /// claimed exactly as before M4a, by any member's runner (re-review fix).
+    /// `account` is not the task's issuer account. A task with no issuer account (a legacy task
+    /// whose store creator is not an account here) is foreign to nobody: any member's runner
+    /// may claim it.
     pub fn foreign_to(&self, account: Uuid) -> bool {
         self.issuer.is_some_and(|i| i != account)
     }
@@ -1114,7 +1109,7 @@ impl Target {
         self.created_by_id.as_deref() == Some(account.to_string().as_str())
     }
 
-    /// Stage M3c, the orphan fallback: the task is decided by its issuer, the issuer has been
+    /// The orphan fallback: the task is decided by its issuer, the issuer has been
     /// silent (no lead activity) for `orphan_after`, and the caller is another account that
     /// did not do the work.
     fn orphan_for(&self, account: Uuid) -> bool {
@@ -1309,9 +1304,9 @@ pub struct Granted {
     pub root: bool,
     /// Approve or reject by another account because the decider is the worker.
     pub fallback: bool,
-    /// Stage M3c: decided by another lead because the issuer is silent (orphan fallback).
+    /// Decided by another lead because the issuer is silent (orphan fallback).
     pub orphan: bool,
-    /// Stage M4j (S-W1): a claim granted through write-only mode (stored on the attempt).
+    /// A claim granted through write-only mode (stored on the attempt).
     pub write_only: bool,
     /// The issuer decided on its own account's work ([`Target::issuer_decides_own`]): marked as
     /// `selfDecided` in the audit entry, the ledger and the answer; it earns nobody points.
@@ -1367,9 +1362,9 @@ fn judge(t: &Target, account: Uuid, verb: &str) -> R<()> {
 }
 
 /// The decider rule for an outcome decision (reopen, retry of a discarded task or past its
-/// limit, force-release), with the orphan fallback of stage M3c: a task decided by its issuer
-/// may be decided by any other lead once the issuer is silent. The issuer also decides on its
-/// own account's work ([`Target::issuer_decides_own`], on the lead channel only): reopening or
+/// limit, force-release), with the orphan fallback: a task decided by its issuer may be
+/// decided by any other lead once the issuer is silent. The issuer also decides on its own
+/// account's work ([`Target::issuer_decides_own`], on the lead channel only): reopening or
 /// retrying it.
 fn judge_outcome(t: &Target, account: Uuid, verb: &str, lead_channel: bool) -> R<Granted> {
     if t.issuer_decides_own(account, lead_channel) {
@@ -1381,7 +1376,7 @@ fn judge_outcome(t: &Target, account: Uuid, verb: &str, lead_channel: bool) -> R
     judge(t, account, verb).map(|_| Granted::default())
 }
 
-/// Approve and reject (and taking their supervision, stage M3c): the decider rule, and two
+/// Approve and reject (and taking their supervision): the decider rule, and two
 /// widenings: when the decider (the issuer or the named lead) is the account whose submitted
 /// work is in review, any other account may approve or reject that submission; and when the
 /// issuer decides and is silent, any other lead (the orphan fallback). Never the worker, except
@@ -1410,7 +1405,7 @@ pub fn judge_review(t: &Target, account: Uuid, verb: &str, lead_channel: bool) -
     judge(t, account, verb).map(|_| Granted::default())
 }
 
-/// Force-release (stage M3c): the decider rule with the orphan fallback; the account that
+/// Force-release: the decider rule with the orphan fallback; the account that
 /// holds the task is told to release it itself.
 pub fn judge_force_release(t: &Target, account: Uuid) -> R<Granted> {
     if t.owner_is(account) {
@@ -1423,7 +1418,7 @@ pub fn judge_force_release(t: &Target, account: Uuid) -> R<Granted> {
     judge_outcome(t, account, "force-release", false)
 }
 
-/// Stage M3d: who may answer a worker's question about the task: its decider (with the
+/// Who may answer a worker's question about the task: its decider (with the
 /// orphan fallback), never the account doing the work, except when that account is the
 /// task's issuer (a requester clarifying its own task is not self-approval). A supervision
 /// lease only excludes others ([`supervision_gate`]); it never grants this right.
@@ -1451,7 +1446,7 @@ pub fn judge_answer(t: &Target, account: Uuid, issuer_ok: bool) -> R<Granted> {
     )))
 }
 
-// ── Supervision (stage M3c) ──────────────────────────────────────────────
+// ── Supervision ──────────────────────────────────────────────────────────
 
 /// Why a decision under supervision is refused (409 in both cases).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1601,7 +1596,7 @@ pub fn note_lease_ended(v: &mut Value, ended: Option<Value>) {
 /// Lead activity is written at most this often per account (seconds).
 pub const LEAD_ACTIVITY_EVERY_SECS: f64 = 60.0;
 
-/// Move the account's `last_lead_activity_at` to `now` (stage M3c): called for lead acts only
+/// Move the account's `last_lead_activity_at` to `now`: called for lead acts only
 /// (board::Job::lead_act). Skipped when it moved within the last minute, so busy leads do not
 /// lock their account row on every write.
 pub async fn lead_activity(
@@ -1625,7 +1620,7 @@ pub async fn lead_activity(
 
 /// The server's decision check for one task write, before the store call. Returns what the
 /// store is told for this one call (`root` only after the rule passed, never from the
-/// client, only for the operations in the table of notes-m1e.md).
+/// client, only for the operations matched below).
 pub fn rights(
     op: &str,
     input: &TaskOpInput,
@@ -1645,11 +1640,11 @@ pub fn rights(
         "reopen" if t.state == "done" => {
             judge_outcome(t, account, "reopen", lead_channel).map(|g| Granted { root: true, ..g })
         }
-        // Stage M3b: a discarded task opens again only by its decider's retry. Recovery: when
+        // A discarded task opens again only by its decider's retry. Recovery: when
         // the decider is the account whose work failed (the store's owner after `fail`), the
         // decider rule refuses everybody (the decider as its own work, the rest as not the
         // decider); then the task's issuer or creator may retry it. No team admin exists in
-        // the board's rights (notes-m1d.md), so nobody else.
+        // the board's rights, so nobody else.
         "retry" if t.discarded() => {
             let decider_failed = t.decider_account().is_some_and(|d| t.owner_is(d));
             if decider_failed && (t.issuer == Some(account) || t.creator_is(account)) {
@@ -1712,7 +1707,7 @@ pub fn rights(
                         "#{n}: only its issuer or its decider can change its product or repository, workspace or budget"
                     )));
                 }
-                // Stage M3f: the working runner read these when it claimed; they stay put until
+                // The working runner read these when it claimed; they stay put until
                 // the task is open again. A budget may change (the runner reads the smaller
                 // limit from its next read of the task).
                 if held && ext.workspace_fields() {
@@ -1722,7 +1717,7 @@ pub fn rights(
                 }
                 granted = true;
             }
-            // Stage M4a: scope and capability decide who may run the task: its issuer or its
+            // Scope and capability decide who may run the task: its issuer or its
             // decider change them, never the account working on it, and never while it is held.
             if ext.trust_fields() {
                 if owner_held {
@@ -1775,7 +1770,7 @@ fn lost(n: i64, msg: &str) -> StoreError {
     StoreError::LeaseLost(format!("#{n}: {msg}"))
 }
 
-/// The epoch check of a worker write (stage M3a): the given epoch must be the task's current
+/// The epoch check of a worker write: the given epoch must be the task's current
 /// one, its attempt still open, that attempt's runner the caller's runner and the caller's
 /// account the store's owner; anything else is 409 `lease_lost` before the store is called.
 /// A task claimed before v6 has no attempt: epoch 0 is accepted for it while it has none (the
@@ -1850,7 +1845,7 @@ pub async fn check_epoch(
 
 // ── claim-next by type ───────────────────────────────────────────────────
 
-/// Stage M4j (S-W1): the task `t` (aliased `t`) has a stored base artifact.
+/// The task `t` (aliased `t`) has a stored base artifact.
 pub const BASE_STORED: &str = "EXISTS (SELECT 1 FROM @@.artifacts ba WHERE ba.task_uid = t.id AND ba.kind = 'base' AND ba.state = 'stored')";
 
 /// The task `claim-next` with `type` takes: like the store's pick (open, ready, labels,
@@ -1858,18 +1853,17 @@ pub const BASE_STORED: &str = "EXISTS (SELECT 1 FROM @@.artifacts ba WHERE ba.ta
 /// caller expires the team's ran-out leases first (as the store's claim-next does, the
 /// caller's own included), so only open tasks are candidates.
 ///
-/// Stage M4a: only tasks this caller may run are candidates (the same rule as a direct claim,
+/// Only tasks this caller may run are candidates (the same rule as a direct claim,
 /// [`foreign_refusal`], in SQL): the caller's account is the task's issuer account (for a task
 /// without a meta row, its store creator when that is an account here), or the task's scope
 /// is `any`, its class is not `secrets`, the runner accepts `any` and the class, a `code`
 /// task needs `workspace = bundle` and a runner with `isolation = container` or write-only
-/// (stage M4j, S-W1), and its base artifact must be stored (stage M4j: a foreign runner never
-/// takes a bundle task it cannot start), and (review fix) the caller's account has no
-/// `hold_limit` end on the task within `foreign_hold_cooldown`. Stage M4j (S-W2): a runner that
-/// declares `companyOnly` also needs the issuer to be its account's company
-/// ([`crate::company::issuer_in_company_sql`], right after the workspace clause as in
-/// [`foreign_refusal`]), and is never given a task with no issuer account (no company; review
-/// fix, as `board::claim_gate`). The filter is in the query, so `FOR UPDATE SKIP LOCKED`
+/// mode, and its base artifact must be stored (a foreign runner never takes a bundle task it
+/// cannot start), and the caller's account has no `hold_limit` end on the task within
+/// `foreign_hold_cooldown`. A runner that declares `companyOnly` also needs the issuer to be
+/// its account's company ([`crate::company::issuer_in_company_sql`], right after the workspace
+/// clause as in [`foreign_refusal`]), and is never given a task with no issuer account (no
+/// company; as `board::claim_gate`). The filter is in the query, so `FOR UPDATE SKIP LOCKED`
 /// still takes the first task in order among those.
 #[allow(clippy::too_many_arguments)]
 pub async fn pick(
@@ -1888,11 +1882,11 @@ pub async fn pick(
     // (`foreign_spent`: the foreign branch is closed).
     let issuer = "(CASE WHEN m.task_uid IS NULL THEN ca.uid ELSE m.issuer_account_uid END)";
     let exhausted = crate::budget::issuer_exhausted_sql(issuer, "$4", "$10", "$11");
-    // Stage M4f: a blocked pair (either direction) never matches.
+    // A blocked pair (either direction) never matches.
     let blocked = crate::blocks::blocked_sql(issuer, "$4");
-    // Stage M4f: min_gravity, probation and the priority window (only when enabled).
+    // `min_gravity`, probation and the priority window (only when enabled).
     let priority = crate::blocks::priority_sql("$12", "$13", "$14", "$15", "$16", "$17");
-    // Stage M4j (S-W2): the caller's company (only looked up for a `companyOnly` runner; None
+    // The caller's company (only looked up for a `companyOnly` runner; None
     // then matches no issuer).
     let company = crate::company::issuer_in_company_sql(issuer, "$20");
     let caller_company = if trust.company_only {
@@ -1946,7 +1940,7 @@ pub async fn pick(
     .map_err(|e| db_err(db, e))
 }
 
-/// Stage M4j (S-W1): the task has a stored base artifact.
+/// The task has a stored base artifact.
 pub async fn base_stored(db: &Db, c: &mut PgConnection, task_uid: &str) -> R<bool> {
     sqlx::query_scalar(&db.s(
         "SELECT EXISTS (SELECT 1 FROM @@.artifacts WHERE task_uid = $1 AND kind = 'base' AND state = 'stored')",
@@ -1957,7 +1951,7 @@ pub async fn base_stored(db: &Db, c: &mut PgConnection, task_uid: &str) -> R<boo
     .map_err(|e| db_err(db, e))
 }
 
-/// Stage M4j (S-W1): why the result of another account's `bundle` attempt is refused (None:
+/// Why the result of another account's `bundle` attempt is refused (None:
 /// it is accepted). The result names the stored `result` artifact of the task's current open
 /// attempt as `result.artifacts.result` (an artifact id), and no branch or commit (the work
 /// comes back only as that artifact; the issuer's runner lands it).
@@ -2037,7 +2031,7 @@ pub async fn result_artifact_refusal(
     Ok(if ok { None } else { not_this() })
 }
 
-/// Part A of S-R2: why a "no changes" submit of another account's bundle attempt is refused
+/// Why a "no changes" submit of another account's bundle attempt is refused
 /// (None: it is accepted). It carries a non-empty `result.summary` (why nothing needed
 /// changing; the board text rules already ran) and nothing to land: no artifact, branch,
 /// commit or worktree. The lease (epoch) check ran before, as for every submit.
@@ -2065,7 +2059,7 @@ pub fn no_changes_refusal(
     None
 }
 
-/// Review fix (S-R2): why a no-changes submit is refused because the open attempt already
+/// Why a no-changes submit is refused because the open attempt already
 /// uploaded a result (stored or still writing): it would stay stored and never be landed.
 /// Takes the lock an upload's finish takes (FOR UPDATE on the task's meta row).
 pub async fn no_changes_uploaded(db: &Db, c: &mut PgConnection, t: &Target) -> R<Option<String>> {
@@ -2091,7 +2085,7 @@ pub async fn no_changes_uploaded(db: &Db, c: &mut PgConnection, t: &Target) -> R
     }))
 }
 
-/// Stage M4a (review fix): `account`'s latest `hold_limit` end on this task, when it is younger
+/// `account`'s latest `hold_limit` end on this task, when it is younger
 /// than `cooldown` (that account's runners may not take the task again until then).
 pub async fn hold_cooldown_until(
     db: &Db,
@@ -2114,7 +2108,7 @@ pub async fn hold_cooldown_until(
     .map(Option::flatten)
 }
 
-/// Stage M4a: how many open attempts the runner holds (every team), for the cap at its
+/// How many open attempts the runner holds (every team), for the cap at its
 /// declared `poolMax`; the open attempt on `except` (a claim of a task this runner holds
 /// already replaces it) is not counted, nor an attempt whose store lease already ran out (the
 /// expiry or the sweeper ends it).
@@ -2175,7 +2169,7 @@ pub async fn none_ready(
     }))
 }
 
-/// Count one failed attempt of a task (stage M3b), in the transaction that ended it. When the
+/// Count one failed attempt of a task, in the transaction that ended it. When the
 /// count reaches the store's `max_attempts` and the store's state is open or failed, the task
 /// is marked discarded with `reason`; returns `{team, seq, reason, failures}` for the
 /// `task.discarded` change row then. Called after the store's write, so the state is the new
@@ -2189,9 +2183,9 @@ pub async fn count_failure(
     attempt: i64,
 ) -> R<Option<Value>> {
     debug_assert!(reason == FAILED || counts_as_failure(reason));
-    // Stage M4b: every counted failure is recorded against the attempt's account and runner
-    // (read-only counts; no automatic pause yet). Counting a foreign account's failures once
-    // per task is not done yet (stage M4b design notes, "Not done"; not in this repository).
+    // Every counted failure is recorded against the attempt's account and runner (read-only
+    // counts: these rows pause nobody). Counting a foreign account's failures once per task is
+    // not done yet.
     let who: Option<(Uuid, Option<Uuid>, bool)> = sqlx::query_as(
         &db.s("SELECT account_uid, runner_uid, is_foreign FROM @@.task_attempts WHERE id = $1"),
     )
@@ -2199,7 +2193,7 @@ pub async fn count_failure(
     .fetch_optional(&mut *c)
     .await
     .map_err(|e| db_err(db, e))?;
-    // Stage M4f: a foreign attempt's counted failure raises its runner's and account's pause
+    // A foreign attempt's counted failure raises its runner's and account's pause
     // streak (and may pause them).
     crate::blocks::note_foreign_end(db, c, now, attempt, reason).await?;
     if let Some((account, runner, foreign)) = who {
@@ -2244,7 +2238,7 @@ pub async fn count_failure(
     .execute(&mut *c)
     .await
     .map_err(|e| db_err(db, e))?;
-    // Stage M4e: the discard is a gravity event about the account whose failure discarded it.
+    // The discard is a gravity event about the account whose failure discarded it.
     if let Some((account, _, _)) = who {
         gravity(
             db,
@@ -2339,11 +2333,11 @@ const TIME_COLS: [&str; 14] = [
     "failed_at",
     "finalized_at",
     "first_finalized_at",
-    // Stage M3c: the latest supervision take while in review; the first orphan-fallback
+    // The latest supervision take while in review; the first orphan-fallback
     // decision.
     "review_claimed_at",
     "orphan_fallback_at",
-    // Stage M3d: the last question asked about the task, and the last one answered.
+    // The last question asked about the task, and the last one answered.
     "question_asked_at",
     "question_answered_at",
 ];
@@ -2448,7 +2442,7 @@ async fn close_open(
 }
 
 /// [`close_open`]; `ends_streak`: whether work handed in ends a foreign pause streak (false
-/// only for a no-changes submit, part A of S-R2).
+/// only for a no-changes submit).
 #[allow(clippy::too_many_arguments)]
 async fn close_open_streak(
     db: &Db,
@@ -2478,7 +2472,7 @@ async fn close_open_streak(
         .map(attempt_facts)
         .transpose()
         .map_err(|e| db_err(db, e))?;
-    // Stage M4f: work handed in ends a foreign pause streak.
+    // Work handed in ends a foreign pause streak.
     if let (Some(a), true) = (
         &facts,
         ends_streak && matches!(outcome, "submitted" | "done"),
@@ -2488,12 +2482,12 @@ async fn close_open_streak(
     Ok(facts)
 }
 
-/// Stage M3f: which budget a `budget exceeded` release crossed, from the open attempt's
+/// Which budget a `budget exceeded` release crossed, from the open attempt's
 /// reported totals (every kind of token; the cost estimate) and the task's own budget
 /// ([`BUDGET_CODES`]). No open attempt or no task budget: the runner's own limit.
 async fn budget_code(db: &Db, c: &mut PgConnection, uid: &str) -> R<&'static str> {
     // (task's token limit, its cost limit in micro-dollars, tokens used, cost estimate)
-    // Stage M4b: the server's own cost when it is known (the runner's estimate otherwise).
+    // The server's own cost when it is known (the runner's estimate otherwise).
     type Use = (Option<i64>, Option<i64>, i64, Option<f64>, Option<i64>);
     let row: Option<Use> = sqlx::query_as(&db.s(
         "SELECT m.budget_max_tokens, m.budget_max_cost_micros,
@@ -2562,7 +2556,7 @@ async fn latest_attempt(db: &Db, c: &mut PgConnection, task_uid: &str) -> R<Opti
 }
 
 /// One gravity event (the server is the only writer; the table refuses UPDATE and DELETE).
-/// An `about` that is not an account (a pre-v6 owner id) records nothing. Stage M4e: the
+/// An `about` that is not an account (a pre-v6 owner id) records nothing. The
 /// attempt's runner, product, model and foreign mark are copied onto the event, and an
 /// approval or rejection records whether it judged the task's first submission (no earlier
 /// attempt of the task was rejected).
@@ -2610,7 +2604,7 @@ async fn gravity(
 /// Leases the store expired in this transaction (`expired` of its answer): their open
 /// attempts end as `expired` (`lease_ran_out`), each with a `lease_expired` event about the
 /// worker.
-/// Each such failure is counted (stage M3b); tasks it discards go to the answer's `discarded`.
+/// Each such failure is counted; tasks it discards go to the answer's `discarded`.
 async fn expired(db: &Db, c: &mut PgConnection, now: OffsetDateTime, v: &mut Value) -> R<()> {
     let Some(list) = v.get("expired").and_then(Value::as_array).cloned() else {
         return Ok(());
@@ -2645,9 +2639,9 @@ async fn expired(db: &Db, c: &mut PgConnection, now: OffsetDateTime, v: &mut Val
 
 /// The server ended the task's open attempt (`reason`: `lease_ran_out`, `runner_gone`,
 /// `not_held`): outcome `expired`, a `lease_expired` event about the worker, and, when
-/// `count` (the server took the lease back from a holder), one failed attempt counted (stage
-/// M3b). Returns the discard entry when this failure discarded the task (None: no attempt was
-/// open, nothing counted, or the task is not discarded by it).
+/// `count` (the server took the lease back from a holder), one failed attempt counted.
+/// Returns the discard entry when this failure discarded the task (None: no attempt was open,
+/// nothing counted, or the task is not discarded by it).
 pub async fn end_attempt(
     db: &Db,
     c: &mut PgConnection,
@@ -2657,7 +2651,7 @@ pub async fn end_attempt(
     reason: &str,
     count: bool,
 ) -> R<Option<Value>> {
-    // Stage M4f (review fix): a lease of a suspended account that runs out, or is rescued or
+    // A lease of a suspended account that runs out, or is rescued or
     // left out of a tick, before the sweeper's suspended pass reached it, ends as
     // `account_suspended` and is never counted (its runners can no longer tick or release).
     let suspended: bool = sqlx::query_scalar(&db.s(
@@ -2679,7 +2673,7 @@ pub async fn end_attempt(
     };
     let mut detail = a.detail();
     detail["reason"] = json!(reason);
-    // Stage M4e: whether this end counted a failure (what the score reads).
+    // Whether this end counted a failure (what the score reads).
     detail["counted"] = json!(count);
     gravity(
         db,
@@ -2695,7 +2689,7 @@ pub async fn end_attempt(
     )
     .await?;
     if !count {
-        // Stage M4f: a foreign attempt held past the hold limit is an abandoned lease for the
+        // A foreign attempt held past the hold limit is an abandoned lease for the
         // pause streak (still never a failure of the task).
         if reason == "hold_limit" {
             crate::blocks::note_foreign_end(db, c, now, a.id, reason).await?;
@@ -2972,12 +2966,12 @@ pub async fn after_write(
             .map_err(|e| db_err(db, e))?;
             v["attemptId"] = json!(id);
             v["leaseEpoch"] = json!(epoch);
-            // Stage M4j (S-W1): the runner learns that it was given the task in write-only
+            // The runner learns that it was given the task in write-only
             // mode (only then: other answers are unchanged).
             if granted.write_only {
                 v["writeOnly"] = json!(true);
             }
-            // Stage M3c: the supervisor now does the work itself; its lease would block
+            // The supervisor now does the work itself; its lease would block
             // every decision until it ran out.
             let holder = target
                 .and_then(|t| t.supervisor.as_ref())
@@ -3006,7 +3000,7 @@ pub async fn after_write(
             }
             let a = close_open(db, c, &uid, "released", None, Some(code), now).await?;
             if let Some(a) = a.as_ref().filter(|_| counts_as_failure(code)) {
-                // Stage M4e: a release that counts a failure is a gravity event about the worker.
+                // A release that counts a failure is a gravity event about the worker.
                 let mut detail = a.detail();
                 detail["reason"] = json!(code);
                 detail["counted"] = json!(true);
@@ -3032,7 +3026,7 @@ pub async fn after_write(
             close_open(db, c, &uid, "done", None, None, now).await?;
         }
         "submit" if ext.no_changes => {
-            // Part A of S-R2: a no-changes ending goes to review like a submit, but it does not
+            // A no-changes ending goes to review like a submit, but it does not
             // end a foreign pause streak (a cheap answer must not wipe counted failures) and
             // the attempt is marked so the approve gate needs no landing for it.
             let a = close_open_streak(db, c, &uid, "submitted", None, None, now, false).await?;
@@ -3087,7 +3081,7 @@ pub async fn after_write(
             };
             let a = judge_submitted(db, c, &uid, outcome).await?;
             set_times(db, c, &uid, &[(time, Set::Latest)], now).await?;
-            // Stage M3c: the decision ends the review its supervision lease covered.
+            // The decision ends the review its supervision lease covered.
             let ended = end_lease(db, c, &uid, now, "decided").await?;
             note_lease_ended(v, ended);
             let approver_is_issuer = target.and_then(|t| t.issuer) == Some(w.account);
@@ -3204,7 +3198,7 @@ pub async fn after_write(
         }
         "edit" => {
             update_meta_fields(db, c, &uid, ext).await?;
-            // Stage M3c: the lease was taken under the old decider rule.
+            // The lease was taken under the old decider rule.
             let changed = match (&ext.decider, target) {
                 (Some(d), Some(t)) => *d != t.decider,
                 (Some(_), None) => true,
@@ -3238,7 +3232,7 @@ async fn update_meta_fields(db: &Db, c: &mut PgConnection, uid: &str, ext: &Task
     if ext.kind.is_none() && ext.decider.is_none() && !ext.routing() && !ext.trust_fields() {
         return Ok(());
     }
-    // Stage M3f: the workspace fields are checked together, as they will be stored.
+    // The workspace fields are checked together, as they will be stored.
     if ext.workspace.is_some() || ext.repository.is_some() || ext.base_ref.is_some() {
         let (ws, repo, base): (Option<String>, Option<String>, Option<String>) = sqlx::query_as(
             &db.s("SELECT workspace, repository, base_ref FROM @@.task_meta WHERE task_uid = $1 FOR UPDATE"),
@@ -3259,7 +3253,7 @@ async fn update_meta_fields(db: &Db, c: &mut PgConnection, uid: &str, ext: &Task
         );
         check_workspace(new_ws.as_deref(), new_repo.as_deref(), new_base.as_deref())
             .map_err(StoreError::Invalid)?;
-        // Stage M4c review: once a base is stored, the issuer's runner lands the result under
+        // Once a base is stored, the issuer's runner lands the result under
         // that repository name; nobody (a decider of another account included) may redirect it.
         // Base fields: the stored base was made from `baseRef`, so it is locked too.
         if (new_ws != ws || new_repo != repo || new_base != base) && ws.as_deref() == Some("bundle")
@@ -3423,7 +3417,7 @@ pub struct AttemptBody {
     /// The agent started working (sets `startedAt` once).
     #[serde(default)]
     pub started: bool,
-    /// A checkpoint was written (sets `lastCheckpointAt`): `true`, or (stage M3f) where it
+    /// A checkpoint was written (sets `lastCheckpointAt`): `true`, or where it
     /// was pushed, `{remote, branch, commit}`.
     #[serde(default)]
     pub checkpoint: Checkpoint,
@@ -3431,13 +3425,13 @@ pub struct AttemptBody {
     pub cost_usd_estimate: Option<f64>,
     pub usage_source: Option<String>,
     pub result: Option<ResultLocation>,
-    /// Automatic permission decisions of the runner (stage M2c), appended to the attempt.
+    /// Automatic permission decisions of the runner, appended to the attempt.
     pub permissions: Option<PermissionReport>,
-    /// What the runner measured (stage M3f), replacing the attempt's earlier detail.
+    /// What the runner measured, replacing the attempt's earlier detail.
     pub usage: Option<UsageDetail>,
 }
 
-/// Where a checkpoint was pushed (stage M3f). The branch is the runner's own (`agent/…`).
+/// Where a checkpoint was pushed. The branch is the runner's own (`agent/…`).
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CheckpointLocation {
@@ -3525,7 +3519,7 @@ pub struct ModelUsage {
     pub tokens: UsageTokens,
 }
 
-/// `usage` in an attempt report (stage M3f): the runner's own measure, shaped exactly as the
+/// `usage` in an attempt report: the runner's own measure, shaped exactly as the
 /// runner's `TaskUsage` serialises (`client/src/runner/usage.rs`), so the runner can send it as
 /// it is. Bounded and typed; shown on the attempt, and never used for a decision (the budget
 /// classification reads the attempt's token columns and cost estimate, not this).
@@ -3896,7 +3890,7 @@ pub fn check_remote(remote: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Stage M3g: free text from a runner (an approval request's action summary) that must carry
+/// Free text from a runner (an approval request's action summary) that must carry
 /// no credential: refused when it holds a well-known token prefix anywhere, a credential key
 /// with a value (`token=…`, `password: …`; a value the runner masked as `***` passes), a
 /// `Bearer`/`Authorization` word followed by anything but `***`, or `user:password@` in a URL.
@@ -4075,7 +4069,7 @@ pub async fn report(
     let old = [get(2)?, get(3)?, get(4)?, get(5)?];
     let owner: Uuid = row.try_get(6).map_err(|e| db_err(db, e))?;
     let runner: Option<Uuid> = row.try_get(9).map_err(|e| db_err(db, e))?;
-    // Stage M3a: only the runner that holds the attempt reports on it (open or ended).
+    // Only the runner that holds the attempt reports on it (open or ended).
     if owner != account || runner.is_none() || runner != w.runner {
         return Err(lost(
             n,
@@ -4130,7 +4124,7 @@ pub async fn report(
             }
         }
     }
-    // Stage M3f: a checkpoint's remote is the task's own repository (a `git` workspace) or
+    // A checkpoint's remote is the task's own repository (a `git` workspace) or
     // nothing; a `local` or `none` workspace has no remote to continue from.
     if let Some(remote) = b
         .checkpoint
@@ -4234,7 +4228,7 @@ pub async fn report(
     Ok((list.pop().unwrap_or(Value::Null), check))
 }
 
-/// Stage M4b, after a report is stored: the server's own cost of the attempt's tokens
+/// After a report is stored: the server's own cost of the attempt's tokens
 /// ([`crate::budget::Prices`]; NULL when a model with tokens has no price), the report's delta
 /// added to the daily ledger (reports are cumulative: only what is new since the attempt's last
 /// counted totals; a total that did not grow adds nothing), and, while the attempt is open, the
@@ -4289,7 +4283,7 @@ async fn meter(
     let counted = ledger_cost.unwrap_or_else(baseline);
     let delta_tokens = (total - ledger_tokens).max(0);
     let delta_cost = cost.map_or(0, |c| (c - counted).max(0));
-    // Review fix: a foreign attempt adds to its issuer's row at most the task's budget (else the
+    // A foreign attempt adds to its issuer's row at most the task's budget (else the
     // server's per-attempt cap), cumulatively; its own runner's row takes everything reported
     // (an over-report only uses up the liar's own cap). Own attempts add everything.
     let (issuer_target, issuer_target_cost) = if foreign {
@@ -4415,7 +4409,7 @@ pub async fn attempts(
                     "commit": r.try_get::<Option<String>, _>(25)?,
                 },
                 "permissions": permissions_view(&r.try_get::<Value, _>(26)?),
-                // Stage M3f: where the last checkpoint was pushed, and the runner's measure.
+                // Where the last checkpoint was pushed, and the runner's measure.
                 "checkpoint": match r.try_get::<Option<String>, _>(30)? {
                     Some(commit) => json!({
                         "remote": r.try_get::<Option<String>, _>(28)?,
@@ -4426,9 +4420,9 @@ pub async fn attempts(
                     None => Value::Null,
                 },
                 "usage": usage_view(r.try_get::<Value, _>(32)?),
-                // Stage M4a: the attempt's account is not the task's issuer account.
+                // The attempt's account is not the task's issuer account.
                 "foreign": r.try_get::<bool, _>(33)?,
-                // Stage M4b: the server's own cost of the reported tokens at the operator's
+                // The server's own cost of the reported tokens at the operator's
                 // prices (null: unknown, a model without a price); the runner's estimate above
                 // stays as it reported it.
                 "costServerUsd": r.try_get::<Option<i64>, _>(34)?.map(crate::budget::micros_to_usd),
@@ -4568,7 +4562,7 @@ fn task_objects(v: &mut Value) -> Vec<&mut Map<String, Value>> {
     out
 }
 
-/// Stage M4j (S-W2): the fields that depend on who reads, after [`decorate_tasks`]. For a
+/// The fields that depend on who reads, after [`decorate_tasks`]. For a
 /// runner caller (`runner` true), every task whose issuer account is another account's gets
 /// `sameCompany: bool` (the caller's account and the issuer are the same company now,
 /// [`crate::company`]). Own tasks, tasks with no issuer account and every task read by a
@@ -4609,7 +4603,7 @@ pub async fn decorate_for_caller(
 }
 
 /// Add Barycenter's fields to every task in a store answer (`task`, `tasks[]`): `type`,
-/// `decider`, `issuer`, `leaseEpoch`, `times` (lifecycle, RFC 3339), `origin`, and (stage M3b)
+/// `decider`, `issuer`, `leaseEpoch`, `times` (lifecycle, RFC 3339), `origin`,
 /// `failuresSinceReset`, `discarded` (`{at, reason}` or null) and `state: "discarded"`.
 pub async fn decorate_tasks(
     db: &Db,
@@ -4694,7 +4688,7 @@ pub async fn decorate_tasks(
                     None => Value::Null,
                 },
             );
-            // Stage M3c: the supervision lease while it is held (names only, never an email).
+            // The supervision lease while it is held (names only, never an email).
             let holder: Option<Uuid> = r.try_get(at + 3)?;
             let live = r.try_get::<Option<bool>, _>(at + 7)?.unwrap_or(false);
             m.insert(
@@ -4709,7 +4703,7 @@ pub async fn decorate_tasks(
                     None => Value::Null,
                 },
             );
-            // Stage M3d: the open question (at most one per task), ids and times only.
+            // The open question (at most one per task), ids and times only.
             let question: Option<i64> = r.try_get(at + 8)?;
             m.insert(
                 "question".into(),
@@ -4722,7 +4716,7 @@ pub async fn decorate_tasks(
                     None => Value::Null,
                 },
             );
-            // Stage M3g: the open approval request (at most one per task): id, risk, times.
+            // The open approval request (at most one per task): id, risk, times.
             let approval: Option<i64> = r.try_get(at + 20)?;
             m.insert(
                 "approval".into(),
@@ -4736,7 +4730,7 @@ pub async fn decorate_tasks(
                     None => Value::Null,
                 },
             );
-            // Stage M3f: the workspace (NULL is today's `local`), the base ref, the task's own
+            // The workspace (NULL is today's `local`), the base ref, the task's own
             // budget, and the most recent checkpoint location among its attempts.
             let ws: Option<String> = r.try_get(at + 11)?;
             m.insert("workspace".into(), json!(ws.as_deref().unwrap_or("local")));
@@ -4763,19 +4757,19 @@ pub async fn decorate_tasks(
                     None => Value::Null,
                 },
             );
-            // Stage M4a: who may run it and its capability class.
+            // Who may run it and its capability class.
             m.insert("scope".into(), json!(r.try_get::<String, _>(at + 24)?));
             m.insert("capability".into(), json!(r.try_get::<String, _>(at + 25)?));
-            // S-R2: where another account's work may write (empty: no restriction).
+            // Where another account's work may write (empty: no restriction).
             m.insert(
                 "allowedPaths".into(),
                 json!(r.try_get::<Vec<String>, _>(at + 28)?),
             );
-            // Stage M4j (S-W1): a bundle task says whether its base is stored (another
+            // A bundle task says whether its base is stored (another
             // account's runner can claim it only then).
             if ws.as_deref() == Some("bundle") {
                 m.insert("baseReady".into(), json!(r.try_get::<bool, _>(at + 26)?));
-                // Part A of S-R2: the latest handed-in attempt ended "no changes" (nothing
+                // The latest handed-in attempt ended "no changes" (nothing
                 // to land); shown only then.
                 if r.try_get::<Option<bool>, _>(at + 27)? == Some(true) {
                     m.insert("noChanges".into(), json!(true));
@@ -4839,7 +4833,7 @@ pub async fn decorate_tasks(
             .filter(|c| accounts.contains(*c))
             .map(String::from);
         let mut extra = by_id.remove(&id).unwrap_or_else(|| legacy_fields(creator));
-        // Stage M3b: a discarded task shows `state: "discarded"` while the store's state is
+        // A discarded task shows `state: "discarded"` while the store's state is
         // open or failed (the store's state itself never changes); otherwise no mark is shown.
         let store_state = t.get("state").and_then(Value::as_str).unwrap_or("");
         let shown = matches!(store_state, "open" | "failed")
@@ -5638,17 +5632,17 @@ mod tests {
             ("repository uses git filters (not supported yet)", false),
             ("runner restarted", false),
             ("product usage limit reached", false),
-            // Stage M3f: a missing price is the runner's own settings, never the task's.
+            // A missing price is the runner's own settings, never the task's.
             ("no price for the model", false),
             ("budget exceeded", true),
             ("runner error", false),
         ];
-        // The client's source on this branch names exactly these texts in `Reason::text`.
+        // The client's source names exactly these texts in `Reason::text`.
         let src = include_str!("../../client/src/runner/job.rs");
         let body = &src[src.find("pub fn text(self)").unwrap()..];
         let body = &body[..body.find("\n    }\n").unwrap()];
         let mut client: Vec<&str> = body.split('"').skip(1).step_by(2).collect();
-        // Stage M3i: a base the task names that anyone would fail on counts; the runner's
+        // A base the task names that anyone would fail on counts; the runner's
         // push, configuration and mirror wait do not.
         let m3i = [
             ("base ref not found on the remote", true),
@@ -5678,7 +5672,7 @@ mod tests {
         for code in ["lease_ran_out", "runner_gone", "not_held"] {
             assert!(counts_as_failure(code), "{code}");
         }
-        // What the M2 runner sends: a crash counts, stopping or restarting does not.
+        // What the runner sends: a crash counts, stopping or restarting does not.
         assert!(counts_as_failure(release_code(Some("worker crashed"))));
         assert!(!counts_as_failure(release_code(Some("runner stopping"))));
         assert!(!counts_as_failure(release_code(Some("runner restarted"))));
@@ -5727,7 +5721,7 @@ mod tests {
         assert_eq!(camel("finalized_at"), "finalizedAt");
     }
 
-    // ── Stage M3f ─────────────────────────────────────────────────────────
+    // ── Budgets and workspaces ────────────────────────────────────────────
 
     #[test]
     fn budget_releases_have_codes_decided_by_the_tasks_own_budget() {
@@ -5842,7 +5836,7 @@ mod tests {
         for w in ["LOCAL", "fork", "BUNDLE", ""] {
             assert!(parse_workspace(w).is_err(), "{w}");
         }
-        // Stage M4c: bundle is a kind; it keeps no remote on the board.
+        // Bundle is a kind; it keeps no remote on the board.
         assert_eq!(parse_workspace("bundle").unwrap(), "bundle");
         assert!(check_workspace(Some("bundle"), Some("cosmea"), Some("main")).is_ok());
         assert!(check_workspace(Some("bundle"), Some("git@example.com:o/r.git"), None).is_err());

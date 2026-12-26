@@ -1,10 +1,7 @@
-//! The artifact store (stage M4c): opaque files a `bundle` task's runners exchange through
-//! the server, so a runner of another account never holds a credential for the issuer's
-//! repository (the M4 plan §4 option D, design notes not in this repository). The server
-//! never runs git and never looks
-//! inside a file: it stores bytes under ids it made, with their SHA-256 and size, and decides
-//! who may write and read them. Decisions and the access matrix: stage M4c design notes
-//! (not in this repository).
+//! The artifact store: opaque files a `bundle` task's runners exchange through the server, so
+//! a runner of another account never holds a credential for the issuer's repository. The
+//! server never runs git and never looks inside a file: it stores bytes under ids it made,
+//! with their SHA-256 and size, and decides who may write and read them.
 //!
 //! - **Kinds.** `base` (the issuer's runner exports it; one per task, a new one replaces the
 //!   old), `checkpoint` (the current attempt's runner; the newest
@@ -72,7 +69,7 @@ pub const MARKER: &str = ".cosmea-artifact-store";
 /// Days of `artifact_uploads_daily` rows kept.
 pub const DAILY_KEEP_DAYS: i32 = 7;
 
-/// Make the store in `dir` (stage M4c review): only with `init_if_empty`, only when `dir` is
+/// Make the store in `dir`: only with `init_if_empty`, only when `dir` is
 /// absent or an empty folder; then the folder (0700) and the marker are made. An initialised
 /// store (marker present) is left as it is. Called by `serve` at startup only; requests and
 /// the cleanup never create `dir` (an unmounted volume must not be filled on the wrong disk).
@@ -1035,8 +1032,8 @@ async fn remove_one(db: &Db, store: &Store, id: Uuid) -> bool {
 
 // ── Read ─────────────────────────────────────────────────────────────────
 
-/// Metadata of a task's stored artifacts: every member who can read the task (every member
-/// in this stage) sees ids, kinds, sizes, SHA-256 and times, never contents.
+/// Metadata of a task's stored artifacts: every member who can read the task (today every
+/// member) sees ids, kinds, sizes, SHA-256 and times, never contents.
 async fn list(
     State(st): State<AppState>,
     caller: Caller,
@@ -1068,7 +1065,7 @@ async fn list(
         "workspace": task.workspace.as_deref().unwrap_or("local"),
         "artifacts": list,
     });
-    // Piece O: the uploader of a checkpoint or result is the task's worker.
+    // The uploader of a checkpoint or result is the task's worker.
     crate::worker_view::mask(db, c, caller.account.uid, &mut v).await?;
     tx.commit().await.map_err(|e| dbf(db, e))?;
     Ok(Json(v))
@@ -1261,9 +1258,9 @@ pub struct Cleanup {
     pub unchecked: usize,
     /// The folder or its marker was missing: nothing was done.
     pub unavailable: bool,
-    /// Step S-R1: check outputs cleared (finished tasks past `keep_days`, tasks that are gone).
+    /// Check outputs cleared (finished tasks past `keep_days`, tasks that are gone).
     pub check_outputs_cleared: u64,
-    /// Step S-R1: clearing check outputs failed this run (logged; the rest of the cleanup ran).
+    /// Clearing check outputs failed this run (logged; the rest of the cleanup ran).
     pub check_outputs_failed: bool,
 }
 
@@ -1424,9 +1421,9 @@ async fn cleanup_locked(db: &Db, store: &Store) -> Result<Cleanup, String> {
     .execute(&db.pool)
     .await
     .map_err(|e| db.err(e))?;
-    // Step S-R1: check outputs follow the artifacts' retention (rows stay, the text goes). Last,
-    // and never fatal: a failure here must not stop artifact retention (logged; the next run
-    // tries again).
+    // Check outputs follow the artifacts' retention (rows stay, the text goes). Last, and never
+    // fatal: a failure here must not stop artifact retention (logged; the next run tries
+    // again).
     match crate::checks::clear_old_output(db, store.cfg.keep_days).await {
         Ok(n) => out.check_outputs_cleared = n,
         Err(e) => {
@@ -1439,7 +1436,7 @@ async fn cleanup_locked(db: &Db, store: &Store) -> Result<Cleanup, String> {
 
 // ── The folder backend ───────────────────────────────────────────────────
 
-/// Every file operation of the store. Another backend (S3-compatible, not built in M4c)
+/// Every file operation of the store. Another backend (S3-compatible, not built)
 /// would provide the same five: write a new object from a stream with its size and hash
 /// checked, open one, remove one, tell whether one exists, list ids.
 pub mod folder {

@@ -1,15 +1,14 @@
-//! Stage M3d: a worker's questions about its task and their answers, inside the request's one
-//! transaction (`board::once`), and the sweeper's timeout. Rules: stage M3d design notes
-//! (not in this repository).
+//! A worker's questions about its task and their answers, inside the request's one
+//! transaction (`board::once`), and the sweeper's timeout.
 //!
 //! - **Ask** (`POST /v1/teams/{team}/tasks/{seq}/questions`, a runner with `leaseEpoch`): a
-//!   fenced worker write (M3a's `check_epoch`). One store `question` post, one
+//!   fenced worker write (`check_epoch`). One store `question` post, one
 //!   `task_questions` row, and the task is blocked through the store's own `block` (the lease
 //!   is kept: the tick renews blocked tasks). At most one open question per task.
 //! - **Answer** (`…/questions/{id}/answer`): the decider rule of [`meta::judge_answer`] and the
-//!   supervision gate of M3c (only the holder while a lease is live). One store `decision`
-//!   post; the row is answered. The task stays blocked: the runner unblocks (fenced) once it
-//!   has delivered the answer.
+//!   supervision gate (only the holder while a lease is live). One store `decision` post; the
+//!   row is answered. The task stays blocked: the runner unblocks (fenced) once it has
+//!   delivered the answer.
 //! - **Withdraw** (`…/questions/{id}/withdraw`): the asking runner, fenced; the task is
 //!   unblocked through the store.
 //! - **Closing**: an open question whose attempt ended, or whose task is no longer blocked, is
@@ -36,7 +35,7 @@ use crate::clock;
 use crate::db::Db;
 use crate::supervision::{locked_target, shown};
 
-/// A question nobody answers is closed after this long (seconds; plan §7 question 7).
+/// A question nobody answers is closed after this long (seconds).
 pub const DEFAULT_TIMEOUT_SECS: i64 = 3600;
 /// The shortest and longest `timeoutSecs` an ask may set.
 pub const MIN_TIMEOUT_SECS: i64 = 60;
@@ -372,7 +371,7 @@ pub(crate) async fn answer(
     let (team_uid, mut t) = locked_target(db, c, ctx, team, seq).await?;
     let n = t.seq;
     let me = who.account;
-    // A lease that ran out but was not expired yet is expired first (as M3b's claims do), so
+    // A lease that ran out but was not expired yet is expired first (as claims do), so
     // an answer never lands on an attempt nobody runs any more.
     let mut expired = Vec::new();
     let mut discarded = Vec::new();
@@ -385,7 +384,7 @@ pub(crate) async fn answer(
         }
     }
     let closed = close_stale(db, c, ctx.now, Some(team)).await?;
-    // The right first (a refusal writes nothing), then the supervision gate (M3c): a void
+    // The right first (a refusal writes nothing), then the supervision gate: a void
     // lease binds nobody; a live one excludes everybody but its holder (the decider by right
     // pre-empts one taken through the orphan fallback).
     let granted = meta::judge_answer(&t, me, who.lead_channel)?;
@@ -889,9 +888,9 @@ pub(crate) async fn expire_one(db: &Db, id: i64, team: &str, seq: i64) -> R<bool
     Ok(true)
 }
 
-/// The sweeper's server-wide closing pass (stage M3d): open questions whose attempt ended, or
-/// whose task is no longer blocked or is gone, wherever a read or a lease tick left them (they
-/// never close questions). The change rows carry no actor.
+/// The sweeper's server-wide closing pass: open questions whose attempt ended, or whose task
+/// is no longer blocked or is gone, wherever a read or a lease tick left them (they never
+/// close questions). The change rows carry no actor.
 /// Locks in the usual order (as `approvals::close_all`): the teams with something to close are
 /// read without locks, then each team is closed in its own transaction under its team lock
 /// (team row, then the question rows), like every other write.

@@ -623,7 +623,7 @@ fn v12(db_schema: &str) -> Step {
 
 /// Version 13: a worker's questions about its task and their answers
 /// (`task_questions`: one row per question, linked to the store's `question` post and, once
-/// answered, its `decision` post; at most one open question per task), and the design's
+/// answered, its `decision` post; at most one open question per task), and the
 /// question times on the task (`task_meta.question_asked_at`, `question_answered_at`: the last
 /// question asked and answered).
 fn v13(db_schema: &str) -> Step {

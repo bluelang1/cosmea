@@ -249,7 +249,7 @@ pub async fn db_now(conn: &mut PgConnection) -> Result<OffsetDateTime, sqlx::Err
 }
 
 /// What the API layer passes to the store for one request: the database's "now" and the
-/// request id. Clients never supply a time (stage M1d builds requests on this).
+/// request id. Clients never supply a time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ctx {
     /// Database clock (wall clock; see the module notes).
@@ -280,7 +280,7 @@ impl Ctx {
     }
 
     /// The store's context for this request. `host` and `instance` describe the caller as the
-    /// server sees it (from its token, from M1c), never as the caller claims.
+    /// server sees it (from its token), never as the caller claims.
     pub fn store_ctx(&self, host: Option<String>, instance: impl Into<String>) -> board_store::Ctx {
         board_store::Ctx {
             now: self.now_ms(),

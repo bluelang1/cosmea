@@ -34,7 +34,7 @@ uuid = { version = "1", features = ["v4", "v7"] }
 # Access tokens: OS random source and SHA-256 (tokens are high-entropy; see src/token.rs).
 getrandom = "0.4"
 sha2 = "0.10"
-# Sign-in (M1c part 2). Outbound HTTPS to identity providers: rustls with ring and the system
+# Sign-in. Outbound HTTPS to identity providers: rustls with ring and the system
 # trust store (no OpenSSL), no default features (no proxy discovery, no HTTP/2, no cookies).
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
 # ID token signatures (RS256 / ES256 against the provider's JWKS); no PEM parsing. jsonwebtoken

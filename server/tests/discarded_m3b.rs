@@ -1,6 +1,6 @@
-//! Stage M3b against a real PostgreSQL: failed attempts counted per task, a task discarded
-//! when the count reaches its `maxAttempts`, every claim path refusing it, and the decider's
-//! `retry` opening it again. Skipped without `BBARIT_TEST_PG_URL` (a failure with
+//! Failed attempts counted per task, a task discarded when the count reaches its
+//! `maxAttempts`, every claim path refusing it, and the decider's `retry` opening it again,
+//! against a real PostgreSQL. Skipped without `BBARIT_TEST_PG_URL` (a failure with
 //! `BBARIT_TEST_PG_REQUIRED=1`).
 
 mod support;
@@ -69,7 +69,7 @@ async fn claim_next(app: &Router, tok: &str, team: &str, body: Value) -> Value {
     r.json()
 }
 
-/// Claim and release with `reason` (as the M2 runner does after a crash or when stopping).
+/// Claim and release with `reason` (as the runner does after a crash or when stopping).
 async fn claim_release(app: &Router, tok: &str, team: &str, seq: i64, reason: Option<&str>) -> Res {
     let e = claim(app, tok, team, seq).await;
     let mut body = json!({ "leaseEpoch": e });
@@ -766,7 +766,7 @@ async fn a_version_10_database_migrates_to_11_with_nothing_discarded() {
     .unwrap();
 }
 
-// ── 5. Review fixes ──────────────────────────────────────────────────────
+// ── 5. The last allowed failure, open attempts, retries, long lists ──────
 
 /// Two crashes, then a third claim whose lease runs out with nobody reading the team: the
 /// expiry is the task's last allowed failure.

@@ -1,7 +1,7 @@
-//! Stage M3g: a worker's requests for one action its permission profile refused, and their
-//! decisions, inside the request's one transaction (`board::once`), and the sweeper's expiry.
-//! Rules: stage M3g design notes (not in this repository). The sibling of `questions.rs` (stage
-//! M3d): same fencing, same blocking, same closing when the attempt ends, same "waiting for me".
+//! A worker's requests for one action its permission profile refused, and their decisions,
+//! inside the request's one transaction (`board::once`), and the sweeper's expiry. The sibling
+//! of `questions.rs`: same fencing, same blocking, same closing when the attempt ends, same
+//! "waiting for me".
 //!
 //! - **Request** (`POST /v1/teams/{team}/tasks/{seq}/approvals`, a runner with `leaseEpoch`):
 //!   a fenced worker write. **The server computes the risk class from the rule id** with the
@@ -11,24 +11,24 @@
 //!   open request per task, at most 5 per attempt. The task is blocked through the store's
 //!   `block` (the lease is kept, as for a question).
 //! - **Decide** (`POST /v1/approvals/{id}/decide`): low risk, an account that may answer the
-//!   task's questions (M3d's rule and M3c's supervision gate; never the runner that asked, nor
-//!   the issuer working its own task when that task names another lead as its decider);
-//!   high risk, only a person's browser session (CSRF checked by the session extractor): any
-//!   token is 403 `person_required`. Deciding does not unblock or run anything: the runner
-//!   reads the decision and acts.
-//! - **Foreign attempts** (stage M4d notes, not in this repository): a request from an attempt
-//!   whose runner's account is not the task's issuer (`task_attempts.is_foreign`) is refused
-//!   at creation (422 `foreign_attempt`): the action would run on the runner's computer while
-//!   the task's decider sits on the issuer's side. A foreign request that exists anyway (made
-//!   before M4d) is never approved by anybody (403 `foreign_attempt`); it may be denied by
-//!   today's rights or by the asking account itself (never its asking runner), and it expires.
+//!   task's questions ([`meta::judge_answer`] and [`meta::supervision_gate`]; never the runner
+//!   that asked, nor the issuer working its own task when that task names another lead as its
+//!   decider); high risk, only a person's browser session (CSRF checked by the session
+//!   extractor): any token is 403 `person_required`. Deciding does not unblock or run
+//!   anything: the runner reads the decision and acts.
+//! - **Foreign attempts**: a request from an attempt whose runner's account is not the task's
+//!   issuer (`task_attempts.is_foreign`) is refused at creation (422 `foreign_attempt`): the
+//!   action would run on the runner's computer while the task's decider sits on the issuer's
+//!   side. A foreign request that exists anyway (made before this rule) is never approved by
+//!   anybody (403 `foreign_attempt`); it may be denied by today's rights or by the asking
+//!   account itself (never its asking runner), and it expires.
 //!   `waiting=me` (and so the `/approvals` page and MCP `approval_list`) never lists it.
 //! - **Withdraw**: the asking runner, fenced; the task is unblocked through the store.
 //! - **Closing**: an open request whose attempt ended, or whose task is no longer blocked or is
 //!   gone, is closed as `withdrawn` by [`close_stale`] wherever questions are closed.
 //! - **Expiry**: the sweeper marks an open request past `expires_at` as `expired` and nothing
 //!   else: the task is not released (the runner treats it as "denied by timeout" and carries on;
-//!   a dead runner's task is rescued by M3a's sweeper like any blocked task).
+//!   a dead runner's task is rescued by the sweeper like any blocked task).
 //!
 //! Lock order as everywhere: team row, task row, attempt row, meta row, request row, account.
 
@@ -153,12 +153,12 @@ pub fn risk_of(rule: &str) -> Result<&'static str, BoardError> {
     }
 }
 
-/// Characters refused in a summary, a reason and a tool beyond the board's own rules (review
-/// of M3g): every Unicode format character (category Cf: zero-width spaces and joiners, the
-/// BOM, the soft hyphen, invisible operators, …), the line and paragraph separators, the
-/// Hangul fillers, and whitespace other than ASCII (no-break and wide spaces). They hide text
-/// from the person reading it (or a token prefix from the credential check). Look-alike
-/// letters from other scripts cannot be refused here.
+/// Characters refused in a summary, a reason and a tool beyond the board's own rules: every
+/// Unicode format character (category Cf: zero-width spaces and joiners, the BOM, the soft
+/// hyphen, invisible operators, …), the line and paragraph separators, the Hangul fillers,
+/// and whitespace other than ASCII (no-break and wide spaces). They hide text from the person
+/// reading it (or a token prefix from the credential check). Look-alike letters from other
+/// scripts cannot be refused here.
 pub fn invisible(c: char) -> bool {
     let u = c as u32;
     matches!(
@@ -223,7 +223,7 @@ pub const SHELL_RULES: [&str; 6] = [
     "profile.git",
 ];
 
-/// The tool fits the rule (review of M3g): a shell rule needs `Bash`.
+/// The tool fits the rule: a shell rule needs `Bash`.
 pub fn check_tool_for(rule: &str, tool: &str) -> Result<(), String> {
     if SHELL_RULES.contains(&rule) && tool != "Bash" {
         return Err(format!(
@@ -306,7 +306,7 @@ fn ts(v: Option<OffsetDateTime>) -> Value {
 /// Requests as every answer shows them: ids, states, the rule and risk, the exact summary
 /// (data written by the runner), times, nicknames (never an email).
 /// The runner that may see a request's `actionHash`: the caller's runner when it calls
-/// straight (not through MCP). Everybody else gets views without it (review of M3g).
+/// straight (not through MCP). Everybody else gets views without it.
 pub(crate) fn hash_viewer(who: &Who) -> Option<Uuid> {
     who.runner.filter(|_| !who.lead_channel)
 }
@@ -434,8 +434,8 @@ pub(crate) async fn request(
             "#{n} was claimed before attempts were recorded: it cannot take approval requests"
         )));
     };
-    // Stage M4d: never for another account's task. The decider is on the issuer's side, the
-    // action would run on this runner's computer.
+    // Never for another account's task. The decider is on the issuer's side, the action would
+    // run on this runner's computer.
     if attempt_is_foreign(db, c, attempt).await? {
         return Err(BoardError::ForeignAttempt(format!(
             "#{n} is another account's task: its worker cannot ask for approvals (the action would run on this computer and be decided by the task's issuer); do without the action"
@@ -529,7 +529,7 @@ pub(crate) async fn request(
     Ok((out, Some(audit)))
 }
 
-/// Stage M4d: the attempt's `is_foreign` (set at claim, or by v17 for older attempts).
+/// The attempt's `is_foreign` (set at claim, or by schema v17 for older attempts).
 async fn attempt_is_foreign(db: &Db, c: &mut PgConnection, attempt: i64) -> R<bool> {
     let f: Option<bool> =
         sqlx::query_scalar(&db.s("SELECT is_foreign FROM @@.task_attempts WHERE id = $1"))
@@ -551,7 +551,7 @@ struct Locked {
     /// The account that asked (the runner's account).
     account: Uuid,
     out_of_time: bool,
-    /// Stage M4d: its attempt is foreign.
+    /// Its attempt is foreign.
     foreign: bool,
 }
 
@@ -614,9 +614,8 @@ pub fn judge(t: &meta::Target, who: &Who, risk: &str) -> R<meta::Granted> {
         )),
         other => BoardError::Store(other),
     })?;
-    // Decided (review of M3g): the orphan fallback never applies to approvals, for any risk
-    // and either decision. A request expires in 30 minutes; only the decider (or the issuer
-    // exception) decides it.
+    // The orphan fallback never applies to approvals, for any risk and either decision. A
+    // request expires in 30 minutes; only the decider (or the issuer exception) decides it.
     if granted.orphan {
         return Err(BoardError::forbidden(format!(
             "#{}: only its decider ({}) can decide its approval requests, even while the issuer is silent",
@@ -627,7 +626,7 @@ pub fn judge(t: &meta::Target, who: &Who, risk: &str) -> R<meta::Granted> {
     Ok(granted)
 }
 
-/// Stage M4d: who may decide a request whose attempt is foreign. Approve: nobody (403
+/// Who may decide a request whose attempt is foreign. Approve: nobody (403
 /// `foreign_attempt`). Deny: today's rights ([`judge`]), or the account that asked (its
 /// action would have run on its own computer): a person's session, or for a low-risk request
 /// also one of its tokens (never the asking runner, checked by the caller). True when the
@@ -699,7 +698,7 @@ pub(crate) async fn decide(
         foreign,
         ..
     } = locked_request(db, c, &t, id, ctx.now).await?;
-    // The right first (a refusal writes nothing), then the supervision gate (M3c).
+    // The right first (a refusal writes nothing), then the supervision gate.
     let (granted, as_asker) = if foreign {
         judge_foreign(&t, who, &risk, asker, approve, id)?
     } else {
@@ -716,7 +715,7 @@ pub(crate) async fn decide(
         t.supervisor = None;
     }
     // The account that asked denying its own computer's action is not the issuer side's
-    // decision: the supervision lease does not bind it (stage M4d).
+    // decision: the supervision lease does not bind it.
     let preempted = !as_asker && meta::supervision_gate(&t, me, epoch, "decide")?.is_some();
     if closed
         .iter()
@@ -905,7 +904,7 @@ pub(crate) async fn waiting(
     limit: i64,
 ) -> R<Value> {
     let account = who.account;
-    // Stage M4d: a request from a foreign attempt is never listed (nobody may approve it).
+    // A request from a foreign attempt is never listed (nobody may approve it).
     let rows: Vec<(i64, String, i64, Uuid, String, bool)> = sqlx::query_as(&db.s(
         "SELECT a.id, t.team_uid, a.seq, a.runner_uid, a.risk, coalesce(ta.is_foreign, false)
          FROM @@.approval_requests a
@@ -976,7 +975,7 @@ pub(crate) async fn waiting(
 
 /// Close, as `withdrawn`, every open request (of `team`, or of every team) whose attempt has
 /// ended (`attempt_ended`), whose task is no longer blocked (`unblocked`) or is deleted
-/// (`task_deleted`). Called wherever questions are closed (M3d's `close_stale`). Returns
+/// (`task_deleted`). Called wherever questions are closed (`questions::close_stale`). Returns
 /// `{team, seq, approval, risk, reason}` for the `approval.withdrawn` change rows.
 pub(crate) async fn close_stale(
     db: &Db,
@@ -1042,10 +1041,10 @@ pub(crate) async fn timed_out(db: &Db, after: i64) -> Result<Vec<i64>, String> {
 }
 
 /// Expire one request in its own transaction: mark it `expired` (`timed_out`) and record
-/// `approval.expired`. Nothing else: the task is not released or unblocked (decided: the
-/// runner treats the expiry as "denied by timeout" and carries on without the action; if the
-/// runner is gone, M3a's rescue opens the task like any blocked one). Rechecked under the team
-/// and task locks. True when the request expired.
+/// `approval.expired`. Nothing else: the task is not released or unblocked (the runner treats
+/// the expiry as "denied by timeout" and carries on without the action; if the runner is gone,
+/// the sweeper's rescue opens the task like any blocked one). Rechecked under the team and
+/// task locks. True when the request expired.
 pub(crate) async fn expire_one(db: &Db, id: i64) -> R<bool> {
     let mut tx = db.pool.begin().await.map_err(dberr(db))?;
     let ctx = clock::Ctx::read(&mut tx, "sweeper")
@@ -1141,10 +1140,10 @@ pub(crate) async fn expire_one(db: &Db, id: i64) -> R<bool> {
     Ok(true)
 }
 
-/// The sweeper's server-wide closing pass for requests (as M3d's for questions).
-/// Locks in the usual order (review of M3g): the teams with something to close are read
-/// without locks, then each team is closed in its own transaction under its team lock (team
-/// row, then the request rows), like every other write.
+/// The sweeper's server-wide closing pass for requests (as `questions::close_all`).
+/// Locks in the usual order: the teams with something to close are read without locks, then
+/// each team is closed in its own transaction under its team lock (team row, then the request
+/// rows), like every other write.
 pub(crate) async fn close_all(db: &Db) -> R<usize> {
     let teams: Vec<String> =
         sqlx::query_scalar(&db.s("SELECT DISTINCT q.team FROM @@.approval_requests q

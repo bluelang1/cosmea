@@ -1,5 +1,5 @@
-//! Step S-R2 (M4l): allowed paths on a task, the landing record of another account's bundle
-//! result, and the approve gate. Rules: step S-R2 design notes (not in this repository).
+//! Allowed paths on a task, the landing record of another account's bundle result, and the
+//! approve gate.
 //!
 //! - **Allowed paths** (`task_meta.allowed_paths`): at most [`MAX_ALLOWED`] simple globs, set at
 //!   add and edit; only the issuer widens them ([`paths_widen`], used by
@@ -66,10 +66,10 @@ fn not_found(m: String) -> BoardError {
 
 // ── Allowed paths ────────────────────────────────────────────────────────
 
-/// Check one allowed-path pattern (the rules of the client's `marks.rs` `AllowedPaths::parse`,
-/// notes-m4l-cr1.md): not empty, at most [`MAX_PATTERN_BYTES`], not absolute (`/`, `\`, a
-/// drive), no `..` or `.` part and no empty part, only `*`, `?` (inside a part) and `**` (a
-/// whole part) as wildcards, none of `[ ] { } ! \ :`, no control character and no non-ASCII
+/// Check one allowed-path pattern (the rules of the client's `marks.rs` `AllowedPaths::parse`):
+/// not empty, at most [`MAX_PATTERN_BYTES`], not absolute (`/`, `\`, a drive), no `..`
+/// or `.` part and no empty part, only `*`, `?` (inside a part) and `**` (a whole part) as
+/// wildcards, none of `[ ] { } ! \ :`, no control character and no non-ASCII
 /// character that is not a letter or digit (full-width punctuation folds to `*`, `/`, `.`).
 /// A trailing `/` means everything below.
 pub fn check_pattern(p: &str) -> Result<(), String> {
@@ -387,7 +387,7 @@ pub(crate) async fn post(
     .await
     .map_err(dberr(db))?;
     let prior = existing.as_ref().map(|(_, s)| s.as_str());
-    // Review fix: a record that was held never lands without a person. From `held` only
+    // A record that was held never lands without a person. From `held` only
     // `held` (an update) or `refused`; `landed` only on a first post (clean by the rule) or a
     // confirmed record. The row stays (one per result), so its held past is never hidden.
     match (prior, b.state.as_str()) {
@@ -536,14 +536,14 @@ pub(crate) async fn decide(
     let Some((state, now_rev, superseded)) = row else {
         return Err(not_found(format!("#{n}: no landing {id}")));
     };
-    // Review fix: the person decides on what they saw; a re-post since then is a new record.
+    // The person decides on what they saw; a re-post since then is a new record.
     if now_rev != revision {
         return Err(landing_err(
             "landing_changed",
             format!("#{n}: landing {id} changed since you loaded it (revision {revision}, now {now_rev}): load it again"),
         ));
     }
-    // Landing-page review fix: a superseded record (its task was rejected or cancelled) is not
+    // A superseded record (its task was rejected or cancelled) is not
     // the accepted result, so it is never confirmed; rejecting it stays allowed.
     if confirm && superseded {
         return Err(landing_err(

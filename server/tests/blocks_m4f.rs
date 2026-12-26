@@ -1,8 +1,7 @@
-//! Stage M4f against a real PostgreSQL: personal block lists (both directions), suspension
-//! releasing leases, the automatic pause of foreign claiming, and the score-based priority
-//! rules (off by default). Two accounts in one team; plain `setup` (the server's real
-//! defaults). Skipped without `BBARIT_TEST_PG_URL` (a failure with
-//! `BBARIT_TEST_PG_REQUIRED=1`).
+//! Personal block lists (both directions), suspension releasing leases, the automatic pause of
+//! foreign claiming, and the score-based priority rules (off by default), against a real
+//! PostgreSQL. Two accounts in one team; plain `setup` (the server's real defaults). Skipped
+//! without `BBARIT_TEST_PG_URL` (a failure with `BBARIT_TEST_PG_REQUIRED=1`).
 #![allow(dead_code)]
 
 mod support;
@@ -180,7 +179,7 @@ async fn a_blocked_pair_never_matches_either_way() {
     // Issuer direction: Alice's tasks never go to Bob's runners.
     let r = block(app, ta, f.bob.uid, Some("issuer")).await;
     assert_eq!(r.status, 200, "{}", r.body);
-    // Review fix: Bob is not told that Alice blocked him: the ordinary out-of-scope answer.
+    // Bob is not told that Alice blocked him: the ordinary out-of-scope answer.
     let r = op(app, tb, tm, n, "claim", json!({})).await;
     assert_eq!(code(&r), (403, "not_in_scope".into()), "{}", r.body);
     assert!(
@@ -670,7 +669,7 @@ async fn a_version_20_database_upgrades_to_21_and_keeps_its_counts() {
     mdb.pool.close().await;
 }
 
-// ── Review fixes ─────────────────────────────────────────────────────────
+// ── What feeds the pause streak, who lowers min_gravity ──────────────────
 
 async fn release_with(app: &Router, tok: &str, tm: &str, n: i64, e: i64, reason: &str) {
     let r = op(

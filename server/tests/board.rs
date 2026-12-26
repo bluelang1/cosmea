@@ -117,7 +117,7 @@ async fn two_accounts_post_add_claim_submit_and_approve() {
 
     let r = call(&t.app, &tb, "POST", "/v1/teams/alpha/tasks/1/claim", None).await;
     assert_eq!(r.status, 200, "{}", r.body);
-    // M1e: worker writes carry the claim's lease epoch.
+    // Worker writes carry the claim's lease epoch.
     let epoch = r.json()["leaseEpoch"].clone();
     assert_eq!(epoch, 1, "{}", r.body);
     let r = call(
@@ -852,7 +852,7 @@ async fn a_session_or_another_runner_of_the_submitter_cannot_approve() {
     )
     .await;
     assert_eq!(r.status, 200, "{}", r.body);
-    // M1e: reopening a done task is the decider's (carol here), never the worker's own.
+    // Reopening a done task is the decider's (carol here), never the worker's own.
     let r = send(
         &t.app,
         "POST",
@@ -1240,7 +1240,7 @@ async fn a_deadlock_runs_the_whole_transaction_again() {
 }
 
 /// Schema v5 (the team quota table) on a database a v4 binary left, and on a schema owner
-/// role is covered by tests/pg.rs; here: v4 → v5 (and v6, M1e) once, the quota works after
+/// role is covered by tests/pg.rs; here: v4 → v5 (and v6) once, the quota works after
 /// it, idempotent.
 #[tokio::test]
 async fn a_version_4_database_upgrades_to_5_once() {

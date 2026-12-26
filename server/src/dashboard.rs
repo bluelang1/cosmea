@@ -1,6 +1,5 @@
-//! Stage M4g: the score dashboard, read-only HTML for signed-in members
-//! (stage M4g design notes, not in this repository). It shows the gravity scores of stage
-//! M4e, computed by the same functions as `GET /v1/gravity/scores` ([`gravity::load`] and
+//! The score dashboard, read-only HTML for signed-in members. It shows the gravity scores,
+//! computed by the same functions as `GET /v1/gravity/scores` ([`gravity::load`] and
 //! [`gravity::score`]); nothing is counted again here and the formula is not touched.
 //!
 //! - `GET /scores`: the caveat, a notice when the read was truncated, top 10 accounts all time
@@ -13,7 +12,7 @@
 //!
 //! Who is shown: subjects with at least `[gravity] min_events` scored events (the API's own
 //! listing rule), whose account is neither suspended nor revoked. Paused accounts and computers
-//! (stage M4f) stay listed. Names are nicknames; an email is never read. Every value from the
+//! (`blocks.rs`) stay listed. Names are nicknames; an email is never read. Every value from the
 //! ledger or an account goes through [`hostile`] (escaped, invisible characters as codes), and
 //! every link is built from a percent-encoded subject id or query value, then escaped.
 //!
@@ -1270,9 +1269,9 @@ pub async fn subject_json(
 
 // ── GET /v1/gravity/events?account= ──────────────────────────────────
 
-/// Whether `GET /v1/gravity/events?account=` answers `viewer` about another account (stage
-/// M4g): what the profile page would show this viewer ([`Board::visible_to`]), from the pages'
-/// shared computation (at most one per [`CACHE_TTL`], so a request does not score the whole
+/// Whether `GET /v1/gravity/events?account=` answers `viewer` about another account:
+/// what the profile page would show this viewer ([`Board::visible_to`]), from the pages' shared
+/// computation (at most one per [`CACHE_TTL`], so a request does not score the whole
 /// window) with the account and runner states read now in the request's transaction. False:
 /// the same answer as an unknown account.
 pub async fn account_visible(

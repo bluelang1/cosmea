@@ -58,7 +58,7 @@ pub fn usd_to_micros(what: &str, usd: f64) -> Result<i64, String> {
         return Err(format!("{what} must be 0-{MAX_USD} dollars"));
     }
     // Whole micro-dollars only: the value must come back exactly from the stored integer
-    // (the task budget's rule, notes-m3f).
+    // (the task budget's rule).
     let micros = (usd * 1e6).round() as i64;
     if micros as f64 / 1e6 != usd {
         return Err(format!("{what} must be whole micro-dollars"));
@@ -73,7 +73,7 @@ pub fn micros_to_usd(m: i64) -> f64 {
 
 impl Prices {
     /// The model's own entry, else the entry it extends with `-` and exactly 8 digits (a dated
-    /// release: `x-1-20260101` takes `x-1`), the runner's rule (notes-m2e). Nothing else.
+    /// release: `x-1-20260101` takes `x-1`), the runner's rule. Nothing else.
     pub fn lookup(&self, model: &str) -> Option<&Price> {
         if let Some(p) = self.models.get(model) {
             return Some(p);
@@ -130,8 +130,8 @@ impl Prices {
                 _ => None,
             };
         }
-        // Review fix: the per-model list never lowers the cost of the token columns (and the
-        // other way round); one known side is a floor when the other is unknown.
+        // The per-model list never lowers the cost of the token columns (and the other way
+        // round); one known side is a floor when the other is unknown.
         match (columns, sum) {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
@@ -184,7 +184,7 @@ pub async fn add_usage(
     Ok(())
 }
 
-/// Stage M4b review fix: what one foreign attempt may have added to its issuer's ledger, from
+/// What one foreign attempt may have added to its issuer's ledger, from
 /// its reported totals: tokens at most the task's `maxTokens` (else `cap_tokens`, the server's
 /// `foreign_attempt_ledger_max_tokens`); the cost at most the task's `maxCostUsd`, and, when the
 /// tokens were capped, the cost of the capped tokens at the attempt's own price (the cost
@@ -314,7 +314,7 @@ pub async fn today(db: &Db, c: &mut PgConnection, kind: &str, subject: Uuid) -> 
     Ok(serde_json::json!({ "tokens": t, "costUsd": micros_to_usd(m) }))
 }
 
-/// `(kind, subject)`'s counted failures as `{counted, foreign}` (stage M4b, read-only).
+/// `(kind, subject)`'s counted failures as `{counted, foreign}` (read-only).
 pub async fn failures(db: &Db, c: &mut PgConnection, kind: &str, subject: Uuid) -> R<Value> {
     let row: Option<(i64, i64)> = sqlx::query_as(&db.s(
         "SELECT counted, foreign_counted FROM @@.failure_counts WHERE kind = $1 AND subject = $2",

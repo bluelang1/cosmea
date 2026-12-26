@@ -1,7 +1,5 @@
-//! Stage M3c: the supervision lease of a task and the decider's force-release, inside the
-//! request's one transaction (`board::once`). Rules (who may take, the holder-only decisions,
-//! the orphan fallback, what counts as lead activity): stage M3c design notes (not in this
-//! repository).
+//! The supervision lease of a task and the decider's force-release, inside the request's one
+//! transaction (`board::once`).
 //!
 //! - **Supervise** (`take | renew | release`): only an account the task's decider rule makes
 //!   eligible to decide it takes the lease (never the account that did the work), and only
@@ -12,7 +10,7 @@
 //!   with `force_released` through the store's own `release`, as the holder
 //!   ([`board::release_as_holder`]), and the task is open again. It never counts as a failure.
 //!
-//! Lock order as everywhere (M3a): the team row first, then the task row (the store's write),
+//! Lock order as everywhere: the team row first, then the task row (the store's write),
 //! then Barycenter's rows (attempt, meta), then the account row (lead activity).
 
 use board_store::model::MAX_REASON_CHARS;

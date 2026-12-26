@@ -151,7 +151,7 @@ ul.providers a {
   text-align: center;
 }
 
-/* Step M4l: text from another account's work (paths, findings, check output). Monospace,
+/* Text from another account's work (paths, findings, check output). Monospace,
    dashed, long tokens wrap; control and bidirectional characters are shown as codes. */
 .hostile { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
 code.hostile { padding: 0 4px; border: 1px dashed var(--muted); border-radius: 4px; background: var(--bg); }
@@ -162,10 +162,10 @@ ul.marks > li { margin-bottom: 8px; }
 label.check { display: flex; gap: 8px; align-items: flex-start; }
 .decide { display: grid; gap: 16px; margin-top: 12px; }
 
-/* Stage M4g: the score dashboard's tables. */
+/* The score dashboard's tables. */
 table.scores { border-collapse: collapse; width: 100%; margin: 8px 0 16px; }
 table.scores th, table.scores td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--muted); vertical-align: top; }
 table.scores td.num, table.scores th.num { text-align: right; font-variant-numeric: tabular-nums; }
 
-/* Stage M3g: the exact action an approval request asks for (untrusted text, shown as is). */
+/* The exact action an approval request asks for (untrusted text, shown as is). */
 pre.action { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0.5rem 0.75rem; border: 1px solid var(--danger); border-radius: 4px; }

@@ -318,7 +318,7 @@ struct FileConfig {
     checks: Option<ChecksFile>,
 }
 
-/// `[checks]` (step S-R1): how long a check waits, and the open checks one issuer account may have.
+/// `[checks]`: how long a check waits, and the open checks one issuer account may have.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChecksFile {
@@ -329,15 +329,15 @@ struct ChecksFile {
     pair_daily_max: Option<u32>,
 }
 
-/// `[accounts]` (stage M4j S-W2): `public_mail_domains`, mail domains added to the built-in
-/// list of [`crate::company::PUBLIC_MAIL_DOMAINS`] (never replacing it).
+/// `[accounts]`: `public_mail_domains`, mail domains added to the built-in list of
+/// [`crate::company::PUBLIC_MAIL_DOMAINS`] (never replacing it).
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AccountsFile {
     public_mail_domains: Option<Vec<String>>,
 }
 
-/// `[pause]` (stage M4f): the automatic pause of foreign claiming.
+/// `[pause]`: the automatic pause of foreign claiming.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PauseFile {
@@ -345,7 +345,7 @@ struct PauseFile {
     pause_secs: Option<u64>,
 }
 
-/// `[priority]` (stage M4f): the score-based rules (off unless `enabled = true`).
+/// `[priority]`: the score-based rules (off unless `enabled = true`).
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PriorityFile {
@@ -356,7 +356,7 @@ struct PriorityFile {
     cache_secs: Option<u64>,
 }
 
-/// `[gravity]` (stage M4e): score weights, decay, the pair window, probation and listing.
+/// `[gravity]`: score weights, decay, the pair window, probation and listing.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GravityFile {
@@ -373,8 +373,7 @@ struct GravityFile {
     max_events: Option<i64>,
 }
 
-/// `[artifacts]` (stage M4c): the artifact store's folder and limits. Without `dir` the feature
-/// is off.
+/// `[artifacts]`: the artifact store's folder and limits. Without `dir` the feature is off.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ArtifactsFile {
@@ -392,7 +391,7 @@ struct ArtifactsFile {
     init_if_empty: Option<bool>,
 }
 
-/// `[prices."<model>"]` (stage M4b): dollars per million tokens of each kind, all four required.
+/// `[prices."<model>"]`: dollars per million tokens of each kind, all four required.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PriceFile {
@@ -722,7 +721,7 @@ pub struct Config {
     pub max_lifetime: Duration,
     pub request_timeout: Duration,
     pub body_limit: usize,
-    /// Stage M5b: `cosmea` clients below this version are refused (None: nobody is).
+    /// `cosmea` clients below this version are refused (None: nobody is).
     pub min_client_version: Option<ClientVersion>,
     pub shutdown_grace: Duration,
     pub log: String,
@@ -776,35 +775,35 @@ pub struct Config {
     /// this is ended (`runner_gone`) and its task released by the sweeper. Loading refuses
     /// less than [`defaults::RESCUE_AFTER_MIN_SECS`]; only code (tests) can set less here.
     pub rescue_after_secs: u64,
-    /// Length of a supervision lease (stage M3c): a take or a renew holds the task's review for
-    /// this long (60-86400).
+    /// Length of a supervision lease: a take or a renew holds the task's review for this long
+    /// (60-86400).
     pub supervise_lease_secs: u64,
     /// Longest one account holds a task's supervision from its take, renewals included
-    /// (stage M3c; default 4 × `supervise_lease_secs`); afterwards it cannot renew, and cannot
-    /// take the same task again for one lease length while others may.
+    /// (default 4 × `supervise_lease_secs`); afterwards it cannot renew, and cannot take the
+    /// same task again for one lease length while others may.
     pub supervise_hold_max_secs: u64,
     /// A task decided by its issuer falls back to any lead once the issuer has shown no lead
-    /// activity for this long (stage M3c). Loading refuses less than
-    /// [`defaults::ORPHAN_AFTER_MIN_SECS`]; only code (tests) can set less here.
+    /// activity for this long. Loading refuses less than [`defaults::ORPHAN_AFTER_MIN_SECS`];
+    /// only code (tests) can set less here.
     pub orphan_after_secs: u64,
-    /// Longest another account's runner holds one attempt of a task, from its claim (stage
-    /// M4a); the sweeper then ends it as `hold_limit`. Loading accepts
+    /// Longest another account's runner holds one attempt of a task, from its claim; the
+    /// sweeper then ends it as `hold_limit`. Loading accepts
     /// [`defaults::FOREIGN_HOLD_MAX_MIN_SECS`] and more; only code (tests) can set less here.
     pub foreign_hold_max_secs: u64,
     /// After the hold limit ended an account's attempt on a task, that account's runners may
-    /// not take the task again for this long (stage M4a review fix; the issuer's own runners
-    /// are never affected). 0-2592000.
+    /// not take the task again for this long (the issuer's own runners are never affected).
+    /// 0-2592000.
     pub foreign_hold_cooldown_secs: u64,
-    /// Stage M4b: an issuer account's daily token limit across all its tasks (UTC day; None: no
-    /// limit). An admin's per-account override replaces it.
+    /// An issuer account's daily token limit across all its tasks (UTC day; None: no limit).
+    /// An admin's per-account override replaces it.
     pub issuer_daily_max_tokens: Option<i64>,
-    /// Stage M4b: the same for the server-computed cost, in micro-dollars (None: no limit).
+    /// The same for the server-computed cost, in micro-dollars (None: no limit).
     pub issuer_daily_max_cost_micros: Option<i64>,
-    /// Stage M4b: the most one foreign attempt on a task without a token budget adds to the
-    /// issuer's daily ledger (a foreign runner's over-report must not use up the issuer's
-    /// day). 1 or more; default 2,000,000.
+    /// The most one foreign attempt on a task without a token budget adds to the issuer's
+    /// daily ledger (a foreign runner's over-report must not use up the issuer's day). 1 or
+    /// more; default 2,000,000.
     pub foreign_attempt_ledger_max_tokens: i64,
-    /// Stage M4b: the operator's dated price table (file only; empty by default).
+    /// The operator's dated price table (file only; empty by default).
     pub prices: crate::budget::Prices,
     /// Days a change row is kept.
     pub change_retention_days: u64,
@@ -822,18 +821,18 @@ pub struct Config {
     pub session_rate_per_minute: u32,
     pub github: Option<GithubConfig>,
     pub oidc: Vec<OidcConfig>,
-    /// Stage M4c: the artifact store (`[artifacts]`); None: off (no `dir`).
+    /// The artifact store (`[artifacts]`); None: off (no `dir`).
     pub artifacts: Option<crate::artifacts::ArtifactsConfig>,
-    /// Stage M4e: gravity score settings (`[gravity]`; defaults without it).
+    /// Gravity score settings (`[gravity]`; defaults without it).
     pub gravity: crate::gravity::GravityConfig,
-    /// Stage M4f: the automatic pause (`[pause]`; defaults without it).
+    /// The automatic pause (`[pause]`; defaults without it).
     pub pause: crate::blocks::PauseConfig,
-    /// Stage M4f: the score-based priority rules (`[priority]`; off without it).
+    /// The score-based priority rules (`[priority]`; off without it).
     pub priority: crate::blocks::PriorityConfig,
-    /// Step S-R1: the check round trip (`[checks]`; defaults without it).
+    /// The check round trip (`[checks]`; defaults without it).
     pub checks: crate::checks::ChecksConfig,
-    /// Stage M4j (S-W2): the operator's additions to the public mail domains
-    /// (`[accounts] public_mail_domains`; normalised, sorted, unique).
+    /// The operator's additions to the public mail domains (`[accounts] public_mail_domains`;
+    /// normalised, sorted, unique).
     pub public_mail_domains: Vec<String>,
     /// Where each setting came from, by TOML key.
     pub sources: Vec<(&'static str, Source)>,
@@ -881,15 +880,15 @@ pub mod defaults {
     /// The least `orphan_after_secs` the configuration accepts (tests set the field directly).
     pub const ORPHAN_AFTER_MIN_SECS: u64 = 3600;
     pub const ORPHAN_AFTER_MAX_SECS: u64 = 30 * 24 * 3600;
-    /// Stage M4a: 2 h (the design's `maxLifetime`).
+    /// 2 h.
     pub const FOREIGN_HOLD_MAX_SECS: u64 = 2 * 3600;
     /// The least `foreign_hold_max_secs` the configuration accepts (tests set the field
     /// directly).
     pub const FOREIGN_HOLD_MAX_MIN_SECS: u64 = 300;
     pub const FOREIGN_HOLD_MAX_MAX_SECS: u64 = 7 * 24 * 3600;
     pub const FOREIGN_HOLD_COOLDOWN_SECS: u64 = 24 * 3600;
-    /// Stage M4b: what one foreign attempt adds to the issuer's daily ledger at most (tokens),
-    /// on a task without a token budget.
+    /// What one foreign attempt adds to the issuer's daily ledger at most (tokens), on a task
+    /// without a token budget.
     pub const FOREIGN_ATTEMPT_LEDGER_MAX_TOKENS: i64 = 2_000_000;
     pub const FOREIGN_HOLD_COOLDOWN_MAX_SECS: u64 = 30 * 24 * 3600;
     pub const CHANGE_RETENTION_DAYS: u64 = 7;
@@ -1451,7 +1450,7 @@ impl Config {
         if lock_timeout_secs == 0 {
             return Err("lock_timeout_secs must be at least 1".into());
         }
-        // Stage M3e: a lock wait must end as `lock_timeout` (busy, or `in_progress` for an
+        // A lock wait must end as `lock_timeout` (busy, or `in_progress` for an
         // Idempotency-Key) before the statement timeout ends it as an internal error.
         if Duration::from_secs(lock_timeout_secs) >= statement_timeout {
             return Err(format!(
@@ -1688,7 +1687,7 @@ impl Config {
             .unwrap_or(Source::Default)
     }
 
-    /// Stage M4b: a cost limit is set while the price table is empty, so every cost is unknown
+    /// A cost limit is set while the price table is empty, so every cost is unknown
     /// and the limit can never be reached (logged at startup).
     pub fn price_warning(&self) -> Option<String> {
         (self.issuer_daily_max_cost_micros.is_some() && self.prices.models.is_empty()).then(|| {
@@ -2244,7 +2243,7 @@ async fn read_sources() -> Result<Sources, String> {
     Ok((env, text, file_name))
 }
 
-/// Stage M4b: the `[prices]` table and its `prices_as_of` date (required with any price).
+/// The `[prices]` table and its `prices_as_of` date (required with any price).
 fn price_table(
     as_of: Option<&str>,
     table: Option<&std::collections::BTreeMap<String, PriceFile>>,
@@ -2389,7 +2388,7 @@ fn parse_log_format(raw: &str) -> Result<LogFormat, String> {
     }
 }
 
-/// `[gravity]` (stage M4e): every key optional; each one in its range.
+/// `[gravity]`: every key optional; each one in its range.
 fn gravity_config(f: Option<&GravityFile>) -> Result<crate::gravity::GravityConfig, String> {
     use crate::gravity::defaults as d;
     let empty = GravityFile::default();
@@ -2452,7 +2451,7 @@ fn gravity_config(f: Option<&GravityFile>) -> Result<crate::gravity::GravityConf
 /// Most domains `[accounts] public_mail_domains` may add.
 pub const PUBLIC_MAIL_DOMAINS_MAX: usize = 1000;
 
-/// `[accounts] public_mail_domains` (stage M4j S-W2): each one a plain mail domain
+/// `[accounts] public_mail_domains`: each one a plain mail domain
 /// ([`crate::membership::normalize_domain`]: lower case, ASCII, `xn--` for international ones).
 fn public_mail_domains(f: Option<&AccountsFile>) -> Result<Vec<String>, String> {
     let list = f.and_then(|f| f.public_mail_domains.as_ref());
@@ -2476,7 +2475,7 @@ fn public_mail_domains(f: Option<&AccountsFile>) -> Result<Vec<String>, String> 
     Ok(out)
 }
 
-/// `[pause]` (stage M4f): every key optional; each one in its range.
+/// `[pause]`: every key optional; each one in its range.
 fn pause_config(f: Option<&PauseFile>) -> Result<crate::blocks::PauseConfig, String> {
     use crate::blocks::pause_defaults as d;
     let failures = f.and_then(|f| f.failures).unwrap_or(d::FAILURES);
@@ -2493,7 +2492,7 @@ fn pause_config(f: Option<&PauseFile>) -> Result<crate::blocks::PauseConfig, Str
     })
 }
 
-/// `[checks]` (step S-R1): every key optional; each one in its range.
+/// `[checks]`: every key optional; each one in its range.
 fn checks_config(f: Option<&ChecksFile>) -> Result<crate::checks::ChecksConfig, String> {
     use crate::checks::defaults as d;
     let empty = ChecksFile::default();
@@ -2527,7 +2526,7 @@ fn checks_config(f: Option<&ChecksFile>) -> Result<crate::checks::ChecksConfig, 
     })
 }
 
-/// `[priority]` (stage M4f): every key optional; each one in its range; off by default.
+/// `[priority]`: every key optional; each one in its range; off by default.
 fn priority_config(f: Option<&PriorityFile>) -> Result<crate::blocks::PriorityConfig, String> {
     use crate::blocks::priority_defaults as d;
     let empty = PriorityFile::default();
@@ -2557,7 +2556,7 @@ fn priority_config(f: Option<&PriorityFile>) -> Result<crate::blocks::PriorityCo
     })
 }
 
-/// `[artifacts]` (stage M4c): None without `dir`; every other key needs `dir`.
+/// `[artifacts]`: None without `dir`; every other key needs `dir`.
 fn artifacts_config(
     f: Option<&ArtifactsFile>,
 ) -> Result<Option<crate::artifacts::ArtifactsConfig>, String> {

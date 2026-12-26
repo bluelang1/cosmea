@@ -1,10 +1,9 @@
-//! Stage M4f: personal block lists (both directions), the automatic pause of foreign claiming,
-//! and the score-based priority rules (`min_gravity`, probation, the priority window).
+//! Personal block lists (both directions), the automatic pause of foreign claiming, and the
+//! score-based priority rules (`min_gravity`, probation, the priority window).
 //!
 //! Every rule here applies to **foreign matching only**: a runner taking a task whose issuer
 //! account is not its own account. A task with no issuer account is foreign to nobody and is
 //! untouched, and an account's own tasks on its own runners are never refused by these rules.
-//! Decisions: stage M4f design notes (not in this repository).
 //!
 //! - **Blocks** (`account_blocks`, schema v21): account A blocks account B as `issuer` ("my
 //!   tasks never go to B's runners") or as `executor` ("my runners never take B's tasks"). A
@@ -406,8 +405,8 @@ pub async fn note_foreign_end(
     attempt: i64,
     reason: &str,
 ) -> Result<(), StoreError> {
-    // Review fix: only the executor's own doing feeds the streak (an issuer could otherwise
-    // pause whole accounts with trap tasks: a tiny budget, a missing base ref).
+    // Only the executor's own doing feeds the streak (an issuer could otherwise pause whole
+    // accounts with trap tasks: a tiny budget, a missing base ref).
     if !feeds_streak(reason) {
         return Ok(());
     }
@@ -603,8 +602,7 @@ pub mod priority_defaults {
 }
 
 /// `[priority]`: the score-based rules, applied to foreign claims only and **off unless
-/// `enabled = true`** (the scores can still be farmed: stage M4e design notes, not in this
-/// repository, "Before scores are shown publicly or steer anything").
+/// `enabled = true`** (the scores can still be farmed).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PriorityConfig {
     pub enabled: bool,
@@ -821,7 +819,7 @@ pub async fn priority_refusal(
     Ok(None)
 }
 
-/// Stage M4f (review fix): lowering or clearing a task's `minGravity` widens who may run it,
+/// Lowering or clearing a task's `minGravity` widens who may run it,
 /// like scope and capability ([`crate::board_meta::trust_edit_gate`]): only the issuer account
 /// does it; anyone else allowed to edit may only raise or keep it (403 otherwise).
 pub async fn min_gravity_edit_gate(

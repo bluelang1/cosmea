@@ -1,5 +1,5 @@
-//! Stage M1e against a real PostgreSQL: task type and decider (decision rights), attempts
-//! with the lease epoch, lifecycle times, the gravity ledger, board text rules and origin.
+//! Task type and decider (decision rights), attempts with the lease epoch, lifecycle times,
+//! the gravity ledger, board text rules and origin, against a real PostgreSQL.
 //! Skipped without `BBARIT_TEST_PG_URL` (a failure with `BBARIT_TEST_PG_REQUIRED=1`).
 
 mod support;
@@ -155,7 +155,7 @@ async fn four(t: &T) -> Four {
     }
 }
 
-/// Every row of the rights table in notes-m1e.md.
+/// Every row of the decider's rights table.
 #[tokio::test]
 async fn the_decider_table_row_by_row() {
     let Some(url) = pg_url() else { return };
@@ -172,8 +172,8 @@ async fn the_decider_table_row_by_row() {
         b
     };
 
-    // approve, decider issuer (the default): another member is refused (M1d allowed it),
-    // the worker is refused, the issuer approves.
+    // approve, decider issuer (the default): another member is refused, the worker is
+    // refused, the issuer approves.
     let n1 = add(app, ta, tm, review(json!({}))).await;
     assert_eq!(show(app, ta, tm, n1).await["decider"], "issuer");
     work(app, tb, tm, n1).await;
@@ -234,9 +234,9 @@ async fn the_decider_table_row_by_row() {
     let r = op(app, td, tm, n4, "edit", json!({ "title": "renamed" })).await;
     assert_eq!(r.status, 200, "{}", r.body);
 
-    // retry within the limit: any member (M1d); past the limit: the decider only. Since M3b
-    // the limit is reached by failed attempts (maxAttempts 2: the second failure discards the
-    // task, and a discarded task is retried by its decider only).
+    // retry within the limit: any member; past the limit: the decider only. The limit is
+    // reached by failed attempts (maxAttempts 2: the second failure discards the task, and a
+    // discarded task is retried by its decider only).
     let n5 = add(app, ta, tm, json!({ "title": "flaky", "maxAttempts": 2 })).await;
     let e = claim(app, tb, tm, n5).await;
     let fail = json!({ "error": "boom", "leaseEpoch": e });
@@ -249,7 +249,7 @@ async fn the_decider_table_row_by_row() {
     assert_eq!(op(app, tb, tm, n5, "retry", json!({})).await.status, 403);
     assert_eq!(op(app, ta, tm, n5, "retry", json!({})).await.status, 200);
 
-    // cancel: the creator may (M1d); someone else's task only by its decider, not its worker.
+    // cancel: the creator may; someone else's task only by its decider, not its worker.
     let n6 = add(app, ta, tm, json!({ "title": "spare" })).await;
     assert_eq!(op(app, tc, tm, n6, "cancel", json!({})).await.status, 403);
     assert_eq!(op(app, ta, tm, n6, "cancel", json!({})).await.status, 200);
@@ -1011,8 +1011,8 @@ async fn attempts_outcomes_usage_and_times() {
         let r = report(n, body.clone()).await;
         assert_eq!(r.status.as_u16(), code, "{body}: {}", r.body);
     }
-    // Another account cannot report on bob's attempt, even with the right epoch (stage M3a:
-    // only the runner holding the attempt reports, 409 lease_lost).
+    // Another account cannot report on bob's attempt, even with the right epoch (only the
+    // runner holding the attempt reports, 409 lease_lost).
     let r = call(
         app,
         tc,
@@ -1321,7 +1321,7 @@ async fn gravity_events_are_a_server_written_ledger() {
     }
 
     // Reads: newest first, paged; and the caller's own. bob is below `min_events`, so only bob
-    // reads his by account (stage M4g); another member gets the 404 of an unknown account.
+    // reads his by account; another member gets the 404 of an unknown account.
     let bob = f.bob.0.uid;
     let r = call(
         app,
@@ -1487,7 +1487,7 @@ async fn board_text_rules_and_origin() {
     assert_eq!(r.status, 201, "{}", r.body);
     let p = r.json();
     // Accepted by the server's rules; the store's own text cleaning then drops format
-    // characters (the ZWJ), which is the store's behaviour (store/ unchanged in M1e).
+    // characters (the ZWJ), which is the store's behaviour.
     let text = p["text"].as_str().unwrap();
     assert!(
         text.contains("\u{1F468}") && text.contains("\u{2764}\u{FE0F}"),
@@ -1782,7 +1782,7 @@ async fn a_version_5_database_with_tasks_upgrades_to_6() {
         barycenter::migrate::check(&db).await,
         barycenter::migrate::Check::Ready
     );
-    // Stage M4a: bob works on other accounts' tasks below; his runners opt in (test-only).
+    // bob works on other accounts' tasks below; his runners opt in (test-only).
     support::open_trust(&db).await;
 
     let app = app_for(&db, &cfg);
@@ -1830,7 +1830,7 @@ async fn a_version_5_database_with_tasks_upgrades_to_6() {
     let (_, ta) = runner(&db, &alice, "laptop").await;
     assert_eq!(task["decider"], "issuer");
     assert_eq!(show(&app, &tc, "old", 3).await["decider"], "any_lead");
-    // Stage M4a: an old task is `own`; its issuer (task 1) lets other accounts' runners take
+    // An old task is `own`; its issuer (task 1) lets other accounts' runners take
     // it. Task 3 has no issuer account: a token may not widen it, a person's session may.
     let body = json!({ "scope": "any", "capability": "read" });
     assert_eq!(
@@ -1949,8 +1949,8 @@ async fn the_tick_drops_stale_entries_and_stays_with_the_runner_that_holds_the_l
     assert!(lease_of(&t.db, tm, n2).await.unwrap() > before);
 
     // Another runner of bob's account cannot block or unblock #2 with its current epoch
-    // (stage M3a: worker writes are bound to the runner of the open attempt), so the lease
-    // never moves to it.
+    // (worker writes are bound to the runner of the open attempt), so the lease never moves
+    // to it.
     let (_, tb2) = runner(&t.db, bob, "spare").await;
     let r = op(
         app,

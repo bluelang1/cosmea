@@ -1,9 +1,8 @@
-//! Step S-R1 (M4l): the check round trip, inside the request's one transaction
-//! (`board::once`), and the sweeper's expiry and closing. Rules: step S-R1 design notes (not in
-//! this repository).
+//! The check round trip, inside the request's one transaction (`board::once`), and the
+//! sweeper's expiry and closing.
 //!
 //! - **Request** (`POST /v1/teams/{team}/tasks/{seq}/checks`, a runner with `leaseEpoch`): a
-//!   fenced worker write (M3a's `check_epoch`) on a `bundle` task, naming a stored checkpoint
+//!   fenced worker write (`check_epoch`) on a `bundle` task, naming a stored checkpoint
 //!   artifact of this very attempt. One open check per attempt, at most [`MAX_PER_ATTEMPT`]
 //!   per attempt, at most `[checks] issuer_open_max` open over all tasks of one issuer.
 //! - **Claim** (`…/checks/{id}/claim`): a runner of the task's issuer account, once.
@@ -280,7 +279,7 @@ pub(crate) async fn request(
         ));
     }
     let Some(issuer) = t.issuer else {
-        // Only a task with neither a meta row nor a known creator (none since stage M1e).
+        // Only an old task with neither a meta row nor a known creator.
         return Err(conflict(format!("#{n} has no issuer account")));
     };
     if issuer == who.account {

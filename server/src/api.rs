@@ -424,7 +424,7 @@ async fn admin_accounts(
     for (a, live) in &list {
         let mut v = account_json(a, a.uid == p.account.uid);
         v["liveRunners"] = json!(live);
-        // Stage M4b: the account's daily limits as an issuer, what its tasks used today (UTC,
+        // The account's daily limits as an issuer, what its tasks used today (UTC,
         // server cost), and its counted failures (read-only).
         v["dailyBudget"] = budget_json(&st.db, &mut c, a.uid).await?;
         accounts.push(v);
@@ -480,7 +480,7 @@ async fn admin_lift(
     ))
 }
 
-/// Stage M4b: `{limits: {maxTokens, maxCostUsd, override}, today: {tokens, costUsd}, failures:
+/// `{limits: {maxTokens, maxCostUsd, override}, today: {tokens, costUsd}, failures:
 /// {counted, foreign}}` of one account (an admin's view).
 async fn budget_json(db: &Db, c: &mut sqlx::PgConnection, uid: Uuid) -> Result<Value, ApiError> {
     let store = |e: board_store::StoreError| {
@@ -520,7 +520,7 @@ struct BudgetBody {
     use_default: bool,
 }
 
-/// Stage M4b: an admin sets one account's daily limits as an issuer (`dailyMaxTokens`,
+/// An admin sets one account's daily limits as an issuer (`dailyMaxTokens`,
 /// `dailyMaxCostUsd`; absent or null: no limit of that kind), replacing the server's defaults
 /// for it, or drops the override (`{"useDefault": true}`). Audited as `account.budget`.
 async fn admin_budget(
@@ -532,7 +532,7 @@ async fn admin_budget(
     p.require_admin()?;
     let uid = parse_uid(&uid)?;
     let raw = body(req)?;
-    // Review fix: an empty body is refused (it would silently remove both limits); a limit
+    // An empty body is refused (it would silently remove both limits); a limit
     // field (null included: no limit of that kind) or `useDefault: true` is required.
     let names_a_limit = raw
         .as_object()
