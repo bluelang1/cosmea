@@ -219,7 +219,7 @@ pub fn parse_ymd(s: &str) -> Option<Date> {
     let (m, rest) = digits(rest.trim_start(), 2)?;
     let rest = rest.strip_prefix('-')?;
     let (d, rest) = digits(rest.trim_start(), 2)?;
-    if !rest.is_empty() || !(-262_144..=262_143).contains(&y) {
+    if !rest.is_empty() || !(-262_143..=262_142).contains(&y) {
         return None;
     }
     Date::from_calendar_date(
@@ -506,6 +506,8 @@ mod tests {
             "20261201",
             "2026-012-01",
             "12026-12-01",
+            "+262143-01-01",
+            "-262144-01-01",
         ] {
             assert_eq!(parse_ymd(s), None, "{s:?}");
         }

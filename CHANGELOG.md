@@ -26,7 +26,8 @@ commands, settings, the API and the database schema may change between versions.
   meaning and clearer wording.
 - **Time crate.** The server uses the `time` crate instead of `chrono` (RUSTSEC-2026-0543).
   Stored and shown timestamps do not change, except that a leap second is shown as the next
-  second.
+  second. A time sent to the server with the Unicode minus sign (U+2212) in its offset is now
+  refused; write `-`.
 
 ### Security
 
