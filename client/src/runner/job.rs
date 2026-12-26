@@ -1,4 +1,4 @@
-//! One task run by one worker (stage M2b).
+//! One task run by one worker.
 //!
 //! claim (lease epoch) → read the task → a git worktree of the local repository on branch
 //! `agent/<team>-<n>-<short id>` under the runner's work directory → worker key, MCP
@@ -13,11 +13,11 @@
 //!   the runner stopping: the worker is killed and the task released with a short reason from
 //!   a closed set ([`Reason`]); details (git and worker stderr, paths) go to the local log only.
 //! - The runner pushes nothing; the worktree and branch stay for the reviewer.
-//! - Stage M2e: the worker's tokens are measured as it goes ([`AttemptMeter`]), priced from
+//! - The worker's tokens are measured as it goes ([`AttemptMeter`]), priced from
 //!   the runner's table, reported on every end after the start, and held to the task's
 //!   limits (crossing one stops the worker and releases with `budget exceeded`); a worker
 //!   silent for `worker_idle` or past the task deadline is stopped (`worker timed out`).
-//! - Stage M3h: the task is held on the runner-wide ticker from the claim until its release
+//! - The task is held on the runner-wide ticker from the claim until its release
 //!   or submit is answered; no tick confirmed for `self_stop` stops the worker and nothing
 //!   more is written ([`Outcome::SelfStopped`]). The task directory is made right after the
 //!   claim with two small 0600 files: `lease.json` (team, number, epoch, branch, the runner's
@@ -58,10 +58,10 @@ pub struct WorkSetup {
     pub worker_mcp: Vec<String>,
     pub lease_ms: i64,
     pub tick: Duration,
-    /// Stage M3h: a run stops its worker and writes nothing more when no tick confirmed its
+    /// A run stops its worker and writes nothing more when no tick confirmed its
     /// task for this long (below the server's rescue, [`super::lease::check_timing`]).
     pub self_stop: Duration,
-    /// Stage M3h: tampered worktrees kept for inspection: at most this many, this long.
+    /// Tampered worktrees kept for inspection: at most this many, this long.
     pub tampered_keep_max: usize,
     pub tampered_keep: Duration,
     pub turn_timeout: Duration,
@@ -72,7 +72,7 @@ pub struct WorkSetup {
     /// Directories the agent may never read or write besides the user's checkout (the
     /// credentials directory).
     pub deny_dirs: Vec<PathBuf>,
-    /// The agent program's pre-tool hook: this program and `worker-hook` (stage M2c).
+    /// The agent program's pre-tool hook: this program and `worker-hook`.
     pub hook: Vec<String>,
     /// The user's home (credential places under it are denied to workers).
     pub home: Option<PathBuf>,
@@ -88,15 +88,15 @@ pub struct WorkSetup {
     /// program that builds this structure itself can set it.
     #[doc(hidden)]
     pub allow_temp_work_dir: bool,
-    /// Stage M2d, the pool: between two slot openings while tasks wait; an idle slot above
+    /// The pool: between two slot openings while tasks wait; an idle slot above
     /// `pool_min` closes after `pool_idle`; a usage limit without a stated end lasts
     /// `limit_backoff`.
     pub grow_cooldown: Duration,
     pub pool_idle: Duration,
     pub limit_backoff: Duration,
-    /// Products besides `product` that have workers here (none in M2d; M2f adds Codex).
+    /// Products besides `product` that have workers here.
     pub more_products: Vec<Arc<dyn Product>>,
-    /// Stage M2e: the runner's limits per task, each product's own (by name), the price
+    /// The runner's limits per task, each product's own (by name), the price
     /// table, how long a worker may be silent, the optional deadline from the claim, and how
     /// long a stop waits for the running tasks to be released.
     pub budget: Budget,
@@ -109,41 +109,41 @@ pub struct WorkSetup {
     /// slow git would. No settings key, like `allow_temp_work_dir`.
     #[doc(hidden)]
     pub commit_hold: Option<Duration>,
-    /// Stage M3i: network git calls (time limit) and mirrors (size, days unused).
+    /// Network git calls (time limit) and mirrors (size, days unused).
     pub net: super::remote::NetLimits,
-    /// Stage M3l: how long a worker's question waits for its answer (`answer_wait_secs`,
+    /// How long a worker's question waits for its answer (`answer_wait_secs`,
     /// sent to the board as the question's timeout); how often a parked run reads its
     /// question when no change row woke it ([`super::answers::ANSWER_POLL`]); and how long
     /// past the wait it still lets the board expire the question before it gives up itself
     /// ([`super::answers::ANSWER_GRACE`]; tests set them shorter).
     pub answer_wait: Duration,
-    /// Stage M3l review: the most time one attempt may spend waiting for answers, all its
+    /// The most time one attempt may spend waiting for answers, all its
     /// questions together (`answer_wait_total_secs`).
     pub answer_wait_total: Duration,
     pub answer_poll: Duration,
     pub answer_grace: Duration,
-    /// Stage M3m: approval requests the runner posts per attempt (`approval_requests_max`).
+    /// Approval requests the runner posts per attempt (`approval_requests_max`).
     pub approval_requests_max: u32,
-    /// Stage M4l C-R3: how long a write-only job waits for one `run_checks` result
+    /// How long a write-only job waits for one `run_checks` result
     /// (`check_wait_secs`; tests set it shorter).
     pub check_wait: Duration,
-    /// Stage M4l C-R3: how long the server lets another account's attempt run after its
+    /// How long the server lets another account's attempt run after its
     /// claim (`foreign_hold_secs`) and the time kept free before that to submit
     /// (`check_submit_margin_secs`). No check wait runs past claim + hold − margin.
     pub foreign_hold: Duration,
     pub check_submit_margin: Duration,
-    /// Stage M4l C-R3: a check is refused once less than this is left before that deadline
+    /// A check is refused once less than this is left before that deadline
     /// ([`CHECK_MIN_LEFT`]; tests set it shorter).
     pub check_min_left: Duration,
-    /// Piece H (C-T1): `[accept.tools]`, the programs a write-only job's `check_files` runs.
+    /// `[accept.tools]`, the programs a write-only job's `check_files` runs.
     pub safe_tools: super::safe_tools::SafeTools,
 }
 
-/// Stage M4l C-R3: the least time left before the check deadline (claim + hold − margin) for
+/// The least time left before the check deadline (claim + hold − margin) for
 /// `run_checks` to request a check at all.
 pub const CHECK_MIN_LEFT: Duration = Duration::from_secs(300);
 
-/// Stage M4l C-R3: time left until an attempt's check deadline, `claimed_at + hold − margin`
+/// Time left until an attempt's check deadline, `claimed_at + hold − margin`
 /// (zero once it has passed, or when the margin is not smaller than the hold).
 pub fn check_time_left(
     claimed_at: tokio::time::Instant,
@@ -175,24 +175,24 @@ pub enum Reason {
     RepositoryUsesFilters,
     UsageLimited,
     RunnerFailed,
-    /// Stage M2e: a limit on tokens or cost was crossed (the worker was stopped).
+    /// A limit on tokens or cost was crossed (the worker was stopped).
     BudgetExceeded,
-    /// Stage M2e: a cost budget is set but a model the worker uses has no price.
+    /// A cost budget is set but a model the worker uses has no price.
     NoPrice,
-    /// Stage M3h: a new runner hands back what the one before it still held.
+    /// A new runner hands back what the one before it still held.
     RunnerRestarted,
-    /// Stage M3i: the remote has no such base ref (the task's own value; the server records
-    /// this text as `released`, see notes-m3i.md).
+    /// The remote has no such base ref (the task's own value; the server records
+    /// this text as `released`).
     BaseRefMissing,
-    /// Stage M3i: the push of the runner's commit was refused or failed (the branch is kept
+    /// The push of the runner's commit was refused or failed (the branch is kept
     /// on this computer).
     PushFailed,
-    /// Stage M3i review: git configuration on this computer would send the fetch or push of
+    /// Git configuration on this computer would send the fetch or push of
     /// the allowlisted remote elsewhere (`insteadOf`, `remote.<url>.*`).
     RemoteRewritten,
     /// The base tree is over `checkout_max_mb`, has submodules or a link leaving the tree.
     CheckoutRefused,
-    /// The work holds something that looks like a secret: not pushed (stage M3i review).
+    /// The work holds something that looks like a secret: not pushed.
     PushWithheld,
     /// Another task held the remote's mirror longer than `mirror_wait_secs`.
     MirrorBusy,
@@ -241,8 +241,8 @@ pub enum Retry {
     /// The repository cannot hold agent branches until a person fixes it (a branch named
     /// `agent`): no task of it is taken again until the runner restarts.
     BlockRepository(PathBuf),
-    /// Stage M4k C-W4: this task is not taken again by this runner until it restarts (a
-    /// write-only worker changed nothing: taking it again would loop; stage M4l C-R3: the
+    /// This task is not taken again by this runner until it restarts (a
+    /// write-only worker changed nothing: taking it again would loop; or the
     /// claim was refused `review_required`).
     BlockTask,
 }
@@ -256,7 +256,7 @@ pub enum Outcome {
     NotClaimed(String),
     /// Something failed after the claim and the release failed too.
     Failed(String),
-    /// Stage M3h: no tick confirmed the task for `self_stop`: the worker was stopped and
+    /// No tick confirmed the task for `self_stop`: the worker was stopped and
     /// nothing more was written (the server's rescue or the lease's end frees the task).
     SelfStopped,
 }
@@ -271,7 +271,7 @@ pub struct JobCtx {
     pub status: SharedStatus,
     pub grants: Grants,
     pub setup: WorkSetup,
-    /// The runner's lease ticker (stage M2d: one for every running task).
+    /// The runner's lease ticker (one for every running task).
     pub leases: Leases,
     /// The pool slot this run uses: its entry in the status' `workers`.
     pub slot: u32,
@@ -282,9 +282,9 @@ pub struct JobCtx {
     pub limits: UsageLimits,
     /// The lease epoch once claimed (the runner releases the task if the run itself fails).
     pub claimed: Arc<std::sync::OnceLock<i64>>,
-    /// Stage M3h: who the task directories belong to (server, account, runner).
+    /// Who the task directories belong to (server, account, runner).
     pub owner: super::local::Owner,
-    /// Stage M3l: where the runner's change handler wakes a run parked on a question.
+    /// Where the runner's change handler wakes a run parked on a question.
     pub wakes: super::answers::Wakes,
 }
 
@@ -306,18 +306,18 @@ fn lease_lost(r: &Reply) -> bool {
 enum Stop {
     Release(Reason, String),
     /// Also one more sentence on the release note, made by the runner from its own numbers
-    /// (never agent text or a path; stage M2e).
+    /// (never agent text or a path).
     Noted(Reason, String, String),
     LeaseLost,
-    /// No confirmed tick for `self_stop`: nothing more is written (stage M3h).
+    /// No confirmed tick for `self_stop`: nothing more is written.
     SelfStopped,
-    /// Stage M4k C-W4: a write-only worker changed nothing and the no-changes submit (stage
-    /// M4l C-R3 part A) was refused. Released as [`Reason::SubmitRefused`] (never counted,
+    /// A write-only worker changed nothing and the no-changes submit was
+    /// refused. Released as [`Reason::SubmitRefused`] (never counted,
     /// never feeds the pause streak) and not taken again by this runner ([`Retry::BlockTask`]).
     NoChanges(String),
 }
 
-/// What a run measured (stage M2e): finished turns, the turn under way (from the stream's
+/// What a run measured: finished turns, the turn under way (from the stream's
 /// messages, so a killed worker still has numbers), and the program's running total as a
 /// floor. Every part only grows.
 #[derive(Debug, Default)]
@@ -332,7 +332,7 @@ pub struct AttemptMeter {
     pub budget: Budget,
     /// The runner's price table for this run (a priced alias adds the name it stands for).
     pub prices: Prices,
-    /// Stage M4i phase 2: a container worker's egress proxy (its own count of the tokens).
+    /// A container worker's egress proxy (its own count of the tokens).
     pub egress: Option<super::egress::EgressProxy>,
 }
 
@@ -384,7 +384,7 @@ pub const WAKE_GRACE: Duration = Duration::from_secs(60);
 /// How often the wall clock is compared with the deadline.
 pub const WALL_CHECK: Duration = Duration::from_secs(10);
 
-/// The turn's deadline given both clocks (stage M2e). Tokio's clock (like the system's
+/// The turn's deadline given both clocks. Tokio's clock (like the system's
 /// monotonic one on macOS) stands still while the computer sleeps, so a deadline measured on it
 /// alone moves later by every sleep. When the wall clock says the deadline passed, the worker
 /// gets one [`WAKE_GRACE`] from that moment (set once in `grace`), not a kill the moment the
@@ -620,13 +620,13 @@ pub const GIT_HARDENING: [&str; 10] = [
 /// How long one git call of the runner may take outside the commit step.
 pub const GIT_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// Test seam (stage M3k): while set to `Some`, every directory the runner starts git in
+/// Test seam: while set to `Some`, every directory the runner starts git in
 /// ([`git_command`]) is noted here (tests check that a `none` task runs no git). Unset (the
 /// default) it notes nothing.
 #[doc(hidden)]
 pub static GIT_SPY: std::sync::Mutex<Option<Vec<PathBuf>>> = std::sync::Mutex::new(None);
 
-/// Test seam (stage M4k C-W4): while set to `Some`, the whole argument list of every git call
+/// Test seam: while set to `Some`, the whole argument list of every git call
 /// run through [`run_git_watched`] is noted, and whether it ran without the system and user
 /// configuration (tests check a write-only job's flags and that no network transport ran).
 #[doc(hidden)]
@@ -640,7 +640,7 @@ thread_local! {
     static ISOLATED_GIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Stage M4k C-W4 review item 6: the task folders of the write-only jobs running now (a git
+/// The task folders of the write-only jobs running now (a git
 /// call inside one without [`IsolatedGit`] trips a debug assertion in [`git_command`]).
 static BUNDLE_FOLDERS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
@@ -651,7 +651,7 @@ fn in_bundle_folder(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// A write-only job's task folder, registered for the run's length (stage M4l C-W5: also the
+/// A write-only job's task folder, registered for the run's length (also the
 /// relay's temporary check and base repositories).
 pub(crate) struct BundleFolder(PathBuf);
 
@@ -674,7 +674,7 @@ impl Drop for BundleFolder {
     }
 }
 
-/// Stage M4k C-W4: while this guard lives, every git call [`git_command`] makes on this thread
+/// While this guard lives, every git call [`git_command`] makes on this thread
 /// also gets `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null` (a write-only job never
 /// reads the user's git configuration). Own jobs never set it.
 pub struct IsolatedGit(bool);
@@ -708,7 +708,7 @@ pub fn git_command(dir: &Path) -> std::process::Command {
             cmd.env_remove(k);
         }
     }
-    // Stage M4k C-W4: a write-only job's git calls read no system or user configuration.
+    // A write-only job's git calls read no system or user configuration.
     if ISOLATED_GIT.with(|i| i.get()) {
         // The neutral identity and a UTC date (`+0000`): nothing of this computer (name,
         // e-mail, time zone) reaches another account's commit metadata.
@@ -727,7 +727,7 @@ pub fn git_command(dir: &Path) -> std::process::Command {
             .env("GIT_COMMITTER_DATE", &date)
             .env("TZ", "UTC");
     } else {
-        // Stage M4k C-W4 review item 6: a git call inside a write-only job's task folder
+        // A git call inside a write-only job's task folder
         // without the isolation is a bug; fail loudly in tests.
         debug_assert!(
             !in_bundle_folder(dir),
@@ -775,7 +775,7 @@ pub fn run_git(
 }
 
 /// [`run_git`], also ending the group (as [`GitError::TimedOut`]) as soon as `over` says so;
-/// it is asked every 200 ms (stage M3i: a fetch's incoming size).
+/// it is asked every 200 ms (a fetch's incoming size).
 pub fn run_git_watched(
     mut cmd: std::process::Command,
     input: Option<&[u8]>,
@@ -1273,7 +1273,7 @@ pub fn check_work_dir(work: &Path, credentials: &Path) -> Result<(), String> {
 
 /// Temporary directories a work directory may not be under: the sandbox lets a worker write
 /// to its temporary area, so sibling worktrees and the runner's files there would be writable
-/// (measured: the Claude Code sandbox spike research notes, not in this repository).
+/// (measured with the Claude Code sandbox).
 pub const TEMP_DIRS: [&str; 7] = [
     "/tmp",
     "/private/tmp",
@@ -1305,7 +1305,7 @@ pub fn check_placement(work: &Path, env: impl Fn(&str) -> Option<String>) -> Res
 }
 
 /// The other task directories under the work directory (each run's own is left out), and
-/// everything beside the work directory in its parent (stage M3h: the other runners' folders
+/// everything beside the work directory in its parent (the other runners' folders
 /// of the configured work directory).
 pub fn other_tasks(work_dir: &Path, own: &Path) -> Vec<PathBuf> {
     let list = |d: &Path| -> Vec<PathBuf> {
@@ -1376,7 +1376,7 @@ pub fn reap_leftovers(work_dir: &Path, log: &Log) {
     }
 }
 
-/// Stage M4l C-R5: remove a `none` or write-only task's directory once no blocking git step of
+/// Remove a `none` or write-only task's directory once no blocking git step of
 /// its run still works in it. A step the run stopped waiting for (a lost lease or a stop during
 /// a `run_checks` request: commit step, scan, undo, pack) holds the commit gate until it ends.
 /// Removing the folder under it can leave the folder behind (git makes the folders it writes
@@ -1418,7 +1418,7 @@ fn remove_scratch_when_idle(
     });
 }
 
-/// Stage M4l C-R5: how long [`remove_scratch_when_idle`] waits for a step of a check request:
+/// How long [`remove_scratch_when_idle`] waits for a step of a check request:
 /// the longest one's own time limit and 5 s. The commit step and the scan end by
 /// `commit_timeout`; the undo (`reset --soft`, one git call) and the pack
 /// ([`super::bundle::make_result`], one deadline for all its git calls) by [`GIT_TIMEOUT`].
@@ -1527,7 +1527,7 @@ impl JobCtx {
             if models.is_empty() { "-".to_string() } else { models.join(", ") },
             self.slot
         ));
-        // Stage M4i phase 2: the egress proxy's own count beside the product's report (both
+        // The egress proxy's own count beside the product's report (both
         // in the log; a warning when the proxy saw far more).
         if let Some(p) = meter.egress.take() {
             let u = p.usage();
@@ -1554,7 +1554,7 @@ async fn run_inner(
     stop: &mut watch::Receiver<bool>,
     meter: &mut AttemptMeter,
 ) -> (Outcome, Retry) {
-    // Stage M3i: a `git` task works in the runner's mirror of the allowlisted remote (made
+    // A `git` task works in the runner's mirror of the allowlisted remote (made
     // here when missing, before the claim: a local step).
     if let Some(g) = &take.remote {
         let (cache, entry) = (ctx.setup.work_dir.join(CACHE_DIR), g.entry.clone());
@@ -1584,10 +1584,10 @@ async fn run_inner(
         }
     }
     // A branch named `agent` makes every `agent/…` branch impossible: say so once and leave
-    // the repository alone until a person fixes it (before claiming anything). Stage M3k: a
+    // the repository alone until a person fixes it (before claiming anything). A
     // `none` task has no repository and runs no git at all.
     let scratch = take.workspace == Workspace::None;
-    // Stage M4k C-W4: a write-only (`bundle`) job has no checkout of the user's either: its
+    // A write-only (`bundle`) job has no checkout of the user's either: its
     // per-task repository and worktree live in the task folder, which goes with the run.
     let removed = scratch || take.workspace == Workspace::Bundle;
     let repo = take.path.clone();
@@ -1614,7 +1614,7 @@ async fn run_inner(
         );
     }
     // A cost limit needs a price for the model the worker will use: without one the task is
-    // not started at all (stage M2e; no meter, no run).
+    // not started at all (no meter, no run).
     let model = ctx.product.model();
     if let Err(m) = price_ready(&ctx.runner_budget(), &ctx.setup.prices, model.as_deref()) {
         ctx.log.error(format!(
@@ -1627,7 +1627,7 @@ async fn run_inner(
             Retry::Later,
         );
     }
-    // Claim. The claim gate keeps complete ticks out until the task is held (stage M3h).
+    // Claim. The claim gate keeps complete ticks out until the task is held.
     let gate = ctx.leases.claiming().await;
     let path = format!("/v1/teams/{team}/tasks/{seq}/claim");
     let r = match ctx
@@ -1639,7 +1639,7 @@ async fn run_inner(
     };
     if !r.status.is_success() {
         let e = explain(&r);
-        // Stage M4l C-R3 part A: a view older than the issuer's review setting. Not claimed
+        // A view older than the issuer's review setting. Not claimed
         // again by this runner (a view that still reads `needsReview: false` would otherwise
         // send it back to the claim every retry): skipped for the runner's lifetime.
         if r.error() == "review_required" {
@@ -1650,7 +1650,7 @@ async fn run_inner(
             return (Outcome::NotClaimed(e), Retry::BlockTask);
         }
         ctx.log.info(format!("could not claim {team}#{seq}: {e}"));
-        // Stage M5b: the server refuses this client's version, not this task. The task does
+        // The server refuses this client's version, not this task. The task does
         // not sit out the retry wait; the runner starts no claim while it is refused.
         if crate::api::is_too_old(&r) {
             return (Outcome::NotClaimed(e), Retry::Soon);
@@ -1693,7 +1693,7 @@ async fn run_inner(
     };
     let grant = Arc::new(Grant::new(&c.team, c.seq, c.epoch));
     let _ = grant.answer_wait.set(ctx.setup.answer_wait.as_secs());
-    // Stage M3m: the runner's secret for action hashes (next to its worker socket, 0600);
+    // The runner's secret for action hashes (next to its worker socket, 0600);
     // without it nothing is ever asked.
     if ctx.setup.approval_requests_max > 0 {
         match super::approvals::load_key(
@@ -1738,8 +1738,8 @@ async fn run_inner(
     drop(ends);
     meter.stop_clock();
     let self_stop = ctx.setup.self_stop;
-    // Stage M4k C-W4: nothing changed in a write-only job and the no-changes submit was
-    // refused (stage M4l C-R3 part A): an uncounted release, and this runner leaves the task
+    // Nothing changed in a write-only job and the no-changes submit was
+    // refused: an uncounted release, and this runner leaves the task
     // alone afterwards (a refusal that persists would otherwise loop). A no-changes submit
     // that the server took is an ordinary submit (review), not this.
     let no_changes = matches!(res, Err(Stop::NoChanges(_)));
@@ -1754,7 +1754,7 @@ async fn run_inner(
         Err(Stop::Release(reason, detail)) => match may_write(&hold, self_stop) {
             Err(s) => stop_outcome(s),
             Ok(()) => match async {
-                // Stage M3m: an open approval request goes first (the release would close
+                // An open approval request goes first (the release would close
                 // it as `attempt_ended` too).
                 withdraw_approval(ctx, &c, &grant, &hold, self_stop).await?;
                 kept_then_usage(
@@ -1828,7 +1828,7 @@ async fn run_inner(
     // answer): a restart then hands it back.
     if !matches!(out, Outcome::Failed(_)) {
         super::local::end_lease(&place.dir);
-        // Stage M3k: a `none` task's directory goes with its run, however it ended (nothing in
+        // A `none` task's directory goes with its run, however it ended (nothing in
         // it is kept or uploaded); with a lease that may still be held it waits for the
         // hand-back at the next start.
         if removed {
@@ -1912,7 +1912,7 @@ fn prepare_place(ctx: &JobCtx, c: &Claimed, take: &Take) -> Result<Place, String
     let name = format!("{}-{}-{short}", c.team, c.seq);
     let branch = format!("agent/{name}");
     let dir = ctx.setup.work_dir.join(&name);
-    // The configured work directory and this runner's folder of it (stage M3h), both 0700.
+    // The configured work directory and this runner's folder of it, both 0700.
     if let Some(top) = ctx.setup.work_dir.parent() {
         private_dir(top)?;
     }
@@ -1970,7 +1970,7 @@ pub async fn release_after_failure(ctx: &JobCtx, team: &str, seq: i64, epoch: i6
         .await
 }
 
-/// Stage M3h: release `team#seq` at `epoch` for a new runner (`runner restarted`), with one
+/// Release `team#seq` at `epoch` for a new runner (`runner restarted`), with one
 /// more sentence on the note when given.
 pub async fn release_restarted(
     api: &Api,
@@ -1997,7 +1997,7 @@ pub async fn release_restarted(
 }
 
 /// Whether the run may still write for its task: Err when a tick said it is lost or none
-/// confirmed it for `self_stop` (stage M3h).
+/// confirmed it for `self_stop`.
 fn may_write(hold: &Hold, self_stop: Duration) -> Result<(), Stop> {
     if hold.lost() {
         Err(Stop::LeaseLost)
@@ -2008,7 +2008,7 @@ fn may_write(hold: &Hold, self_stop: Duration) -> Result<(), Stop> {
     }
 }
 
-/// Stage M4l C-R3 review: how often [`write_right_gone`] looks at the hold.
+/// How often [`write_right_gone`] looks at the hold.
 const WRITE_RIGHT_POLL: Duration = Duration::from_millis(250);
 
 /// Ends once the run may no longer write for its task (as [`may_write`]): a tick said the lease
@@ -2051,7 +2051,7 @@ async fn finish(worker: &mut Worker, grace: Duration) {
     }
 }
 
-/// Stage M3j: on a release that keeps the work, push the last checkpoint first; then the usage.
+/// On a release that keeps the work, push the last checkpoint first; then the usage.
 async fn kept_then_usage(
     ctx: &JobCtx,
     c: &Claimed,
@@ -2066,7 +2066,7 @@ async fn kept_then_usage(
     report_usage(ctx, c, meter, grant).await
 }
 
-/// Stage M3j: stops after which the last checkpoint commit is pushed when it is not yet
+/// Stops after which the last checkpoint commit is pushed when it is not yet
 /// (nothing new is committed on these paths).
 fn keeps_work(r: Reason) -> bool {
     matches!(
@@ -2075,7 +2075,7 @@ fn keeps_work(r: Reason) -> bool {
     )
 }
 
-/// A tampered worktree (at the end or at a checkpoint, stage M3j): recorded as a refusal, a
+/// A tampered worktree (at the end or at a checkpoint): recorded as a refusal, a
 /// marker beside it, nothing committed; the task is released with the fixed reason.
 fn tampered(ctx: &JobCtx, c: &Claimed, grant: &Grant, dir: &Path, tree: &Path, t: Tamper) -> Stop {
     grant.refuse(
@@ -2171,7 +2171,7 @@ async fn work(
 ) -> Result<Outcome, Stop> {
     ctx.set_state("preparing");
     let claimed_at = tokio::time::Instant::now();
-    // The lease is ticked since the claim, off this loop, by the runner-wide ticker (M2d).
+    // The lease is ticked since the claim, off this loop, by the runner-wide ticker.
     let self_stop = ctx.setup.self_stop;
 
     // The task's own text.
@@ -2199,7 +2199,7 @@ async fn work(
         return Err(crossed_stop(&x));
     }
 
-    // The worktree (stage M3k: a `none` task gets an empty private directory instead).
+    // The worktree (a `none` task gets an empty private directory instead).
     let prep = rel(Reason::WorkspaceNotPrepared);
     let mut continued: Option<(i64, String)> = None;
     let mut ignored: Option<String> = None;
@@ -2207,7 +2207,7 @@ async fn work(
     let dir = place.dir.clone();
     let tree = dir.join("tree");
     let scratch = take.workspace == Workspace::None;
-    // Stage M4k C-W4: another account's code task in write-only mode.
+    // Another account's code task in write-only mode.
     let bundle = take.workspace == Workspace::Bundle;
     let _bundle_folder = bundle.then(|| BundleFolder::register(&dir));
     let (base, snap) = if scratch {
@@ -2234,7 +2234,7 @@ async fn work(
                     .unwrap_or("")
                     .to_string();
                 let base = fetch_base(ctx, c, &take.path, g, &name, stop).await?;
-                // What the checkout would write, before it is written (stage M3i review).
+                // What the checkout would write, before it is written.
                 let (m, b, max) = (
                     take.path.clone(),
                     base.clone(),
@@ -2254,7 +2254,7 @@ async fn work(
                         format!("{} at {}: {t:?}", g.entry.url, &base[..base.len().min(12)]),
                     ));
                 }
-                // Stage M3j: an earlier attempt's checkpoint, checked here, is the start instead.
+                // An earlier attempt's checkpoint, checked here, is the start instead.
                 let lc = &task["lastCheckpoint"];
                 if lc.is_object() {
                     let repository = task["repository"].as_str().unwrap_or("");
@@ -2312,7 +2312,7 @@ async fn work(
         }
         let mut add: Vec<String> = Vec::new();
         if take.remote.is_some() {
-            // Stage M3i review: no line-end conversion from this computer's configuration (only
+            // No line-end conversion from this computer's configuration (only
             // in-tree attributes convert, and `check_tree` counted them).
             for c in ["core.autocrlf=false", "core.eol=lf"] {
                 add.push("-c".into());
@@ -2419,13 +2419,13 @@ async fn work(
     let mut args = args.to_vec();
     args.push("--key-file".into());
     args.push(key_path.display().to_string());
-    // Stage M4k C-W4: the tool descriptions of a write-only job say nothing of committing or
+    // The tool descriptions of a write-only job say nothing of committing or
     // pushing (`cosmea worker-mcp --closed`).
     if bundle {
         args.push("--closed".into());
     }
-    // Stage M4h step 1: inside a container the tool server is the image's cosmea, the key file
-    // is the read-only mount and the socket the in-container path (served from step 2 on).
+    // Inside a container the tool server is the image's cosmea, the key file
+    // is the read-only mount and the socket the in-container path.
     let contained = ctx.product.container().is_some();
     let (cmd, args, socket) = if contained {
         (
@@ -2486,7 +2486,7 @@ async fn work(
     // text goes in), rendered as the product's settings file beside the worktree.
     let fixed = Fixed {
         worktree: tree.clone(),
-        // Stage M4k C-W4: a write-only job's per-task repository is denied like a mirror.
+        // A write-only job's per-task repository is denied like a mirror.
         checkout: if bundle {
             dir.join(BUNDLE_REPO)
         } else {
@@ -2497,7 +2497,7 @@ async fn work(
         other_tasks: other_tasks(&ctx.setup.work_dir, &dir),
         other_checkouts: ctx.setup.checkouts.clone(),
     };
-    // Stage M3k: a `none` workspace has no checkout and never a shell.
+    // A `none` workspace has no checkout and never a shell.
     let mut profile = if scratch {
         super::profile::profile_none(&fixed)
     } else if bundle {
@@ -2505,7 +2505,7 @@ async fn work(
     } else {
         super::profile::profile(&take.policy, &fixed)
     };
-    // Stage M4h step 2: the hook reads a container worker's `/work…` paths as the worktree.
+    // The hook reads a container worker's `/work…` paths as the worktree.
     profile.in_container = contained;
     let summary = profile.summary();
     // The hook reads the worker key from the same file.
@@ -2558,8 +2558,8 @@ async fn work(
     let session_id = uuid_v4().map_err(rel(Reason::WorkerNotStarted))?;
     // The socket only: the key is in the key file the MCP server and the hook read.
     let env = vec![(crate::worker_mcp::ENV_SOCKET.into(), socket.clone())];
-    // Stage M4j C-W3: the closed tool list and its environment (no memory files) both from
-    // the profile (`none` today; write-only from C-W4).
+    // The closed tool list and its environment (no memory files) both from
+    // the profile (`none` and write-only).
     let spec = StartSpec::for_profile(
         &profile,
         tree.clone(),
@@ -2569,10 +2569,10 @@ async fn work(
         session_id.clone(),
         settings_file,
     )
-    // Stage M4h step 5: another account's task never loads memory files, whatever its
+    // Another account's task never loads memory files, whatever its
     // profile (on the host and in a container alike).
     .foreign(take.foreign);
-    // Stage M4h step 2: a container worker gets its own listener (this key only), run volume
+    // A container worker gets its own listener (this key only), run volume
     // and gate first; any failure there refuses the start (never a fall back to the host).
     let mut worker = match ctx.product.container() {
         None => ctx.product.start(spec),
@@ -2595,7 +2595,7 @@ async fn work(
             let t = super::transport::Transport::open(api, key, c, &dir, &state)
                 .await
                 .map_err(rel(Reason::WorkerNotStarted))?;
-            // Stage M4i phase 2: the proxy's count is compared with the product's report
+            // The proxy's count is compared with the product's report
             // when the task ends ([`JobCtx::finished`]).
             meter.egress = Some(t.egress.clone());
             let started = ctx.product.start_contained(spec, t.clone());
@@ -2632,11 +2632,11 @@ async fn work(
     } else {
         brief::brief(&c.team, c.seq, &branch, &title, &body, &tag, summary.shell)
     };
-    // Stage M4j C-W1: another account's task is marked as such.
+    // Another account's task is marked as such.
     if take.foreign {
         first.push_str(brief::FOREIGN_NOTE);
     }
-    // Stage M3j: an earlier attempt's work, and how checkpoints work here.
+    // An earlier attempt's work, and how checkpoints work here.
     if let Some((n, h)) = &continued {
         let notes: Vec<String> = checkpoint_notes(ctx, c, *n)
             .await
@@ -2655,7 +2655,7 @@ async fn work(
     worker.send(&first).map_err(rel(Reason::WorkerNotStarted))?;
     ctx.set_state("working");
 
-    // Stage M3j: checkpoints of a `git` task that pushes come to this loop.
+    // Checkpoints of a `git` task that pushes come to this loop.
     let (cp_tx, mut cp_rx) = tokio::sync::mpsc::channel::<super::worker_api::CheckpointCall>(1);
     let cp_on = take.remote.as_ref().filter(|g| g.entry.push);
     if cp_on.is_some() {
@@ -2663,11 +2663,11 @@ async fn work(
     } else {
         drop(cp_tx);
     }
-    // Stage M4l C-R3: `run_checks` calls of a write-only job come to this loop.
+    // `run_checks` calls of a write-only job come to this loop.
     let (ck_tx, mut ck_rx) = tokio::sync::mpsc::channel::<super::worker_api::ChecksCall>(1);
     if bundle {
         let _ = grant.checks.set(ck_tx);
-        // Piece H (C-T1): `check_files` runs the safe tool list; never a program inside the
+        // `check_files` runs the safe tool list; never a program inside the
         // work folder (worktrees, mirrors) or a checkout.
         let mut forbidden = vec![ctx.setup.work_dir.clone()];
         forbidden.extend(ctx.setup.checkouts.iter().cloned());
@@ -2682,9 +2682,9 @@ async fn work(
     let mut checks = ChecksRun::default();
     meter.start();
     ctx.publish_usage(meter);
-    // One clock for the turn and the task (stage M2e): the turn timeout from the brief, the
+    // One clock for the turn and the task: the turn timeout from the brief, the
     // optional task deadline from the claim; and a worker silent for `worker_idle`.
-    // Stage M3l: while the worker waits for an answer the turn's clock and the silence
+    // While the worker waits for an answer the turn's clock and the silence
     // limit stand still (the turn timeout moves on by the time waited); the task deadline
     // from the claim keeps running.
     let mut turn_end = tokio::time::Instant::now() + ctx.setup.turn_timeout;
@@ -2704,13 +2704,13 @@ async fn work(
     let mut wall_deadline = std::time::SystemTime::now()
         + deadline.saturating_duration_since(tokio::time::Instant::now());
     let mut wake_grace: Option<tokio::time::Instant> = None;
-    // Stage M3l: the question the worker waits on (the run is parked while set).
+    // The question the worker waits on (the run is parked while set).
     let mut parked: Option<Parked> = None;
-    // Stage M3l review: time parked so far in this attempt (bounded by `answer_wait_total`).
+    // Time parked so far in this attempt (bounded by `answer_wait_total`).
     let mut parked_total = Duration::ZERO;
     let mut wall_check = tokio::time::interval(WALL_CHECK);
     wall_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // Stage M4k C-W4 (deferred by C-W1): another account's task stops when a sign-in read
+    // Another account's task stops when a sign-in read
     // no longer allows its class (checked every second against the shared status).
     let mut foreign_check = tokio::time::interval(FOREIGN_CHECK);
     foreign_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -2730,13 +2730,13 @@ async fn work(
                 return Err(Stop::Release(Reason::RunnerStopping, "the runner stopped".into()));
             }
             t = ticks.recv(), if ticks_alive => match t {
-                // Stage M3l: a question closed without an answer is told to the worker only
+                // A question closed without an answer is told to the worker only
                 // once a tick confirmed the lease (closed because the attempt ended: the
                 // tick says lost instead).
                 Some(Tick::Renewed) => {
                     // Only confirmations later than the read that saw it closed count, and
                     // the second of them: the first may be a tick already under way when
-                    // the question closed (review M3l).
+                    // the question closed.
                     if let Some(p) = parked.as_mut() {
                         if p.closed.is_some_and(|at| hold.confirmed() > at) {
                             p.renewed_since_closed += 1;
@@ -2750,7 +2750,7 @@ async fn work(
                 }
                 None => ticks_alive = false,
             },
-            // Stage M3h: no confirmed tick for `self_stop` (below the server's rescue): the
+            // No confirmed tick for `self_stop` (below the server's rescue): the
             // worker stops and nothing more is written.
             _ = tokio::time::sleep_until(hold.confirmed() + self_stop) => {
                 worker.kill();
@@ -2783,7 +2783,7 @@ async fn work(
                 // The agent waited on its call; its silence meanwhile is not idleness.
                 last_event = tokio::time::Instant::now();
             }
-            // Stage M4l C-R3: a `run_checks` call (write-only jobs only).
+            // A `run_checks` call (write-only jobs only).
             Some(call) = ck_rx.recv(), if bundle => {
                 let Some(snap) = snap.as_ref() else {
                     let _ = call.reply.send(super::worker_api::err(super::worker_api::NO_CHECKS_HERE));
@@ -2879,7 +2879,7 @@ async fn work(
                     ),
                 });
             }
-            // Stage M3l: a change row about the task's questions, or the slow read.
+            // A change row about the task's questions, or the slow read.
             _ = async { if let Some(w) = &parked_wake { w.notified().await } }, if parked_wake.is_some() => {
                 read_question = true;
             }
@@ -2888,7 +2888,7 @@ async fn work(
             }
             // The board should have expired the question by now (its sweeper releases the
             // task with `question_timed_out`); it did not, so the runner stops waiting.
-            // Stage M4l C-R3: a check's wait ran out: the worker is told and goes on.
+            // A check's wait ran out: the worker is told and goes on.
             _ = tokio::time::sleep_until(parked_give_up), if parked.as_ref().is_some_and(|p| p.check) => {
                 check_give_up = true;
             }
@@ -2959,7 +2959,7 @@ async fn work(
                 Some(Event::TurnDone { ok, text, meter: turn, cumulative, denied, limited, .. }) => {
                     meter.turn_done(&turn, &cumulative);
                     ctx.publish_usage(meter);
-                    // The product says its usage limit is reached (stage M2d): the runner
+                    // The product says its usage limit is reached: the runner
                     // stops claiming for it at once; a failed turn is released for later.
                     let limited_turn = match limited {
                         Some(l) => {
@@ -2995,13 +2995,13 @@ async fn work(
                         };
                         return Err(Stop::Release(reason, cap(&text, 300)));
                     }
-                    // Stage M3l: the turn ended with a question open and no summary: park
+                    // The turn ended with a question open and no summary: park
                     // (the process keeps its input open; the lease, pool slot, stop,
                     // self-stop, budget and task deadline stay as they are).
                     if grant.summary().is_none() {
-                        // Stage M3m: or with an approval request open (one or the other: each
+                        // Or with an approval request open (one or the other: each
                         // refuses while the other is open).
-                        // Stage M4l C-R3: or with a check open (one wait at a time).
+                        // Or with a check open (one wait at a time).
                         let waiting = match (grant.open_question(), grant.open_check()) {
                             (Some(id), _) => Some((id, None, false)),
                             (None, Some(id)) => Some((id, None, true)),
@@ -3095,9 +3095,9 @@ async fn work(
                 }
                 Some(Event::Exited { code, detail }) => {
                     worker.mark_exited();
-                    // Stage M3l: ended while parked: the answer cannot be delivered.
+                    // Ended while parked: the answer cannot be delivered.
                     // A clean exit (0) is not the task's failure (released `runner error`,
-                    // not counted); a non-zero exit or a signal is a crash (review M3l).
+                    // not counted); a non-zero exit or a signal is a crash.
                     if let Some(p) = &parked {
                         let d = format!("exit {code:?} while parked: {}", cap(&detail, 300));
                         if code == Some(0) {
@@ -3130,11 +3130,11 @@ async fn work(
                 }
             }
         }
-        // Stage M3l: what became of the question the worker waits on.
+        // What became of the question the worker waits on.
         let Some(p) = parked.as_mut() else { continue };
         let id = p.id;
         let message = if p.check && check_give_up {
-            // Stage M4l C-R3: this runner's own wait ran out (the board did not end the check).
+            // This runner's own wait ran out (the board did not end the check).
             let total = p.by_total;
             ctx.log.warn(format!(
                 "{}#{}: no result of check {id} in time; the worker goes on without it",
@@ -3144,7 +3144,7 @@ async fn work(
             checks.abandoned = Some(id);
             check_timed_out_message(id, ctx.setup.check_wait, total)
         } else if p.check && read_question {
-            // Stage M4l C-R3: what became of the check.
+            // What became of the check.
             match read_check(ctx, c, id).await {
                 Ok(Some(view)) => {
                     let state = view["state"].as_str().unwrap_or("").to_string();
@@ -3201,7 +3201,7 @@ async fn work(
                 "Your question {id} was closed on the board without an answer. Continue with your best judgement and name the open question in your submit summary; then call `submit` and end your turn.\n"
             )
         } else if let (true, None, Some(mine)) = (read_question, p.closed, p.approval.clone()) {
-            // Stage M3m: what became of the approval request.
+            // What became of the approval request.
             let view = match super::approvals::list(&ctx.api, &ctx.token, &c.team, c.seq).await {
                 Ok(l) => l.into_iter().find(|v| v["id"].as_i64() == Some(id)),
                 Err(e) => {
@@ -3410,7 +3410,7 @@ async fn work(
     // Whatever an allowed command left running in the background ends before the runner
     // looks at or commits the worktree (a process that left the group with setsid does not).
     worker.kill();
-    // Stage M4h: a container must be confirmed removed first (killing its docker CLI does not
+    // A container must be confirmed removed first (killing its docker CLI does not
     // stop it; it could still write into the worktree). Waited for without blocking the
     // runner; when not confirmed nothing is committed and the task goes back with a reason the
     // board does not count against it (`runner error`), while removal goes on in the
@@ -3423,9 +3423,9 @@ async fn work(
     }
     may_write(hold, self_stop)?;
     report_usage(ctx, c, meter, grant).await?;
-    // Stage M3l: submitted with a question still open: withdraw it (fenced; this unblocks
+    // Submitted with a question still open: withdraw it (fenced; this unblocks
     // the task) before the commit and the submit.
-    // Also one the board made while its reply never reached the runner (review M3l): an
+    // Also one the board made while its reply never reached the runner: an
     // open question of this attempt's epoch would make the submit refused.
     let open = match grant.open_question() {
         Some(q) => Some(q),
@@ -3463,9 +3463,9 @@ async fn work(
         }
         grant.set_question(None);
     }
-    // Stage M3m: the same for an approval request (the worker submitted without its decision).
+    // The same for an approval request (the worker submitted without its decision).
     withdraw_approval(ctx, c, grant, hold, self_stop).await?;
-    // Stage M3k: in a `none` workspace the text is the whole result (up to the body's size).
+    // In a `none` workspace the text is the whole result (up to the body's size).
     let fallback = if scratch { BODY_MAX } else { 2000 };
     let mut summary = grant.summary().unwrap_or_else(|| cap(&turn_text, fallback));
     if summary.trim().is_empty() {
@@ -3501,7 +3501,7 @@ async fn work(
             "no snapshot of the worktree".into(),
         ));
     };
-    // A stop during the commit step releases at once (stage M2e); git, already bounded by
+    // A stop during the commit step releases at once; git, already bounded by
     // `commit_timeout`, ends by itself in the background.
     let commit_stop = stop.clone();
     let message = commit_message(&c.team, c.seq, &summary);
@@ -3550,12 +3550,12 @@ async fn work(
         }
         Err(CommitError::Tampered(t)) => return Err(tampered(ctx, c, grant, &dir, &tree, t)),
     };
-    // Stage M3j: nothing new since the last checkpoint: that checkpoint is the result.
+    // Nothing new since the last checkpoint: that checkpoint is the result.
     let committed = committed.or_else(|| cps.head.clone());
     if committed.is_none() {
         summary = format!("(no changes were made; nothing was committed on {branch}) {summary}");
     }
-    // The runner's own commit, for a hand-back if this runner dies before the submit (M3h).
+    // The runner's own commit, for a hand-back if this runner dies before the submit.
     if let Some(h) = &committed {
         let _ = super::local::write_json(
             &dir.join(super::local::LEASE_FILE),
@@ -3568,9 +3568,9 @@ async fn work(
             },
         );
     }
-    // Stage M3i: a `git` task's commit goes to the allowlisted remote as exactly its own
+    // A `git` task's commit goes to the allowlisted remote as exactly its own
     // branch (unless the entry says `push = false`); then the attempt names where it is.
-    // Stage M3j: a commit already pushed at a checkpoint is not pushed again.
+    // A commit already pushed at a checkpoint is not pushed again.
     let mut pushed: Option<String> = None;
     if let (Some(g), Some(h)) = (&take.remote, &committed) {
         if g.entry.push {
@@ -3592,7 +3592,7 @@ async fn work(
                     ));
                     return Err(Stop::Release(Reason::PushWithheld, hit));
                 }
-                // Right before anything leaves the computer (stage M3j re-review).
+                // Right before anything leaves the computer.
                 may_write(hold, self_stop)?;
                 let prev = cps.pushed.clone();
                 push(ctx, c, &take.path, g, &branch, h, prev.as_deref(), stop).await?;
@@ -3661,7 +3661,7 @@ async fn work(
     Ok(Outcome::Submitted)
 }
 
-/// Stage M3k: the empty private directory of a `none` task (`<task dir>/tree`, 0700): made
+/// The empty private directory of a `none` task (`<task dir>/tree`, 0700): made
 /// new, never through a link, and refused when anything is already there.
 pub fn scratch_dir(tree: &Path) -> Result<(), String> {
     use std::os::unix::fs::DirBuilderExt;
@@ -3684,7 +3684,7 @@ pub fn scratch_dir(tree: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Stage M3k: a `none` task's result is text: the summary line and, when the summary does
+/// A `none` task's result is text: the summary line and, when the summary does
 /// not fit on it, the whole text as the body (the board's caps). No commit, branch or push,
 /// and no git runs; files left in the directory are not uploaded.
 async fn submit_text(
@@ -3730,7 +3730,7 @@ async fn submit_text(
     Ok(Outcome::Submitted)
 }
 
-// ── Stage M4k C-W4: the executor's job for another account's bundle task (write-only) ─────
+// ── The executor's job for another account's bundle task (write-only) ─────
 
 /// The per-task repository of a write-only job, inside its task folder.
 pub const BUNDLE_REPO: &str = "repo";
@@ -3763,7 +3763,7 @@ fn base_refused(r: super::bundle::BundleRefusal, what: &str) -> Stop {
     Stop::Release(reason, format!("{what}: {} ({r:?})", r.reason()))
 }
 
-/// The release reason of a base refusal (review item 4): plain local errors are this
+/// The release reason of a base refusal: plain local errors are this
 /// computer's (`workspace could not be prepared`, never counted); everything the base itself
 /// can cause, a git call that ran out of time on it included (a base made to keep every
 /// runner busy for the whole limit), is the issuer's (`base tree refused`).
@@ -3863,7 +3863,7 @@ async fn download_base(
                     "the base download was cut off".into(),
                 ))
             }
-            // Review item 4: a stalled or over-long download is the base's (issuer's) side.
+            // A stalled or over-long download is the base's (issuer's) side.
             Err(_) => {
                 return Err(Stop::Release(
                     Reason::CheckoutRefused,
@@ -3878,7 +3878,7 @@ async fn download_base(
 }
 
 /// The workspace of a write-only job: the task's base downloaded (fenced) into the task's
-/// private bundle folder, imported into a fresh per-task repository (C-W2 rules), and a
+/// private bundle folder, imported into a fresh per-task repository, and a
 /// worktree of it checked out with `core.symlinks=false`. Every git call is hardened, reads
 /// no user configuration and never enters a submodule. Ok: (base commit, snapshot).
 async fn prepare_bundle(
@@ -3985,7 +3985,7 @@ struct BundleEnd<'a> {
     branch: &'a str,
     grant: &'a Grant,
     hold: &'a Hold,
-    /// Stage M4l C-R3: the last checkpoint commit made for `run_checks` (the final commit goes
+    /// The last checkpoint commit made for `run_checks` (the final commit goes
     /// on top of it; when nothing changed after it, it is the result's tip).
     checked: Option<String>,
 }
@@ -4124,10 +4124,10 @@ async fn finish_bundle(
         }
         Err(CommitError::Tampered(t)) => return Err(tampered(ctx, c, b.grant, b.dir, b.tree, t)),
     };
-    // Stage M4l C-R3: nothing changed after the last check's checkpoint commit: that is the tip.
+    // Nothing changed after the last check's checkpoint commit: that is the tip.
     let committed = committed.or_else(|| b.checked.clone());
     let Some(tip) = committed else {
-        // Stage M4l C-R3 part A: nothing to hand over: the server's no-changes ending (S-R2),
+        // Nothing to hand over: the server's no-changes ending,
         // a submit with `result.noChanges` and the worker's summary, no artifact. The task goes
         // to review like any submit.
         may_write(b.hold, self_stop)?;
@@ -4282,7 +4282,7 @@ async fn finish_bundle(
     Ok(Outcome::Submitted)
 }
 
-/// The runner's folder for mirrors (stage M3i): `<runner folder>/cache/<hash>.git`.
+/// The runner's folder for mirrors: `<runner folder>/cache/<hash>.git`.
 pub const CACHE_DIR: &str = "cache";
 
 /// When a network git call of a remote ended and how (fixed words for the status).
@@ -4416,7 +4416,7 @@ async fn fetch_base(
 
 /// Push the runner's branch (off the runtime). Refused or failed: [`Reason::PushFailed`]; the
 /// branch and its commit stay in the mirror. `previous`: what this run pushed there before
-/// (stage M3j: a checkpoint), so a fast-forward is a success too.
+/// (a checkpoint), so a fast-forward is a success too.
 #[allow(clippy::too_many_arguments)]
 async fn push(
     ctx: &JobCtx,
@@ -4507,7 +4507,7 @@ async fn push_net(
     }
 }
 
-/// Stage M3i review, M3j review: what would leave the computer is looked at first: every
+/// What would leave the computer is looked at first: every
 /// commit of `from..tip` (`from`: what the remote already has), each against its own parent
 /// with its own message ([`super::remote::scan_range`]). Some(what was hit) when the push must
 /// be withheld (a scan error too: fail closed).
@@ -4527,7 +4527,7 @@ async fn scan_push(ctx: &JobCtx, mirror: &Path, from: &str, tip: &str) -> Option
 /// Why the runner's commit did not happen.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommitError {
-    /// Stage M3i: another task held the mirror longer than `mirror_wait_secs`.
+    /// Another task held the mirror longer than `mirror_wait_secs`.
     MirrorBusy,
     Tampered(Tamper),
     Failed(String),
@@ -4603,7 +4603,7 @@ pub fn commit_tree(
     }
     git_raw(tree, &extra, &["add", "-A"], deadline)?;
     check_after_add(tree, snap, &extra, deadline)?;
-    // Stage M3j review: what was staged, measured again (a file can grow between the count
+    // What was staged, measured again (a file can grow between the count
     // above and `add`, for example from a background process at a checkpoint).
     let staged = staged_bytes(tree, &extra, deadline)?;
     if staged > max_bytes {
@@ -4720,7 +4720,7 @@ pub fn staged_bytes(
     Ok(n)
 }
 
-/// The commit step of a `git` task (stage M3i): its object writes go into the mirror (a large
+/// The commit step of a `git` task: its object writes go into the mirror (a large
 /// file streams into `objects/pack/tmp_pack_*`), so it runs under the mirror's lock, never
 /// at the same time as a fetch's clearing and size watch; the commit's time limit counts from
 /// when the lock is held (`commit` passes it in `f`). Stopped or busy too long: nothing runs.
@@ -4755,7 +4755,7 @@ async fn commit(
     let tree = tree.to_path_buf();
     let snap = snap.clone();
     let message = message.to_string();
-    // Stage M4k C-W4: a write-only job's commit always carries the neutral identity.
+    // A write-only job's commit always carries the neutral identity.
     let ident = if isolated {
         Some((BUNDLE_IDENT.0.to_string(), BUNDLE_IDENT.1.to_string()))
     } else {
@@ -4766,15 +4766,15 @@ async fn commit(
     let wait = ctx.setup.net.lock_wait;
     let held = gate.lock_owned().await;
     tokio::task::spawn_blocking(move || {
-        // Stage M3j re-review: held for the whole step (also when the run stopped waiting for
+        // Held for the whole step (also when the run stopped waiting for
         // it), so no push of this run starts while a commit is being made.
         let _gate = held;
-        // Stage M4k C-W4: a write-only job's commit reads no user git configuration.
+        // A write-only job's commit reads no user git configuration.
         let _isolated = isolated.then(IsolatedGit::on);
         let deadline = std::time::Instant::now() + timeout;
         // Tests only: a slow git that does not look at the stop (it ends when stopped). For a
         // mirror it runs with the lock held, so the commit itself still happens after a stop
-        // (stage M3j re-review: a commit step already past the lock).
+        // (a commit step already past the lock).
         let slow = || {
             if let Some(h) = hold {
                 let end = std::time::Instant::now() + h;
@@ -4867,9 +4867,9 @@ async fn report_usage(
     Ok(())
 }
 
-// ── Stage M3j: checkpoints and continuation ──────────────────────────────────
+// ── Checkpoints and continuation ─────────────────────────────────────────────
 
-/// The checkpoints of one attempt (stage M3j).
+/// The checkpoints of one attempt.
 #[derive(Debug, Default)]
 pub struct Checkpoints {
     /// Checkpoints committed (pushed or not).
@@ -4883,11 +4883,11 @@ pub struct Checkpoints {
     pub withheld: bool,
     /// What the worktree started from (the base or the continued checkpoint): the scan's base.
     pub start: Option<String>,
-    /// Stage M3j review: the last checkpoint commit that passed the push scan (pushed or not);
+    /// The last checkpoint commit that passed the push scan (pushed or not);
     /// a held-back commit is replaced by a commit on top of this one (or of `start`).
     pub clean: Option<String>,
-    /// Stage M3j re-review: held by every commit step of the run for its whole length.
-    /// Stage M4l C-R5: taken ([`tokio::sync::Mutex::lock_owned`]) before a step's blocking
+    /// Held by every commit step of the run for its whole length.
+    /// Taken ([`tokio::sync::Mutex::lock_owned`]) before a step's blocking
     /// task is spawned and moved into it, so a step the run stopped waiting for either never
     /// started or holds it (none is queued without it).
     pub gate: Arc<tokio::sync::Mutex<()>>,
@@ -4966,7 +4966,7 @@ pub fn checked_checkpoint(
     ))
 }
 
-/// Start a `git` task from its last checkpoint (stage M3j) instead of `base`: the checked
+/// Start a `git` task from its last checkpoint instead of `base`: the checked
 /// location's branch is fetched (the same hardened fetch, into the task's own ref), its tip
 /// must be the reported commit, contain `base`, and pass the base-tree checks. Ok((attempt,
 /// commit)); Err(why it is ignored: the run starts from `base`, the task ref points there again).
@@ -5050,8 +5050,8 @@ async fn continue_checked(
         ctx.setup.net.checkout_max_bytes,
     );
     tokio::task::spawn_blocking(move || {
-        // It must share history with the task's base branch as fetched now (stage M3j review:
-        // the board does not record which base commit the attempt started from, and the base
+        // It must share history with the task's base branch as fetched now (the
+        // board does not record which base commit the attempt started from, and the base
         // may have moved on since, so "contains today's base" would drop valid work). An
         // unrelated history (no common commit) is not this task's work.
         let mut q = git_command(&m);
@@ -5079,7 +5079,7 @@ async fn continue_checked(
 /// The newest checkpoint notes on the task's thread (posts `checkpoint: …` naming it), as
 /// board data for the brief.
 ///
-/// Stage M3j review: only posts made by the runner of attempt `attempt` (the attempt view's
+/// Only posts made by the runner of attempt `attempt` (the attempt view's
 /// `runner.uid` equal to the post's `origin.runner.uid`); none when that is not known.
 async fn checkpoint_notes(ctx: &JobCtx, c: &Claimed, attempt: i64) -> Vec<String> {
     let at = match ctx
@@ -5145,7 +5145,7 @@ fn publish_checkpoints(ctx: &JobCtx, cps: &Checkpoints, pushed: bool) {
     });
 }
 
-/// Stage M3m: what a parked run waits for, as the log and notes name it.
+/// What a parked run waits for, as the log and notes name it.
 fn waited_for(id: i64, approval: bool) -> String {
     if approval {
         format!("the decision on approval request {id}")
@@ -5154,7 +5154,8 @@ fn waited_for(id: i64, approval: bool) -> String {
     }
 }
 
-/// Stage M3l notes keep their words: "its question N" or "its approval request N".
+/// What a parked run waits for, as the release notes name it: "its question N" or "its
+/// approval request N".
 fn parked_what(p: &Parked) -> String {
     if p.check {
         format!("its check {}", p.id)
@@ -5177,7 +5178,7 @@ fn parked_awaits(check: bool, approval: bool) -> &'static str {
     }
 }
 
-/// Stage M3l/M3m: the fenced unblock before an answer or a decision is told to the worker.
+/// The fenced unblock before an answer or a decision is told to the worker.
 /// Ok(true): unblocked (or already unblocked and still this attempt's); Ok(false): try again
 /// at the next read; Err: the run ends (lease lost, or the task is no longer ours).
 async fn unblock_for_delivery(
@@ -5196,7 +5197,7 @@ async fn unblock_for_delivery(
         Ok(r) if lease_lost(&r) => Err(Stop::LeaseLost),
         Ok(r) => {
             // An earlier unblock may have gone through with its reply lost, or someone else
-            // unblocked the task: still ours and claimed, it is delivered (review M3l).
+            // unblocked the task: still ours and claimed, it is delivered.
             match super::answers::check_unblocked(&ctx.api, &ctx.token, &c.team, c.seq, c.epoch)
                 .await
             {
@@ -5233,7 +5234,7 @@ async fn unblock_for_delivery(
     }
 }
 
-/// Stage M3m: withdraw the open approval request of this attempt, if any (the one the run
+/// Withdraw the open approval request of this attempt, if any (the one the run
 /// waits on, or one the board made while its reply was lost: open, this lease epoch). Before
 /// the submit, and on every stop path where the run may still write.
 async fn withdraw_approval(
@@ -5283,7 +5284,7 @@ async fn withdraw_approval(
     Ok(())
 }
 
-/// Stage M4l C-R3: what a write-only job knows about its checks.
+/// What a write-only job knows about its checks.
 #[derive(Default)]
 struct ChecksRun {
     /// The last checkpoint commit made for a check (scanned clean); the final commit goes on
@@ -5300,7 +5301,7 @@ struct ChecksRun {
     abandoned: Option<i64>,
 }
 
-/// Stage M4l C-R3: the fixed answers of `run_checks`.
+/// The fixed answers of `run_checks`.
 pub const CHECK_SECRET: &str = "refused: your files contain something that looks like a secret (a key, token or password), so nothing was uploaded. Remove it from your changes, then call run_checks again.";
 pub const CHECK_NOTHING_YET: &str = "refused: nothing changed from the files you started with, so there is nothing to check yet. Change files first.";
 pub const CHECK_NOT_COMMITTED: &str = "refused: the runner could not take a checkpoint of your files now (see the runner's log). Go on without checks, or try once more later.";
@@ -5309,7 +5310,7 @@ pub const CHECK_UNREACHABLE: &str =
     "refused: the board could not be reached. Try again later, or finish without checks.";
 pub const CHECK_NO_TIME: &str = "refused: not enough time is left on this task for a check. Finish now: call `submit` with a summary (say what should still be checked) and end your turn.";
 
-/// Stage M4l C-R3: the fixed answer while a check this runner stopped waiting for is still
+/// The fixed answer while a check this runner stopped waiting for is still
 /// open on the board (nothing was committed or uploaded).
 pub fn check_earlier_open(id: i64) -> String {
     format!(
@@ -5317,7 +5318,7 @@ pub fn check_earlier_open(id: i64) -> String {
     )
 }
 
-/// Stage M4l C-R3: a refusal of the check request as the worker's fixed answer (the code is
+/// A refusal of the check request as the worker's fixed answer (the code is
 /// echoed only when it is one of the known ones).
 pub fn check_refusal(code: &str) -> String {
     match code {
@@ -5330,7 +5331,7 @@ pub fn check_refusal(code: &str) -> String {
     }
 }
 
-/// Stage M4l C-R3: the worker's next message when this runner stopped waiting for a check:
+/// The worker's next message when this runner stopped waiting for a check:
 /// after its own wait (`waited`, the per-check bound), or at the attempt's check deadline
 /// (`deadline`: the task's time is nearly used up, so the worker must submit now).
 fn check_timed_out_message(id: i64, waited: Duration, deadline: bool) -> String {
@@ -5346,7 +5347,7 @@ fn check_timed_out_message(id: i64, waited: Duration, deadline: bool) -> String 
     }
 }
 
-/// Stage M4l C-R3: one `run_checks` call of a write-only job. The runner commits what is on
+/// One `run_checks` call of a write-only job. The runner commits what is on
 /// disk (the hardened commit step of the final commit: tamper checks, neutral identity), scans
 /// the new commit for secrets (a hit drops the commit, keeps the files and uploads nothing),
 /// packs `base..tip` like a result bundle, uploads it as a `checkpoint` artifact fenced by the
@@ -5456,7 +5457,7 @@ async fn request_check(
                 let deadline = std::time::Instant::now() + ctx.setup.commit_timeout;
                 let held = cps.gate.clone().lock_owned().await;
                 tokio::task::spawn_blocking(move || {
-                    // Stage M4l C-R5: every blocking step of a check request holds the gate
+                    // Every blocking step of a check request holds the gate
                     // (taken before it is spawned), so a run that stopped waiting for it
                     // removes its folder only after it ended (`remove_scratch_when_idle`).
                     let _gate = held;
@@ -5649,7 +5650,7 @@ async fn request_check(
     )))
 }
 
-/// Stage M4l C-R3: the board's view of check `id`: Ok(Some(view)) once it ended, Ok(None)
+/// The board's view of check `id`: Ok(Some(view)) once it ended, Ok(None)
 /// while it is `requested` or `running`.
 async fn read_check(ctx: &JobCtx, c: &Claimed, id: i64) -> Result<Option<Value>, String> {
     let r = ctx
@@ -5667,12 +5668,12 @@ async fn read_check(ctx: &JobCtx, c: &Claimed, id: i64) -> Result<Option<Value>,
     }
 }
 
-/// Stage M3l: a run parked on its worker's question.
+/// A run parked on its worker's question.
 struct Parked {
     id: i64,
-    /// Stage M4l C-R3: parked on this check (`run_checks`), not a question.
+    /// Parked on this check (`run_checks`), not a question.
     check: bool,
-    /// Stage M3m: parked on this approval request (not a question).
+    /// Parked on this approval request (not a question).
     approval: Option<super::approvals::Pending>,
     since: tokio::time::Instant,
     /// When the board is read next (at once when parking: the answer may already be there).
@@ -5710,7 +5711,7 @@ struct CpPlace<'a> {
     hold: &'a Hold,
 }
 
-/// One `checkpoint` call of a `git` task that pushes (stage M3j): the hardened commit step
+/// One `checkpoint` call of a `git` task that pushes: the hardened commit step
 /// (tamper checks, filters off, size and time limits, under the mirror's lock) on what is on
 /// disk now, the push scan, the push (a fast-forward of this run's own branch), then the
 /// location and the note on the attempt. Ok(the agent's answer); Err: the task ends (tampered,
@@ -5740,7 +5741,7 @@ async fn take_checkpoint(
         ));
         return Ok(err(e));
     }
-    // Stage M3j review: nothing for a task this runner may no longer write for.
+    // Nothing for a task this runner may no longer write for.
     may_write(p.hold, ctx.setup.self_stop)?;
     ctx.set_state("checkpoint");
     let note = note_as_data(note);
@@ -5767,7 +5768,7 @@ async fn take_checkpoint(
                 cps.last = Some(tokio::time::Instant::now());
                 cps.head = Some(h.clone());
                 cps.withheld = false;
-                // For a hand-back if this runner dies before the next step (M3h, M3j).
+                // For a hand-back if this runner dies before the next step.
                 let _ = super::local::write_json(
                     &p.dir.join(super::local::LEASE_FILE),
                     &super::local::LeaseState {
@@ -5815,7 +5816,7 @@ async fn take_checkpoint(
             "{}#{}: checkpoint {short} not pushed: {hit}",
             c.team, c.seq
         ));
-        // Stage M3j review: the held-back commit leaves the branch (the branch goes back to
+        // The held-back commit leaves the branch (the branch goes back to
         // the last commit that passed: pushed, or the start), so it can never become an
         // ancestor of anything pushed; the files stay, and the next commit is made on top of
         // that commit with the whole current tree.
@@ -5898,9 +5899,9 @@ async fn take_checkpoint(
     )))
 }
 
-/// Stage M3j: a run stopped for a reason that keeps its work (the runner stopping, the
+/// A run stopped for a reason that keeps its work (the runner stopping, the
 /// product's usage limit, a timeout) pushes its last checkpoint commit when that one is not on
-/// the remote yet (its push had failed). Never a new commit (M2c, M2e, M3h: nothing is
+/// the remote yet (its push had failed). Never a new commit (nothing is
 /// committed on these paths), never after the scan withheld it, never after a lost lease.
 async fn push_kept(
     ctx: &JobCtx,
@@ -5919,7 +5920,7 @@ async fn push_kept(
     if may_write(hold, ctx.setup.self_stop).is_err() {
         return;
     }
-    // Stage M3j re-review: a commit step the stop did not wait for finishes first (it may
+    // A commit step the stop did not wait for finishes first (it may
     // still be moving the branch); only the commit scanned below is pushed, by its id, and a
     // newer commit that step made stays unpushed.
     let waited = tokio::time::timeout(
@@ -5935,7 +5936,7 @@ async fn push_kept(
         ));
         return;
     }
-    // Every commit that would go is scanned again (stage M3j review).
+    // Every commit that would go is scanned again.
     let from = cps
         .pushed
         .clone()
@@ -5985,7 +5986,7 @@ async fn push_kept(
 mod tests {
     use super::*;
 
-    /// Stage M4l C-R3 review: a run parked on a check waited for a result (not an answer).
+    /// A run parked on a check waited for a result (not an answer).
     #[test]
     fn a_parked_check_waits_for_a_result() {
         assert_eq!(parked_awaits(true, false), "a result");
@@ -5993,7 +5994,7 @@ mod tests {
         assert_eq!(parked_awaits(false, false), "an answer");
     }
 
-    /// Stage M4l C-R3 review: a fresh hold keeps the wait going; one no tick confirmed for
+    /// A fresh hold keeps the wait going; one no tick confirmed for
     /// `self_stop` ends it within a poll or two (the lost case is the same `may_write`).
     #[tokio::test]
     async fn write_right_gone_waits_while_held_and_ends_when_unconfirmed() {
@@ -6014,7 +6015,7 @@ mod tests {
         assert!(matches!(s, Stop::SelfStopped));
     }
 
-    /// Stage M4k C-W4 review item 4: a git call that ran out of time on a base is the
+    /// A git call that ran out of time on a base is the
     /// issuer's; plain local errors stay this computer's.
     #[test]
     fn base_refusals_map_timeouts_to_the_issuer_and_local_errors_to_this_computer() {
@@ -6143,7 +6144,7 @@ mod tests {
         assert_eq!(staged_bytes(&d, &[], dl).unwrap(), 3004);
         run(&["rm", "-q", "--cached", "a.txt"]);
         assert_eq!(staged_bytes(&d, &[], dl).unwrap(), 3000);
-        // A file name that looks like a status record is a path (stage M3j re-review).
+        // A file name that looks like a status record is a path.
         std::fs::write(d.join(": a b c"), "12345").unwrap();
         std::fs::write(d.join(":100644 100644 x y M"), "1").unwrap();
         run(&["add", "-A"]);

@@ -1,4 +1,4 @@
-//! Usage and budgets (stage M2e): token numbers per model, the runner's price table and the
+//! Usage and budgets: token numbers per model, the runner's price table and the
 //! cost it computes from it, the limits a task runs under, and the totals `runner status`
 //! shows. Pure code; the reading of the product's stream is in `worker::claude`, the
 //! enforcement in `job`.
@@ -31,8 +31,8 @@ pub const MAX_PRICE: f64 = 10_000.0;
 /// The largest cost budget per task accepted (dollars; the server's `MAX_COST_USD`).
 pub const MAX_COST: f64 = 1_000_000.0;
 
-/// When the built-in prices were read from the provider's price page. No prices were
-/// recorded in this repository when stage M2e was built, so the built-in table is empty:
+/// When the built-in prices were read from the provider's price page. No prices are
+/// recorded in this repository yet, so the built-in table is empty:
 /// every price comes from the runner settings (`[prices."<model>"]`) until it is filled.
 pub const PRICES_AS_OF: &str = "none recorded";
 
@@ -527,7 +527,7 @@ impl Crossed {
 }
 
 /// A task's own budget from its view, when the board has one (`task.budget.maxTokens`,
-/// `task.budget.maxCostUsd`; the server stage that adds them comes later, so absence and
+/// `task.budget.maxCostUsd`; absence and
 /// unreadable values mean no limit; a value of 0 is a limit of 0).
 pub fn task_budget(task: &serde_json::Value) -> Budget {
     let b = &task["budget"];

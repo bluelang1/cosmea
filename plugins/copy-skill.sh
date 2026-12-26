@@ -3,7 +3,7 @@
 # there. Run it after any change under skill/cosmea/; client/tests/wrappers.rs fails while a copy
 # differs. Takes no argument and reads nothing from the environment but its own location.
 #
-# A stage that adds a wrapper adds its folder name to the list below.
+# A change that adds a wrapper adds its folder name to the list below.
 set -eu
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)

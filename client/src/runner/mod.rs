@@ -1950,7 +1950,7 @@ impl Runner {
         if !accept.any {
             return;
         }
-        // Review item 4: a runner whose workers are off takes nothing, so it neither reads the
+        // A runner whose workers are off takes nothing, so it neither reads the
         // sign-in nor declares `accepts`.
         if !self.works() {
             self.set_status(|s| {

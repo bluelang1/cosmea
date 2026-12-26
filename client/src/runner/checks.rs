@@ -984,7 +984,7 @@ impl Job {
     }
 }
 
-/// Post a result for check `id` of `team`/`seq` (one log line when it is not taken). Stage
+/// Post a result for check `id` of `team`/`seq` (one log line when it is not taken).
 /// Keyed ([`check_key`] of `runner`) and sent again on no answer ([`post_keyed`]),
 /// so a lost answer neither loses the result nor turns its retry into a refusal; `resend`:
 /// [`Resend::long`] in a check job, [`Resend::short`] inside the relay's loop.

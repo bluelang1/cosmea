@@ -1,4 +1,4 @@
-//! Piece G (m4-plan §7.1): outside scanners read returned work on the issuer's computer before
+//! Outside scanners read returned work on the issuer's computer before
 //! it lands.
 //!
 //! [`run_scans`] runs, on a throwaway copy of a returned checkpoint (`tree`, never changed
@@ -21,7 +21,7 @@
 //! runs only with a local database (`[scanners] osv_db`), otherwise it is listed as not run
 //! ([`NEEDS_NETWORK`]). The runner itself makes no network call here. The proxy trick is best
 //! effort: a tool that ignores proxy variables could still reach the network (no firewall is
-//! set up); see the M4 plan §7.1 (design notes, not in this repository).
+//! set up).
 //!
 //! Reports go to files in the scratch folder (GuardDog's to stdout), read up to
 //! [`REPORT_MAX_BYTES`]. From a report only a rule id, a path and a line are kept, never the
@@ -37,7 +37,7 @@
 //! (`gitleaks:allow`, `nosemgrep`, `osv-scanner: ignore`) is a finding ([`SILENCER_RULE`]).
 //!
 //! Holding ([`ScanReport::held`]): any finding of any tool holds the work for a person
-//! (gitleaks and the project rules by the plan; OSV-Scanner and GuardDog too, since a
+//! (gitleaks and the project rules; OSV-Scanner and GuardDog too, since a
 //! known-vulnerable or suspicious dependency added by another account is for a person to
 //! accept). A present tool that crashes, writes no readable report, reports errors of its own,
 //! says by its exit code that it found something its report does not show, writes too much or

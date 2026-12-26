@@ -1,6 +1,5 @@
-//! Stages M5k1 and M5k2: checks on the workflow files that build a release. They are read as
-//! text: no YAML crate, no network, nothing is started. What each rule is for: the stage M5k1
-//! and M5k2 design notes (not in this repository).
+//! Checks on the workflow files that build a release. They are read as
+//! text: no YAML crate, no network, nothing is started.
 //!
 //! The build and release workflows may only hold what is listed here: keys, jobs, runners,
 //! actions, artifacts, expressions and shell lines. **A failure after an intended change is expected:
@@ -463,7 +462,7 @@ const CI_SECRETS: [&str; 3] = [
 /// What starts `ci.yml`. A tag or a manual start has no place there: that is `release.yml`.
 const CI_ON: [&str; 3] = ["pull_request:", "push:", "branches: [main]"];
 
-/// The jobs of `ci.yml`. A stage that adds a job adds it here, and its actions to `CI_USES`.
+/// The jobs of `ci.yml`. A change that adds a job adds it here, and its actions to `CI_USES`.
 const CI_JOBS: [&str; 6] = [
     "secrets",
     "rust",

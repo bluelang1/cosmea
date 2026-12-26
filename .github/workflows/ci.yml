@@ -139,7 +139,7 @@ jobs:
           $w cosmea version
           $w socat -V | head -n 2
           test "$(docker run --rm --pull never cosmea/worker:ci id -u)" = 10001
-      # Stage M5g: the image's Claude Code reads the plugin and the marketplace file as it
+      # The image's Claude Code reads the plugin and the marketplace file as it
       # would on install. Only the two folders are mounted, read-only; no network, no sign-in,
       # no model. `--strict` fails on warnings too (an unknown key, a missing version).
       - name: Claude Code accepts the plugin and the marketplace file

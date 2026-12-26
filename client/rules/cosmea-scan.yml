@@ -1,5 +1,4 @@
-# cosmea's own scan rules (piece G, the M4 plan section 7.1, design notes not in this
-# repository), written for this project from scratch. Run by the Semgrep or Opengrep engine
+# cosmea's own scan rules, written for this project from scratch. Run by the Semgrep or Opengrep engine
 # the user installed, on returned work (another account's code) before it lands; any match
 # holds the work for a person.
 #

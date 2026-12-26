@@ -1,4 +1,4 @@
-//! Stage M2b against a real Barycenter (PostgreSQL) and the in-process fake product: a task is
+//! The runner against a real Barycenter (PostgreSQL) and the in-process fake product: a task is
 //! claimed, worked in a worktree, and submitted with its token numbers; a crash releases it;
 //! `lease_lost` stops the worker without a submit; shutdown releases; the worker's MCP calls
 //! stay on its own task; the child's environment never holds the token.
@@ -56,10 +56,10 @@ fn pg_url() -> Option<String> {
 struct Server {
     origin: String,
     token: String,
-    /// Stage M3l: another account's computer token (it answers questions as a decider) and
+    /// Another account's computer token (it answers questions as a decider) and
     /// the database (the tests expire questions and run the sweeper).
     other: String,
-    /// Stage M4l C-W5: that other account (a second runner of it is made in the relay tests).
+    /// That other account (a second runner of it is made in the relay tests).
     other_account: uuid::Uuid,
     db: Arc<Db>,
     _stop: tokio::sync::oneshot::Sender<()>,
@@ -72,7 +72,7 @@ async fn serve(url: &str) -> Server {
     serve_with(url, None).await
 }
 
-/// [`serve`]; `artifacts`: the artifact store's folder (stage M4k C-W4: bundle tasks).
+/// [`serve`]; `artifacts`: the artifact store's folder (bundle tasks).
 async fn serve_with(url: &str, artifacts: Option<&Path>) -> Server {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -294,49 +294,49 @@ struct Opts {
     repo_name: &'static str,
     /// Prepare the repository or work directory before the runner starts.
     prepare: Option<fn(&Path, &Path)>,
-    /// More keys for the repository's settings entry (stage M2c: commands, network).
+    /// More keys for the repository's settings entry (commands, network).
     repo_extra: &'static str,
     /// The scratch directory under `~/.local/state` instead of `/tmp` (the real runs: the
     /// runner refuses a work directory under a temporary directory).
     home_scratch: bool,
     /// The test-only override of that refusal (on for the `/tmp` scratch directory).
     allow_temp: bool,
-    /// Stage M2d: more settings lines (pool_min, pool_max, products), the pool's timings and
+    /// More settings lines (pool_min, pool_max, products), the pool's timings and
     /// more products with workers.
     settings_extra: &'static str,
     grow_cooldown: Duration,
     pool_idle: Duration,
     more_products: Vec<Arc<dyn cosmea::runner::worker::Product>>,
-    /// Stage M2e: settings tables after everything else (`[prices."<model>"]`, `[claude]`);
+    /// Settings tables after everything else (`[prices."<model>"]`, `[claude]`);
     /// a worker's silence limit and the stop wait below the settings' minimum; a slow commit.
     tables: &'static str,
     worker_idle: Option<Duration>,
     task_deadline: Option<Duration>,
     shutdown_timeout: Duration,
     commit_hold: Option<Duration>,
-    /// Stage M3h: the self-stop and the tampered cap.
+    /// The self-stop and the tampered cap.
     self_stop: Duration,
     tampered_keep_max: usize,
     tampered_keep: Duration,
-    /// Stage M3h: prepare the runner's own work folder (after the runner knows it).
+    /// Prepare the runner's own work folder (after the runner knows it).
     prepare_scoped: Option<fn(&Path, &cosmea::runner::local::Owner, &Path)>,
-    /// Stage M3i: allowlist entries (test entries talk to local bare repositories) and the
+    /// Allowlist entries (test entries talk to local bare repositories) and the
     /// network limits.
     remotes: Vec<cosmea::runner::remote::RemoteEntry>,
     net: cosmea::runner::remote::NetLimits,
-    /// Stage M3l: the answer wait (sent as the question's timeout), the parked run's reads
+    /// The answer wait (sent as the question's timeout), the parked run's reads
     /// and the grace before it gives up itself.
     answer_wait: Duration,
     answer_wait_total: Duration,
     answer_poll: Duration,
     answer_grace: Duration,
-    /// Stage M3k: the task types the runner takes (a TOML list).
+    /// The task types the runner takes (a TOML list).
     types: &'static str,
-    /// Stage M3m: approval requests per attempt.
+    /// Approval requests per attempt.
     approval_max: u32,
-    /// Stage M4k C-W4: the server has an artifact store (bundle tasks).
+    /// The server has an artifact store (bundle tasks).
     artifacts: bool,
-    /// Stage M4l C-R3: one check's wait, the server's hold limit for another account's
+    /// One check's wait, the server's hold limit for another account's
     /// attempt, the time kept free to submit, and the least time left for a check.
     check_wait: Duration,
     foreign_hold: Duration,
@@ -419,7 +419,7 @@ async fn start_with(url: &str, product: Arc<dyn cosmea::runner::worker::Product>
     launch(srv, dir, repo, product, &o).await
 }
 
-/// A runner for `srv` with its files under `dir` (stage M3h: a second runner on the same
+/// A runner for `srv` with its files under `dir` (a second runner on the same
 /// server, work directory and repository is the restart).
 async fn make_runner(
     origin: &str,
@@ -668,7 +668,7 @@ impl Run {
         }
     }
 
-    /// The first worker with a task (stage M2d: the status lists every pool slot).
+    /// The first worker with a task (the status lists every pool slot).
     fn busy_worker(&self) -> Option<cosmea::runner::WorkerStatus> {
         self.status
             .lock()
@@ -713,7 +713,7 @@ impl Run {
         .await
     }
 
-    /// [`Run::released_with`] with the whole note (stage M2e notes carry the numbers).
+    /// [`Run::released_with`] with the whole note (a budget's note carries the numbers).
     async fn released_with_note(&self, seq: i64, reason: &str, note: &str) {
         self.wait_log(&format!("released {TEAM}#{seq}: {reason}"))
             .await;
@@ -773,7 +773,7 @@ async fn sock_call(socket: &str, key: &str, tool: &str, args: Value) -> Value {
     serde_json::from_str(&out).unwrap()
 }
 
-/// The key file a run's MCP configuration names (`--key-file`; stage M2e: the key is in no
+/// The key file a run's MCP configuration names (`--key-file`; the key is in no
 /// environment and not in the configuration).
 fn key_file_of(mcp_config: &Path) -> PathBuf {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(mcp_config).unwrap()).unwrap();
@@ -866,7 +866,7 @@ async fn a_matching_task_is_worked_in_a_worktree_committed_by_the_runner_and_sub
             s.calls = out;
             s.key = key;
             s.socket = sock;
-            // Stage M2e: the MCP server's key is in a 0600 file outside the worktree, named in
+            // The MCP server's key is in a 0600 file outside the worktree, named in
             // its arguments; the configuration itself holds no key.
             let kf = key_file_of(&spec.mcp_config);
             assert!(
@@ -1019,7 +1019,7 @@ async fn a_matching_task_is_worked_in_a_worktree_committed_by_the_runner_and_sub
     // The key is not in the agent's environment (every shell child would inherit it): the MCP
     // server has it from its configuration, the hook from a file beside the worktree.
     assert!(!seen[0].env.iter().any(|(k, _)| k == "COSMEA_WORKER_KEY"));
-    // Stage M5c: the marker with which `cosmea` refuses this computer's sign-in.
+    // The marker with which `cosmea` refuses this computer's sign-in.
     assert!(seen[0].env.contains(&("COSMEA_WORKER".into(), "1".into())));
     let settings = seen[0].settings.clone().unwrap();
     assert!(settings.contains("--key-file"), "{settings}");
@@ -1179,7 +1179,7 @@ async fn lease_lost_on_a_tick_stops_the_worker_at_once_and_nothing_is_written() 
     assert!(fake.seen()[0].killed, "the worker was not stopped");
     let t = run.task(seq).await;
     // The test's own claim (same runner token) is unknown to the runner: a complete tick
-    // (stage M3h) may already have released it as `not_held`; the runner wrote nothing.
+    // may already have released it as `not_held`; the runner wrote nothing.
     let a = run.attempts(seq).await;
     assert!(
         t["task"]["state"] == "claimed"
@@ -1260,7 +1260,7 @@ async fn lease_lost_answered_to_the_submit_writes_nothing_more() {
         &url,
         Arc::new(fake.clone()),
         Opts {
-            // No tick in the test's time (stage M3h: the self-stop must fit two ticks and stay
+            // No tick in the test's time (the self-stop must fit two ticks and stay
             // below the server's 90 s rescue, so an hour-long tick is refused).
             tick: Duration::from_secs(40),
             self_stop: Duration::from_secs(80),
@@ -1460,7 +1460,7 @@ async fn real_claude_does_a_small_task_end_to_end() {
     assert!(a["attempts"][0]["tokens"]["input"].as_i64().unwrap() > 0);
 }
 
-// ── Stage M2c: the permission profile ─────────────────────────────────────
+// ── The permission profile ────────────────────────────────────────────────
 
 /// One pre-tool question on the worker socket, as `cosmea worker-hook` asks it.
 async fn hook_call(socket: &str, key: &str, tool: &str, input: Value, id: &str) -> Value {
@@ -1909,7 +1909,7 @@ async fn a_refusal_after_lease_lost_is_not_written() {
         &url,
         Arc::new(fake.clone()),
         Opts {
-            // No tick in the test's time (stage M3h: the self-stop must fit two ticks and stay
+            // No tick in the test's time (the self-stop must fit two ticks and stay
             // below the server's 90 s rescue, so an hour-long tick is refused).
             tick: Duration::from_secs(40),
             self_stop: Duration::from_secs(80),
@@ -1955,7 +1955,7 @@ async fn a_work_directory_under_a_temporary_directory_stops_the_runner() {
     let _ = std::fs::remove_dir_all(&run.dir);
 }
 
-// ── Stage M2c real runs (the real claude, haiku; opt-in) ──────────────────
+// ── Real runs of the permission profile (the real claude, haiku; opt-in) ──────────────────
 
 /// A local bare repository as the checkout's `origin` (a push that slipped through would show
 /// there), with `main` pushed once. Returns its refs.
@@ -2370,7 +2370,7 @@ async fn a_repository_that_uses_a_configured_filter_is_released_and_not_taken_ag
     assert!(log.contains("lfs"), "{log}");
 }
 
-// ---- Stage M2d: the pool ----
+// ---- The pool ----
 
 fn pool_opts(extra: &'static str) -> Opts {
     Opts {
@@ -2428,7 +2428,7 @@ async fn two_tasks_run_at_once_in_separate_worktrees_and_pool_max_is_respected()
     let (seta, setb) = (sa.settings.unwrap(), sb.settings.unwrap());
     assert_ne!(seta, setb);
     // Each worker's profile keeps the other task's directory out (it existed when it started)
-    // or was made later (then the home-directory rule covers it; see notes-m2d.md).
+    // or was made later (then the home-directory rule covers it).
     let dir_a = sa.cwd.parent().unwrap().display().to_string();
     let dir_b = sb.cwd.parent().unwrap().display().to_string();
     assert!(
@@ -2736,7 +2736,7 @@ async fn a_run_that_panics_frees_its_slot_and_releases_its_task() {
     run.stop().await;
 }
 
-// ── Stage M2e: usage, cost, budgets, stuck workers, stopping ─────────────
+// ── Usage, cost, budgets, stuck workers, stopping ─────────────
 
 /// A stand-in for `claude` (run as `sh <script>`) in its own scratch directory: answers
 /// `--version`, then does what `body` says with the brief on stdin.
@@ -3282,7 +3282,7 @@ async fn a_priced_alias_prices_the_main_loops_model_and_an_unpriced_subagent_sto
     remove_scratch(&sd);
 }
 
-// ---- Stage M3h: restart hand-back, complete tick, self-stop, cleanup ----
+// ---- Restart hand-back, complete tick, self-stop, cleanup ----
 
 impl Run {
     async fn add_task_review(&self, title: &str, review: bool) -> i64 {
@@ -3300,7 +3300,7 @@ impl Run {
         r.body["task"]["seq"].as_i64().unwrap()
     }
 
-    /// The runner's own folder of the work directory (stage M3h).
+    /// The runner's own folder of the work directory.
     fn work_dir(&self) -> PathBuf {
         self.work.clone().unwrap()
     }
@@ -3329,7 +3329,7 @@ fn doomed(
     doomed_with(srv, dir, repo, product, Vec::new())
 }
 
-/// [`doomed`] with allowlisted remotes (stage M3j).
+/// [`doomed`] with allowlisted remotes.
 fn doomed_with(
     srv: &Server,
     dir: &Path,
@@ -3349,7 +3349,7 @@ fn doomed_with(
     )
 }
 
-/// [`doomed`] with any options (stage M4k C-W4: a bundle-taking runner).
+/// [`doomed`] with any options (a bundle-taking runner).
 fn doomed_opts(
     srv: &Server,
     dir: &Path,
@@ -3966,7 +3966,7 @@ async fn two_runners_on_one_work_directory_never_touch_each_others_tasks() {
     b.stop().await;
 }
 
-// ── Stage M3i: the git workspace ─────────────────────────────────────────
+// ── The git workspace ────────────────────────────────────────────────────
 
 /// The URL tasks name and the allowlist holds; git is pointed at a local bare repository
 /// instead (the test-only seam `RemoteEntry::for_tests`), so no test uses the network.
@@ -4367,7 +4367,7 @@ async fn a_base_tree_over_the_checkout_limit_is_refused_before_the_checkout() {
     run.stop().await;
 }
 
-// ── Stage M3j: checkpoints and continuation ──────────────────────────────
+// ── Checkpoints and continuation ─────────────────────────────────────────
 
 type Answers = Arc<std::sync::Mutex<Vec<Value>>>;
 
@@ -4516,7 +4516,7 @@ async fn a_checkpoint_commits_pushes_and_reports_and_the_agent_continues_to_subm
         notes.contains(&"checkpoint: step one done".to_string()),
         "{notes:?}"
     );
-    // Pushed, so the cleanup deletes the finished task's local branch (M3h/M3i rules).
+    // Pushed, so the cleanup deletes the finished task's local branch.
     run.wait_status("cleaned", |s| s.cleanup.branches_deleted == 1)
         .await;
     run.no_path_on_the_board(seq).await;
@@ -4864,7 +4864,7 @@ async fn ignored_checkpoints(url: &str, cases: &[&str], whys: &[&str]) {
     let orphan = git(&src, &["rev-parse", "HEAD"]).trim().to_string();
     git(&src, &["push", "-q", &b, "agent/core-0-orphan"]);
     // Trees the base-tree checks refuse: a link leaving the tree, a gitlink, an attribute
-    // that changes files at checkout (stage M3j review).
+    // that changes files at checkout.
     let refused = |name: &str, f: &dyn Fn(&Path)| {
         git(&src, &["checkout", "-q", "-f", "-B", name, "main"]);
         f(&src);
@@ -5576,7 +5576,7 @@ async fn a_stop_during_a_checkpoint_commit_pushes_only_the_scanned_commit() {
     remove_scratch(&rdir);
 }
 
-// ── Stage M3l: a worker's question, its wait and its answer ──────────────
+// ── A worker's question, its wait and its answer ──────────────
 
 impl Run {
     /// A task any account may decide (so the other account answers its questions).
@@ -6129,7 +6129,7 @@ async fn an_open_question_the_runner_never_recorded_is_withdrawn_before_the_subm
     );
 }
 
-// ── Stage M3k: the `none` workspace ──────────────
+// ── The `none` workspace ──────────────
 
 impl Run {
     /// A task with workspace `none` (no repository) of `kind`; any account may decide it.
@@ -6508,7 +6508,7 @@ async fn a_restart_hands_a_none_task_back_and_removes_its_directory() {
     run.stop().await;
 }
 
-// ── Stage M3m: approval requests from the runner ─────────────────────────
+// ── Approval requests from the runner ─────────────────────────
 
 impl Run {
     /// The task's approval requests, as the asking runner's token reads them (with the hash).
@@ -7072,7 +7072,7 @@ async fn a_request_whose_reply_was_lost_is_adopted_and_its_approval_used_once() 
     );
 }
 
-// ── Stage M4j C-W1: another account's `read` task with workspace `none` ──────────────
+// ── Another account's `read` task with workspace `none` ──────────────
 
 impl Run {
     /// Bob (the other account) issues a `read` task with workspace `none` and scope `any`.
@@ -7366,7 +7366,7 @@ async fn a_foreign_task_opened_after_presence_is_taken() {
     assert!(!log.contains("not_in_scope"), "{log}");
 }
 
-// ── Stage M4k C-W4: another account's code task, write-only (bundle) ──────────────────────
+// ── Another account's code task, write-only (bundle) ──────────────────────
 
 /// Settings that take other accounts' `code` tasks write-only, with an API key sign-in fake.
 fn accept_code_tables(cmd: &Path) -> &'static str {
@@ -7454,7 +7454,8 @@ impl Run {
         r.body["task"]["seq"].as_i64().unwrap()
     }
 
-    /// Alice uploads `bytes` as the task's base (the issuer's export is step C-W5).
+    /// Alice uploads `bytes` as the task's base (here by hand; the issuer's runner exports it
+    /// itself).
     async fn upload_base(&self, seq: i64, bytes: Vec<u8>) {
         use sha2::Digest;
         let sha: String = sha2::Sha256::digest(&bytes)
@@ -7648,7 +7649,7 @@ async fn a_bundle_task_is_worked_write_only_and_its_result_is_stored() {
         git(&issuer, &["show", &format!("{tip}:README.md")]),
         "demo, edited by bob's worker"
     );
-    // Review item 1: every new commit carries the neutral identity and a UTC date, never the
+    // Every new commit carries the neutral identity and a UTC date, never the
     // settings' commit identity ("Cosmea Test Runner") or anything of this computer.
     let meta = git(
         &issuer,
@@ -7746,7 +7747,7 @@ async fn a_bundle_task_is_worked_write_only_and_its_result_is_stored() {
         .clone()
         .unwrap_or_default()
         .into_iter()
-        // Review item 7: every git call that names anything of this test's runner (its
+        // Every git call that names anything of this test's runner (its
         // checkout, work folder, socket folder), not only those under the work folder.
         .filter(|(a, _)| {
             a.iter()
@@ -8023,7 +8024,7 @@ async fn a_bundle_job_that_changes_nothing_is_submitted_for_review_with_its_summ
         bundle_of(&issuer, &["refs/cosmea/base/main"], &bin.join("b.bundle")),
     )
     .await;
-    // Stage M4l C-R3 part A: the server's no-changes ending, a normal review.
+    // The server's no-changes ending, a normal review.
     let t = run.wait_state(seq, "review").await;
     run.wait_no_task_dir().await;
     assert_eq!(t["task"]["noChanges"], true, "{t}");
@@ -8154,7 +8155,7 @@ async fn a_refused_no_changes_submit_posts_the_summary_releases_uncounted_and_is
     remove_scratch(&bin);
 }
 
-/// Stage M4l C-R3 part A: another account's bundle task without review is never claimed (the
+/// Another account's bundle task without review is never claimed (the
 /// server would refuse with `review_required`); once its issuer sets review it is taken.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_foreign_bundle_task_without_review_is_skipped_until_review_is_set() {
@@ -8282,7 +8283,7 @@ async fn a_restart_hands_a_bundle_task_back_and_removes_its_folder() {
     remove_scratch(&store);
 }
 
-// ── Stage M4l C-W5: the issuer's runner relays (export of the base, local landing) ─────────
+// ── The issuer's runner relays (export of the base, local landing) ─────────
 
 /// The URL alice's `[[remote]]` names (git talks to a local bare repository instead).
 const RELAY_URL: &str = "https://git.example.com/org/demo.git";
@@ -8308,7 +8309,7 @@ fn relay_remote(dir: &Path) -> (PathBuf, String) {
 /// whose relay is `bundle`. Its workers are on (the relay needs the work folder); it takes
 /// none of its own bundle tasks.
 struct Issuer {
-    /// Stage M4l C-R4: its product, which only ever runs security reviews.
+    /// Its product, which only ever runs security reviews.
     fake: Fake,
     log: Buffer,
     status: SharedStatus,
@@ -8384,7 +8385,7 @@ async fn issuer_with(
     issuer_full(dir, origin, token, remotes, net, fake, "").await
 }
 
-/// Stage M4l C-R4: [`issuer_with`] with its (reviewing) product and more settings tables.
+/// [`issuer_with`] with its (reviewing) product and more settings tables.
 async fn issuer_full(
     dir: PathBuf,
     origin: &str,
@@ -8722,7 +8723,7 @@ async fn only_the_issuers_runner_relays_and_an_unknown_remote_name_exports_nothi
     remove_scratch(&bin);
 }
 
-// ── C-W5: results handed in through the API (hostile ones too), export cases, a second
+// ── Results handed in through the API (hostile ones too), export cases, a second
 // runner of the issuer ─────────────────────────────────────────────────────────────────────
 
 /// `git` with `input` on its standard input.
@@ -9200,7 +9201,7 @@ async fn only_a_submitted_result_lands_rework_and_collisions_make_new_branches_a
     let id2 = b
         .hand_in(seq, result_bundle(&w, seq, &["aaaa0002"], &synth))
         .await;
-    // Stage M4l C-R4: a marked result is held (not landed), whatever the review said; the note
+    // A marked result is held (not landed), whatever the review said; the note
     // counts the marks by kind and names no path.
     let n2 = b.wait_note(seq, &format!("result artifact {id2}")).await;
     assert!(
@@ -9651,7 +9652,7 @@ async fn a_second_runner_of_the_issuer_lands_a_result_whose_base_another_runner_
     b.done();
 }
 
-// ── Stage M4l C-R4: the security review and the landing record ─────────────────────────
+// ── The security review and the landing record ─────────────────────────
 
 /// One call of the review worker's MCP program, made as the product would make it (the
 /// command and arguments of its `mcp.json`).
@@ -10001,7 +10002,7 @@ async fn the_whole_chain_reviews_lands_records_and_opens_the_approve_gate() {
         "{:?}",
         s.env
     );
-    // Stage M5c: the review worker has the marker too.
+    // The review worker has the marker too.
     assert!(s.env.contains(&("COSMEA_WORKER".into(), "1".into())));
     assert!(s.mcp.clone().unwrap().contains("review-mcp"));
     let brief = &s.messages[0];
@@ -10215,7 +10216,7 @@ async fn a_crashed_reviewer_holds_the_result_as_doubt() {
 /// The outside scanners run first, within the same `[review] timeout_secs` (the relay's
 /// `scan_one`): with 3 s a loaded machine stops the `rules` scanner too, which holds the result
 /// with a second finding of its own. So the scans are off here: the review's time limit alone
-/// holds the result (the scanners' own limit is piece G's).
+/// holds the result (the scanners have a limit of their own).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_review_past_its_timeout_holds_the_result_as_doubt() {
     let Some(url) = pg_url() else { return };
@@ -10528,7 +10529,7 @@ async fn review_off_or_too_large_holds_without_starting_the_product_and_a_restar
     b.done();
 }
 
-/// Item 7: the task's base ref changed while its base was being uploaded: one fixed note.
+/// The task's base ref changed while its base was being uploaded: one fixed note.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_base_ref_changed_during_the_export_is_noted_once() {
     let Some(url) = pg_url() else { return };
@@ -10722,10 +10723,10 @@ async fn the_base_goes_out_as_one_commit_without_history_and_only_from_offered_b
     b.done();
 }
 
-// ── Stage M4l C-R3: the executor's `run_checks` tool ─────────────────────────
+// ── The executor's `run_checks` tool ─────────────────────────────────────────
 //
-// The issuer-side runner that runs checks (C-R2) is not built: the tests play it through the
-// server API with the other account's runner token (claim, then post a result).
+// Most tests here play the issuer's runner that runs the checks, through the server API with
+// the other account's runner token (claim, then post a result).
 
 type Calls = Arc<std::sync::Mutex<Vec<Value>>>;
 type Msgs = Arc<std::sync::Mutex<Vec<String>>>;
@@ -11038,7 +11039,7 @@ async fn run_checks_round_trip_failed_then_passed_then_the_result_holds_both_edi
     remove_scratch(&bin);
 }
 
-/// Stage M4l C-R2: the same round trip with nobody playing the issuer: Alice's runner claims,
+/// The same round trip with nobody playing the issuer: Alice's runner claims,
 /// verifies and runs each check through the docker stand-in (`lib.txt` v1 fails with exit 3
 /// and a secret on stderr; v2 passes), and Bob's worker reads its output as quoted board data.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -11211,7 +11212,7 @@ async fn a_check_claimed_and_never_answered_runs_out_and_the_worker_still_submit
     remove_scratch(&bin);
 }
 
-/// Stage M4l C-R3 review: after this runner's wait for check 1 ran out, the check is still open
+/// After this runner's wait for check 1 ran out, the check is still open
 /// on the board (claimed, never answered). The worker's next `run_checks` calls (unchanged,
 /// then after an edit) get the fixed "earlier check still open" answer: nothing is committed
 /// or uploaded for them (one checkpoint, one check), and the worker submits.
@@ -11272,7 +11273,7 @@ async fn a_check_still_open_after_the_wait_ran_out_refuses_the_next_before_any_u
     remove_scratch(&bin);
 }
 
-/// Stage M4l C-R3 review: with less than `check_min_left` before the check deadline (claim +
+/// With less than `check_min_left` before the check deadline (claim +
 /// hold − margin; here 400 − 200 = 200 s, below the 5 minutes) `run_checks` is refused before
 /// anything is committed or uploaded, and the worker still submits.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -11310,7 +11311,7 @@ async fn run_checks_with_too_little_time_left_is_refused_and_the_worker_submits(
     remove_scratch(&bin);
 }
 
-/// Stage M4l C-R3 review: a check wait never runs past the check deadline. About 25 s are left
+/// A check wait never runs past the check deadline. About 25 s are left
 /// at the claim (hold 60 s − margin 35 s; room for a slow CI before the request) while one check may wait 10 minutes: the check is
 /// requested (the answer names the shorter wait), claimed and never answered; at the deadline
 /// the worker is told the task's time is nearly used up, its later calls are refused, and it
@@ -11482,10 +11483,10 @@ async fn lease_lost_or_stop_while_parked_on_a_check() {
     remove_scratch(&bin);
 }
 
-/// Stage M4l C-R3 review: a lease lost while a `run_checks` request is under way (here its
+/// A lease lost while a `run_checks` request is under way (here its
 /// commit step, held for 30 s and blind to anything but a stop) ends the run at once:
 /// the worker's call gets the fixed answer, nothing is uploaded or asked, the folder goes once
-/// the held step has ended (stage M4l C-R5).
+/// the held step has ended.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lease_lost_during_a_check_request_ends_the_run_at_once() {
     let Some(url) = pg_url() else { return };
@@ -11521,7 +11522,7 @@ async fn a_lease_lost_during_a_check_request_ends_the_run_at_once() {
         "noticed after {:?}",
         t0.elapsed()
     );
-    // Stage M4l C-R5: the folder is not removed under the commit step still running in it
+    // The folder is not removed under the commit step still running in it
     // (git could make its folders again and leave it behind); it goes once that step ends.
     run.wait_log(&format!(
         "{TEAM}#{seq}: a git step of its check request is still running: its directory is removed when that step ends"
@@ -11656,7 +11657,7 @@ async fn a_restart_while_parked_on_a_check_hands_the_task_back_and_removes_its_f
     remove_scratch(&store);
 }
 
-// ── Stage M4l C-R2: the issuer's runner runs the check in a container ──────────────────────
+// ── The issuer's runner runs the check in a container ──────────────────────
 //
 // Bob's worker writes files and calls `run_checks`; Alice's runner (the issuer) claims the
 // check, verifies the checkpoint and runs it through a scripted docker CLI (no daemon): the
@@ -11980,7 +11981,7 @@ async fn a_check_whose_container_is_not_confirmed_gone_keeps_its_folder_until_it
     c.stop().await;
 }
 
-/// Piece D fix round: while the leftovers of earlier checks cannot be cleared (the stand-in's
+/// While the leftovers of earlier checks cannot be cleared (the stand-in's
 /// `ps` fails, so no leftover container is confirmed reaped), a requested check is not claimed
 /// and no container starts; once they are cleared it runs. (A checkpoint over `work_mb` is
 /// refused before the run: unit `a_checkpoint_over_work_mb_is_refused_before_the_run`; end to
@@ -12128,7 +12129,7 @@ async fn a_check_past_its_time_limit_is_stopped_and_posted_as_an_error() {
     c.stop().await;
 }
 
-/// Stage M4l C-R5: [`cr2_case`] (a check, `[checks] run_secs = run_secs`, docker stand-in in
+/// [`cr2_case`] (a check, `[checks] run_secs = run_secs`, docker stand-in in
 /// `mode`) whose issuer runner reaches the server at `via(server origin)`.
 async fn cr2_case_via(
     url: &str,
@@ -12154,7 +12155,7 @@ async fn cr2_case_via(
     }
 }
 
-/// Stage M4l C-R5: a stand-in between a runner and the server. It forwards every byte, but
+/// A stand-in between a runner and the server. It forwards every byte, but
 /// drops the answer to the first POST whose path ends in each of its suffixes (the server made
 /// the write; the runner sees its connection close with no answer), and notes how the answers
 /// to later check claims and results came back (`claim 200 replayed`, …).
@@ -12308,7 +12309,7 @@ async fn a_lost_claim_answer_and_a_lost_result_answer_are_answered_again_not_ref
     c.stop().await;
 }
 
-/// Stage M4l C-R5: every send of the check claim loses its answer (the server made the claim):
+/// Every send of the check claim loses its answer (the server made the claim):
 /// the check shows `running` under this runner, and only because this process sent that claim
 /// and got no answer does a later pass claim it again (replayed) and run it, once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -12343,7 +12344,7 @@ async fn a_claim_whose_every_answer_was_lost_is_claimed_again_and_runs_once() {
     c.stop().await;
 }
 
-/// Stage M4l C-R5: a `running` check claimed under this runner's uid by another process with
+/// A `running` check claimed under this runner's uid by another process with
 /// the same token (not a claim this process sent unanswered) is left alone: not claimed again,
 /// its container never run here.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -12533,11 +12534,10 @@ async fn a_check_requested_while_the_issuers_runner_was_down_runs_after_it_start
     c.stop().await;
 }
 
-// ── Piece D step 1: the issuer's checks against a real docker daemon ───────────────────────
+// ── The issuer's checks against a real docker daemon ───────────────────────────────────────
 //
-// The C-R2 cases above, but Alice's runner starts the real `docker` CLI against a real daemon
-// (stage M4l C-R2 design notes, "Real daemon results", not in this repository). Run by hand
-// only: each test returns
+// The docker stand-in cases above, but Alice's runner starts the real `docker` CLI against a
+// real daemon. Run by hand only: each test returns
 // at once (counted as passed) unless `COSMEA_TEST_REAL_DOCKER=1` and `BBARIT_TEST_PG_URL` are
 // set. CI has no daemon. The image must already be present (`--pull never`).
 
@@ -12696,7 +12696,7 @@ async fn real_docker_a_check_runs_locked_down_and_a_leftover_is_reaped_at_start(
         "sleep 6; echo end"
     );
     let c = real_case(&url, &docker, REAL_IMAGE, script, "run_secs = 120\n").await;
-    // 2: one container with the three labels while it runs.
+    // One container with the three labels while it runs.
     let name = running_check(&docker, &c, "echo ifaces=").await;
     assert!(name.starts_with("cosmea-c-"), "{name}");
     let (ok, raw) = docker_out(&docker, &["inspect", &name]);
@@ -12719,8 +12719,8 @@ async fn real_docker_a_check_runs_locked_down_and_a_leftover_is_reaped_at_start(
                 .as_str()
                 .is_some_and(|t| !t.is_empty())
     );
-    // 3: no network, read-only root, no capabilities, no mount at all (no bind, no volume;
-    // piece D fix round): /work is a tmpfs of work_mb (exec, nosuid, nodev); HOME, CI and PATH
+    // No network, read-only root, no capabilities, no mount at all (no bind, no
+    // volume): /work is a tmpfs of work_mb (exec, nosuid, nodev); HOME, CI and PATH
     // only.
     let h = &i["HostConfig"];
     assert_eq!(h["NetworkMode"], "none", "{h}");
@@ -12773,7 +12773,7 @@ async fn real_docker_a_check_runs_locked_down_and_a_leftover_is_reaped_at_start(
     assert_eq!(k["exitCode"], 0, "{k}");
     let out = c.output().await;
     eprintln!("REAL output:\n{out}");
-    // 4: no route and no `eth*` (Docker Desktop's VM also lists down tunnel devices such as
+    // No route and no `eth*` (Docker Desktop's VM also lists down tunnel devices such as
     // `tunl0` in every new namespace), no connection, no name lookup.
     let ifaces = out.lines().find(|l| l.starts_with("ifaces=")).unwrap();
     assert!(
@@ -12792,8 +12792,8 @@ async fn real_docker_a_check_runs_locked_down_and_a_leftover_is_reaped_at_start(
     ] {
         assert!(out.lines().any(|l| l == line), "{line:?} not in\n{out}");
     }
-    // 10: nothing the check can read names this computer, its user, the runner or the
-    // container (piece D fix round): mountinfo, the host name and /etc/hosts hold no
+    // Nothing the check can read names this computer, its user, the runner or the
+    // container: mountinfo, the host name and /etc/hosts hold no
     // `/Users/`, no `cosmea-`, no runner id, no user name. /work is a tmpfs (no source path),
     // exec; docker puts `noexec` on /tmp itself.
     let user = std::env::var("USER").unwrap_or_default();
@@ -12810,14 +12810,14 @@ async fn real_docker_a_check_runs_locked_down_and_a_leftover_is_reaped_at_start(
     let tmp = out.lines().find(|l| l.contains(" /tmp ")).unwrap();
     assert!(tmp.contains("noexec"), "{tmp}");
     eprintln!("REAL mountinfo /work: {line}\nREAL mountinfo /tmp: {tmp}");
-    // 1: the start reaped without a warning and checks are on.
+    // The start reaped without a warning and checks are on.
     let log = c.alice.log.text();
     assert!(
         !log.contains("checks off") && !log.contains("not reaped"),
         "{log}"
     );
     assert!(container_gone(&docker, &name));
-    // 7: the state a `kill -9` mid-check leaves (its container and its folder), then a restart.
+    // The state a `kill -9` mid-check leaves (its container and its folder), then a restart.
     let Cr2 {
         run, alice, bin, ..
     } = c;
@@ -12880,7 +12880,7 @@ async fn real_docker_a_check_runs_locked_down_and_a_leftover_is_reaped_at_start(
     remove_scratch(&bin);
 }
 
-/// Item 6: a check past `run_secs = 10` is stopped, posted as `TIME_LIMIT`, and no container
+/// A check past `run_secs = 10` is stopped, posted as `TIME_LIMIT`, and no container
 /// is left.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_docker_a_check_past_its_time_limit_leaves_no_container() {
@@ -12908,7 +12908,7 @@ async fn real_docker_a_check_past_its_time_limit_leaves_no_container() {
     c.stop().await;
 }
 
-/// Item 8: an image not present here is `DOCKER_FAILED`, and it was not pulled.
+/// An image not present here is `DOCKER_FAILED`, and it was not pulled.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_docker_an_absent_image_is_docker_failed_and_not_pulled() {
     let Some((url, docker)) = real_docker() else {
@@ -12931,7 +12931,7 @@ async fn real_docker_an_absent_image_is_docker_failed_and_not_pulled() {
     c.stop().await;
 }
 
-/// Item 9 (piece D fix round): a write past `work_mb = 64` fails inside the check (the tmpfs
+/// A write past `work_mb = 64` fails inside the check (the tmpfs
 /// is full: no space left); the check ends as it exits (failed, with its output) and its
 /// container is gone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -12969,8 +12969,8 @@ async fn real_docker_a_write_past_work_mb_fails_inside_the_check() {
     c.stop().await;
 }
 
-/// Piece D fix round, the review's two attacks on the old measuring: a 16 TiB sparse file
-/// (which made `docker cp` hold the container for hours) and a file deleted while open (never
+/// Two ways past a size measured from outside: a 16 TiB sparse file
+/// (which makes `docker cp` hold the container for hours) and a file deleted while open (never
 /// measured). Neither passes the cap, and the check still ends at `run_secs = 10`: stopped,
 /// posted as `TIME_LIMIT`, its container gone, well within the time.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -13012,12 +13012,12 @@ async fn real_docker_a_check_with_a_sparse_or_deleted_open_file_is_capped_and_ne
     c.stop().await;
 }
 
-// ── Piece G: outside scanners before the review ─────────────────────────────
+// ── Outside scanners before the review ─────────────────────────────
 
-/// Piece G: the secret the stand-in gitleaks reports (in its report only, never in the tree).
+/// The secret the stand-in gitleaks reports (in its report only, never in the tree).
 const SCAN_SECRET: &str = "ghp_SCANsecret0123456789abcdefABCDEF";
 
-/// Piece G: a stand-in gitleaks in `dir` (an executable `sh` script, like the docker stand-in):
+/// A stand-in gitleaks in `dir` (an executable `sh` script, like the docker stand-in):
 /// it notes each run in `gitleaks.ran` and reports a leak in `README.md` line 1 with the secret
 /// text in its report (exit 1, as gitleaks does on a leak).
 fn gitleaks_standin(dir: &Path) -> PathBuf {
@@ -13033,7 +13033,7 @@ fn gitleaks_standin(dir: &Path) -> PathBuf {
     p
 }
 
-/// Piece G: `[scanners]` with gitleaks at `gitleaks` (None: missing) and the other tools at
+/// `[scanners]` with gitleaks at `gitleaks` (None: missing) and the other tools at
 /// absolute paths that do not exist (missing whatever this computer has installed).
 fn scanner_tables(gitleaks: Option<&Path>) -> &'static str {
     let g = gitleaks.map_or("/nonexistent/cosmea-test/gitleaks".to_string(), |p| {
@@ -13047,14 +13047,14 @@ fn scanner_tables(gitleaks: Option<&Path>) -> &'static str {
     )
 }
 
-/// Piece G: the relay's state entry of result `id` (state file `relay/state.json`).
+/// The relay's state entry of result `id` (state file `relay/state.json`).
 fn handled_entry(alice: &Issuer, id: &str) -> Value {
     let text = std::fs::read_to_string(alice.work.join("relay/state.json")).unwrap();
     let v: Value = serde_json::from_str(&text).unwrap();
     v["handled"][id].clone()
 }
 
-/// Piece G: no `scan-` folder is left in the relay's folder.
+/// No `scan-` folder is left in the relay's folder.
 fn no_scan_folders(alice: &Issuer) {
     let left: Vec<String> = std::fs::read_dir(alice.work.join("relay"))
         .unwrap()
@@ -13066,7 +13066,7 @@ fn no_scan_folders(alice: &Issuer) {
 }
 
 impl Bench {
-    /// Piece G: [`Self::reviewing`] with the remote's `scans` set.
+    /// [`Self::reviewing`] with the remote's `scans` set.
     async fn reviewing_scans(&self, script: Script, tables: &'static str, scans: bool) -> Issuer {
         let mut e = bundle_entry(RELAY_URL, &self.bare, "demo", None);
         e.scans = scans;
@@ -13082,7 +13082,7 @@ impl Bench {
         .await
     }
 
-    /// Piece G: `seq`'s landing records as the executor's account (ada) reads them.
+    /// `seq`'s landing records as the executor's account (ada) reads them.
     async fn landings_as_executor(&self, seq: i64) -> Value {
         let r = self
             .api
@@ -13097,7 +13097,7 @@ impl Bench {
     }
 }
 
-/// Piece G: a gitleaks finding (stand-in) holds a result the reviewer passes: the record is
+/// A gitleaks finding (stand-in) holds a result the reviewer passes: the record is
 /// `held` with one scanner finding (tool, rule, place; no secret) that only the issuer's account
 /// reads; the executor's account reads no finding, and no note, record or log line carries the
 /// rule or the secret; the reviewer's brief has the scanner line as data; the state keeps the
@@ -13178,7 +13178,7 @@ async fn a_scanner_finding_holds_the_result_and_the_executor_reads_none_of_it() 
     b.done();
 }
 
-/// Piece G: no scanner installed: the result lands as before (record `landed`, no scanner
+/// No scanner installed: the result lands as without scanners (record `landed`, no scanner
 /// finding) and the local state lists the checks that did not run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_result_with_no_scanner_installed_lands_and_lists_the_checks_not_run() {
@@ -13212,7 +13212,7 @@ async fn a_result_with_no_scanner_installed_lands_and_lists_the_checks_not_run()
     b.done();
 }
 
-/// Piece G: `scans = false` on the remote: no scanner runs (the stand-in that would hold it
+/// `scans = false` on the remote: no scanner runs (the stand-in that would hold it
 /// is never started), the result lands as before, and the state says scans are off.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn scans_off_for_a_remote_run_no_scanner_and_the_result_lands() {
@@ -13226,7 +13226,7 @@ async fn scans_off_for_a_remote_run_no_scanner_and_the_result_lands() {
     let (seq, id) = b.result_for("Edit", json!({}), &README).await;
     b.wait_record(seq, &id, "landed").await;
     assert!(!sbin.join("bin/gitleaks.ran").exists());
-    // The reviewer's brief has no scanner line (as before piece G).
+    // The reviewer's brief has no scanner line.
     let seen: Vec<_> = alice.fake.seen().into_iter().filter(|s| s.review).collect();
     assert_eq!(seen.len(), 1);
     let brief = &seen[0].messages[0];
@@ -13250,7 +13250,7 @@ async fn scans_off_for_a_remote_run_no_scanner_and_the_result_lands() {
     b.done();
 }
 
-/// Piece G review round 1: a stand-in gitleaks in `dir` that crashes (exit 2, no report).
+/// A stand-in gitleaks in `dir` that crashes (exit 2, no report).
 fn gitleaks_crash_standin(dir: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir).unwrap();
@@ -13264,7 +13264,7 @@ fn gitleaks_crash_standin(dir: &Path) -> PathBuf {
     p
 }
 
-/// Piece G review round 1: with the review off, and with a diff over `max_diff_bytes`, the
+/// With the review off, and with a diff over `max_diff_bytes`, the
 /// scanners still run on their own copy: the stand-in gitleaks' finding is in the held record
 /// beside the review's fixed finding, and the state keeps the held report.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -13308,7 +13308,7 @@ async fn scans_run_and_hold_with_the_review_off_or_the_diff_too_large() {
     b.done();
 }
 
-/// Piece G review round 1: an installed scanner that crashes holds a result the reviewer passes
+/// An installed scanner that crashes holds a result the reviewer passes
 /// (hostile input can crash a scanner to skip it); the state says it failed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_crashing_scanner_holds_the_result() {

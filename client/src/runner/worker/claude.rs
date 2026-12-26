@@ -897,7 +897,7 @@ fn spawn_inner(
             kill_group(p);
         }
         // The container is stopped and its removal confirmed (or given up on,
-        // bounded) before the exit is reported, on a thread of its own (step 2: then its
+        // bounded) before the exit is reported, on a thread of its own (then its
         // gate, run volume and listener).
         if let Some(((c, name), done, after)) = gone {
             let mut rx = done.subscribe();
@@ -994,7 +994,7 @@ fn spawn_inner(
     let w = Worker::new(in_tx, ev_rx, killer, pid);
     Ok(match &container {
         Some((c, _)) => {
-            // Stop, remove and check, each bounded, plus slack; step 2: the gate's removal
+            // Stop, remove and check, each bounded, plus slack; with a gate: its removal
             // and check, the volume's removal and check.
             let calls = if has_after { 7 } else { 3 };
             let secs = calls * c.call_secs.max(1) + u64::from(isolation::STOP_SECS) + 5;

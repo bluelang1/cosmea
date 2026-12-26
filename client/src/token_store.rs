@@ -74,7 +74,7 @@ impl std::str::FromStr for Mode {
 
 /// `--token-store`, else `COSMEA_TOKEN_STORE` (empty counts as not set), else `file`.
 ///
-/// The default is the file, not `auto` (the plan's Q3): the file is known to sit behind a host
+/// The default is the file, not `auto`: the file is known to sit behind a host
 /// worker's sandbox, and whether a worker's build script can reach the secure store has not
 /// been measured. The secure store is an
 /// explicit choice.

@@ -1,4 +1,4 @@
-//! Stage M5d: `cosmea doctor`, a read-only look at this computer's setup (Unix only).
+//! `cosmea doctor`, a read-only look at this computer's setup (Unix only).
 //!
 //! - It creates, changes and deletes nothing: no folder, no lock file, no temporary file. The
 //!   container check therefore points the docker CLI at a configuration folder that does not
@@ -12,7 +12,7 @@
 //! - A product on `PATH`, or the settings' `docker`, is started only by its absolute path, and
 //!   only when nobody but root and this user can change the program, its folder or the folder it
 //!   was found in ([`trust`]). Folders further up are not looked at.
-//! - The user service (stage M5e) is read with `service::inspect`, as `cosmea runner service
+//! - The user service is read with `service::inspect`, as `cosmea runner service
 //!   status` reads it: the service manager (at its fixed place) is asked only when this
 //!   server's unit file is there, and nothing is installed, removed, started or stopped.
 
@@ -1036,7 +1036,7 @@ async fn runner_check(dir: &Path, server: &str) -> Check {
 // ---- Programs on PATH ----------------------------------------------------------------------
 
 /// The products looked for, by fixed names. `cosmea init` finds and starts them by the rules of
-/// this section too (stage M5j2).
+/// this section too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Product {
     Claude,
@@ -1577,7 +1577,7 @@ struct Where<'a> {
 const SERVICE_NOT_INSTALLED: &str =
     "not installed (optional: `cosmea runner service install` starts the runner at sign-in)";
 
-/// The user service of stage M5e for the server, as `cosmea runner service status` reads it.
+/// The user service for the server, as `cosmea runner service status` reads it.
 /// Optional: only an installed unit that would not start this runner as `install` writes it
 /// now is a failure. The service manager is asked only when the unit file is there. Blocking.
 fn service_check<M: Manager + Send + 'static>(w: &Where, manager: impl FnOnce(Kind) -> M) -> Check {

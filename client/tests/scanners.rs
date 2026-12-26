@@ -1,4 +1,4 @@
-//! Piece G: the outside scanners on returned work ([`cosmea::runner::scanners`]), run through
+//! The outside scanners on returned work ([`cosmea::runner::scanners`]), run through
 //! stand-in programs (small `sh` scripts writing each tool's report format). The real tools run
 //! only with `COSMEA_TEST_REAL_SCANNERS=1`.
 #![cfg(unix)]
@@ -938,7 +938,7 @@ fn real_scanners_when_asked() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// Review round 1: a tool reads the whole copy, but a finding in a file the result did not
+/// A tool reads the whole copy, but a finding in a file the result did not
 /// change (the base's own content) does not hold; the same finding in a changed file does.
 #[test]
 fn a_finding_in_an_unchanged_base_file_does_not_hold() {
@@ -993,7 +993,7 @@ fn a_finding_in_an_unchanged_base_file_does_not_hold() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// Review round 1: the rules engine runs with no size limit and an empty ignore file at the
+/// The rules engine runs with no size limit and an empty ignore file at the
 /// copy's root; a report with errors, or one whose scanned paths miss a changed text file,
 /// holds (the file was not checked).
 #[test]
@@ -1048,7 +1048,7 @@ fn the_rules_engine_reporting_errors_or_skipping_a_changed_file_holds() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// Review round 1: a changed file with a scanner silencer is cosmea's own finding with no tool
+/// A changed file with a scanner silencer is cosmea's own finding with no tool
 /// installed; the same comment in an unchanged file is not.
 #[test]
 fn a_scanner_silencer_in_a_changed_file_is_a_finding_without_any_tool() {
@@ -1142,7 +1142,7 @@ fn a_changed_file_the_silencer_check_cannot_read_holds() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// Review round 1: OSV-Scanner's "no packages found" (exit 128) holds when a changed file is a
+/// OSV-Scanner's "no packages found" (exit 128) holds when a changed file is a
 /// kind it reads, and is clean otherwise; its findings count only in a changed dependency file.
 #[test]
 fn osv_finding_no_packages_in_a_file_it_reads_holds() {

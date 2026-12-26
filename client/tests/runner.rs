@@ -1,4 +1,4 @@
-//! `cosmea runner` (stage M2a) against a scripted board server on loopback (no database): the
+//! `cosmea runner` against a scripted board server on loopback (no database): the
 //! initial listing, a stream event that leads to a "would take" line, resume with
 //! `Last-Event-ID` after a dropped connection, `reset`, a missing heartbeat, the poll fallback,
 //! and the token never reaching the log even when the server echoes it.
@@ -792,7 +792,7 @@ async fn an_event_at_or_below_the_cursor_after_a_reconnect_is_skipped() {
     r.stop().await;
 }
 
-// ---- Stage M2d: the pool is looked at often; that must not change how the board is followed ----
+// ---- The pool is looked at often; that must not change how the board is followed ----
 
 /// The runner with workers on (a fake product that never runs here), looking at its pool
 /// every 50 ms.
@@ -921,7 +921,7 @@ async fn with_workers_on_polling_keeps_its_interval() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// ---- Stage M4h: container mode without a released worker image takes no work ----
+// ---- Container mode without a released worker image takes no work ----
 
 /// The fake product, declared as running its workers in containers (never started here).
 struct Contained(
@@ -950,8 +950,8 @@ impl cosmea::runner::worker::Product for Contained {
     }
 }
 
-/// Stage M4h step 2: the transport exists; an image that is not a released worker image (none
-/// is until step 3) still takes no work without the development switch.
+/// The transport exists; an image that is not a released worker image
+/// still takes no work without the development switch.
 #[tokio::test]
 async fn a_runner_in_container_mode_without_a_released_image_takes_no_work_and_says_so() {
     let f = Arc::new(fake());

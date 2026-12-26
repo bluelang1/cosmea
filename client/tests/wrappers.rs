@@ -1,10 +1,8 @@
-//! Checks on the text files an agent product loads. Today that is the skill under `skill/cosmea/`
-//! (stage M5f) and the Claude Code plugin under `plugins/claude/` with its marketplace file
-//! (stage M5g). The stages that add the other wrappers (M5h Codex, M5i Gemini CLI) and the release
-//! build (M5k2) add their checks to this file, so the helpers take a text or a folder and are not
-//! tied to the skill.
-//! Stage M5h added the Codex plugin under `plugins/codex/` with `.agents/plugins/marketplace.json`.
-//! Stage M5i added the Gemini CLI extension under `plugins/gemini/`.
+//! Checks on the text files an agent product loads: the skill under `skill/cosmea/`,
+//! the Claude Code plugin under `plugins/claude/` with its marketplace file,
+//! the Codex plugin under `plugins/codex/` with `.agents/plugins/marketplace.json`, and
+//! the Gemini CLI extension under `plugins/gemini/`; and on the scripts that pack them for a
+//! release. The helpers take a text or a folder and are not tied to the skill.
 //!
 //! These tests only read files. They start no product and need no database and no network.
 //!
@@ -540,7 +538,7 @@ fn the_references_are_linked_and_exist() {
     }
 }
 
-// ── Stage M5g: the Claude Code plugin ────────────────────────────────────
+// ── The Claude Code plugin ───────────────────────────────────────────────
 
 /// The plugin's version is the program's (`client/Cargo.toml`): the bridge answers the tool calls
 /// of a plugin with another major or minor version with a fixed message.
@@ -989,7 +987,7 @@ fn the_marketplace_offers_only_the_plugin_beside_it() {
     assert!(!text.contains("://"), "an address in marketplace.json");
 }
 
-// ---- Codex plugin (stage M5h) ----
+// ---- Codex plugin ----
 
 fn codex_dir() -> PathBuf {
     repository().join("plugins/codex")
@@ -1455,7 +1453,7 @@ fn the_codex_and_claude_plugins_carry_one_version() {
     }
 }
 
-// ---- Gemini CLI extension (stage M5i) ----
+// ---- Gemini CLI extension ----
 
 fn gemini_dir() -> PathBuf {
     repository().join("plugins/gemini")
@@ -1868,7 +1866,7 @@ fn the_gemini_extension_carries_the_plugins_version() {
     assert_eq!(args(&gemini), args(&codex_mcp), "the same arguments");
 }
 
-// ---- Stage M5k2: one version, packed wrappers ----
+// ---- One version, packed wrappers ----
 
 /// The scripts of `scripts/release/`. Unlike the tests above these run a program (`sh`, `tar`),
 /// always on a copy of the repository's files in a temporary folder: they never write here.
@@ -1890,7 +1888,7 @@ mod release_scripts {
     const CODEX_MARKETPLACE: &str = ".agents/plugins/marketplace.json";
     /// One file with both version lines. It has no marketplace file.
     const GEMINI: &str = "plugins/gemini/gemini-extension.json";
-    /// Every file that repeats the version. A stage that adds a wrapper adds its files here.
+    /// Every file that repeats the version. A change that adds a wrapper adds its files here.
     const PLACES: [&str; 5] = [MANIFEST, ARGUMENTS, CODEX_MANIFEST, CODEX_ARGUMENTS, GEMINI];
     /// A version that is not ours, with another number of digits.
     const OTHER: &str = "12.345.6789";

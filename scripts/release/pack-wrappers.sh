@@ -28,7 +28,7 @@ COPYFILE_DISABLE=1
 export COPYFILE_DISABLE
 umask 022
 
-# A stage that adds a wrapper adds its folder name here and its files in only_known_files.
+# A change that adds a wrapper adds its folder name here and its files in only_known_files.
 wrappers='claude codex gemini'
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)

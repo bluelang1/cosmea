@@ -22,12 +22,12 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt", "macros", "time", "sync", "net", "io-util", "signal", "process", "fs", "io-std"] }
 toml = "0.9"
 url = "2"
-# Stage M3i: paths of a base tree compared as a case-insensitive, normalising file system would.
+# Paths of a base tree compared as a case-insensitive, normalising file system would.
 unicode-normalization = "0.1"
-# Stage M3m: the keyed hash (HMAC-SHA-256) of an action an approval request names.
+# The keyed hash (HMAC-SHA-256) of an action an approval request names.
 hmac = "0.12"
 sha2 = "0.10"
-# Stage M3m: the key file is opened with O_NOFOLLOW (the flag only; no unsafe code).
+# The key file is opened with O_NOFOLLOW (the flag only; no unsafe code).
 libc = "0.2"
 # Line editing at `init`'s questions on a terminal (cursor keys, erasing whole characters):
 # no default features, so no history file and no completion helpers. The one crate here that
