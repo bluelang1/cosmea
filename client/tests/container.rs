@@ -1,4 +1,4 @@
-//! Stage M4h step 1: container mode against a scripted stand-in for the docker CLI (run as
+//! Container mode against a scripted stand-in for the docker CLI (run as
 //! `sh <script>`; it records every call and, for `run`, runs the scripted `claude` with the
 //! arguments after the image). No real docker is run. Covered: the version check inside the
 //! image, a turn through `docker run -i`, the stop sequence on a normal end (`docker stop -t 5`,
@@ -125,7 +125,7 @@ fn spec_of(script: &Path) -> ContainerSpec {
         transport: TransportKind::Tcp,
         gate_image: format!("example.test/gate@sha256:{}", "c".repeat(64)),
         clean_cli: None,
-        // Stage M4i phase 2: every worker has its egress proxy (an obviously fake key; the
+        // Every worker has its egress proxy (an obviously fake key; the
         // upstream is never reached here).
         egress: Some(Box::new(isolation::EgressSpec {
             upstream: "http://127.0.0.1:9".into(),
@@ -343,7 +343,7 @@ async fn a_turn_runs_through_docker_run_with_only_in_container_paths() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Stage M5c: what leads to a secure store or to the sign-in.
+/// What leads to a secure store or to the sign-in.
 const STORE_NAMES: [&str; 6] = [
     "DBUS_SESSION_BUS_ADDRESS",
     "XDG_RUNTIME_DIR",
@@ -353,7 +353,7 @@ const STORE_NAMES: [&str; 6] = [
     "COSMEA_CONFIG_DIR",
 ];
 
-/// Stage M5c. Runs itself again with [`STORE_NAMES`] set, so that the runner's side really has
+/// Runs itself again with [`STORE_NAMES`] set, so that the runner's side really has
 /// something to leak.
 #[tokio::test]
 async fn a_worker_container_has_the_marker_and_no_way_to_the_sign_in() {
@@ -569,7 +569,7 @@ async fn a_git_entry_that_is_not_a_regular_file_refuses_the_start() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Stage M4h step 2: listener, volume, gate (confirmed running), then the worker with the run
+/// Listener, volume, gate (confirmed running), then the worker with the run
 /// volume only added; at the end the worker is removed before the gate, the gate before the
 /// volume, and the listener is closed.
 #[tokio::test]
@@ -638,7 +638,7 @@ async fn a_transport_starts_in_order_and_is_torn_down_after_the_worker() {
         )),
         "{run}"
     );
-    // Stage M4h step 5: and its own cache volume, read-write at /cache, created after the run
+    // And its own cache volume, read-write at /cache, created after the run
     // volume and before the gate, named by randomness (no task text), labelled for the reaper.
     let cache = t.gate.cache.clone().expect("a cache volume");
     assert!(
@@ -666,7 +666,7 @@ async fn a_transport_starts_in_order_and_is_torn_down_after_the_worker() {
     );
     assert!(run.contains("[-e] [XDG_CACHE_HOME=/cache]"), "{run}");
     assert_eq!(run.matches("type=volume").count(), 2, "{run}");
-    // Stage M4i phase 2: the egress gate starts after the gate is confirmed running and
+    // The egress gate starts after the gate is confirmed running and
     // before the worker, on the same volume, relaying its own socket to its own listener.
     let egate = format!("cosmea-e-{}-core-7-ab-{suffix}", c.runner_id);
     let eport = match &t.gate.egress.as_ref().unwrap().upstream {
@@ -727,7 +727,7 @@ async fn a_transport_starts_in_order_and_is_torn_down_after_the_worker() {
         w_rm < e_rm && e_rm < g_rm && g_rm < v_rm && v_rm < v_ls,
         "{log}"
     );
-    // Stage M4h step 5: the cache volume last, after the run volume is confirmed gone, and
+    // The cache volume last, after the run volume is confirmed gone, and
     // confirmed gone itself.
     let c_rm = pos(&format!("CALL [volume] [rm] [-f] [{cache}]"));
     let c_ls = pos(&format!(
@@ -743,7 +743,7 @@ async fn a_transport_starts_in_order_and_is_torn_down_after_the_worker() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Stage M4i phase 2: no worker transport without the egress key: refused with the plain
+/// No worker transport without the egress key: refused with the plain
 /// text before any docker call.
 #[tokio::test]
 async fn a_transport_without_the_egress_key_is_refused_before_docker() {
@@ -764,7 +764,7 @@ async fn a_transport_without_the_egress_key_is_refused_before_docker() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Stage M4h step 2: a failure at each start step undoes what was made and refuses the start.
+/// A failure at each start step undoes what was made and refuses the start.
 #[tokio::test]
 async fn a_failing_transport_step_tears_down_and_refuses() {
     for (flag, made_gate) in [
@@ -794,7 +794,7 @@ async fn a_failing_transport_step_tears_down_and_refuses() {
         } else {
             assert!(pos("CALL [volume] [rm]").is_some(), "{flag}: {log}");
         }
-        // Stage M4h step 5: a failed start removes the cache volume too (whether or not it
+        // A failed start removes the cache volume too (whether or not it
         // was made: `rm -f` of a missing volume is harmless).
         assert!(
             pos("CALL [volume] [rm] [-f] [cosmea-c-").is_some(),
@@ -876,7 +876,7 @@ fn short_state() -> PathBuf {
     state
 }
 
-/// Stage M4h step 2 (review): the worker container is removed but its gate, or its run
+/// The worker container is removed but its gate, or its run
 /// volume, is not: the removal is not confirmed (the caller commits nothing), and the listener
 /// stays open until a later teardown removes the gate and the volume (the teardown order:
 /// gate, volume, then listener). Once they go, the listener closes.
@@ -918,7 +918,7 @@ async fn a_gate_or_volume_left_is_not_a_confirmed_removal() {
     }
 }
 
-/// Stage M4h step 2 (review): the reaper tries the run volumes even when removing the
+/// The reaper tries the run volumes even when removing the
 /// containers failed, and returns that error.
 #[tokio::test]
 async fn the_reaper_tries_volumes_after_a_failed_container_removal() {
@@ -937,7 +937,7 @@ async fn the_reaper_tries_volumes_after_a_failed_container_removal() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Stage M4h step 2 (review): an open dropped while its gate starts (the job cancelled)
+/// An open dropped while its gate starts (the job cancelled)
 /// still removes the gate and the volume and closes the listener, once the start ends.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_open_dropped_mid_start_removes_what_it_made() {
@@ -963,7 +963,7 @@ async fn an_open_dropped_mid_start_removes_what_it_made() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Stage M4h step 2 (`unix` transport): a 0700 directory with the socket in the state
+/// (`unix` transport) A 0700 directory with the socket in the state
 /// directory, bind-mounted into a gate without a network; removed at the end.
 #[tokio::test]
 async fn a_unix_transport_uses_its_own_directory_and_no_network() {
@@ -1010,7 +1010,7 @@ async fn a_unix_transport_uses_its_own_directory_and_no_network() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Stage M4h step 2: the reaper removes this runner's containers (workers and gates), then its
+/// The reaper removes this runner's containers (workers and gates), then its
 /// run volumes.
 #[tokio::test]
 async fn the_reaper_removes_gates_and_then_run_volumes() {
@@ -1035,7 +1035,7 @@ async fn the_reaper_removes_gates_and_then_run_volumes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Stage M4h step 2: with a clean CLI every worker-side docker call (the version check, the
+/// With a clean CLI every worker-side docker call (the version check, the
 /// run volume, the gate, the worker, the teardown, the reaper) gets its `DOCKER_CONFIG` and
 /// `DOCKER_HOST` and no `DOCKER_CONTEXT`.
 #[tokio::test]

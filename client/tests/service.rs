@@ -1,4 +1,4 @@
-//! Stage M5e: `cosmea runner service`. Every folder is a temporary one and every service
+//! `cosmea runner service`. Every folder is a temporary one and every service
 //! manager a fake (in this process, or a shell script that records its arguments): no test
 //! starts launchctl or systemctl, and none runs the shipped `service` command.
 #![cfg(unix)]
@@ -1128,7 +1128,7 @@ fn status_says_what_is_installed_and_whether_it_is_current() {
 
 // ---- b. What the unit starts ----
 
-/// M5c + M5e (the test the two stages share): the token is in the secure store and the store
+/// The token is in the secure store and the store
 /// is locked (a service started with no unlocked session). Installing does not ask the store;
 /// what `runner run` does first with the sign-in (`Store::pick`) ends at once with the fixed
 /// message and no token, which the runner writes to its log and exits on with a failure (see

@@ -1,5 +1,4 @@
-//! Stage M4h step 2: the container transport against a real docker daemon (piece J,
-//! stage M4h2 design notes, "Real daemon results", not in this repository). Each test returns
+//! The container transport against a real docker daemon. Each test returns
 //! at once (counted as
 //! passed) unless `COSMEA_TEST_REAL_DOCKER=1`. The images must already be present
 //! (`--pull never`); nothing is pulled here. CI's `worker-image` job (Linux, `unix` transport)
@@ -12,13 +11,12 @@
 //! `--read-only`, `--cap-drop ALL`, the run volume at `/run/cosmea`). Everything carries a fresh
 //! runner id and is removed by a drop guard, also on failure.
 //!
-//! Stage M4h step 3 (piece K, stage M4h3 design notes, not in this repository): the
-//! `real_image_*` tests run the
+//! The `real_image_*` tests run the
 //! worker image itself (`client/worker-image/Dockerfile`; tag `cosmea/worker:dev`, or
 //! `COSMEA_TEST_WORKER_IMAGE`), as the worker and as the gate. They are skipped, with how to
 //! build it, when that tag is not present locally.
 //!
-//! Stage M4i phase 2: every transport also has its egress gate and proxy (an obviously fake
+//! Every transport also has its egress gate and proxy (an obviously fake
 //! key). `real_egress_*` runs the image with the in-container forwarder against a fake model
 //! API on the host's loopback (never a real key, never the real API).
 #![cfg(unix)]
@@ -151,7 +149,7 @@ fn real_spec(docker: &str, dir: &Path) -> ContainerSpec {
             config,
             host: user_daemon(docker),
         })),
-        // Stage M4i phase 2: every worker has its egress proxy (an obviously fake key; the
+        // Every worker has its egress proxy (an obviously fake key; the
         // upstream is never reached unless a test serves it).
         egress: Some(Box::new(isolation::EgressSpec {
             upstream: "http://127.0.0.1:9".into(),
@@ -207,7 +205,7 @@ fn stand_in_args(
     stand_in_cache_args(spec, name, run_volume, None, script, args)
 }
 
-/// [`stand_in_args`] with (stage M4h step 5) the worker's cache volume as the runner mounts it.
+/// [`stand_in_args`] with the worker's cache volume as the runner mounts it.
 fn stand_in_cache_args(
     spec: &ContainerSpec,
     name: &str,
@@ -354,7 +352,7 @@ async fn real_each_worker_reaches_only_its_own_listener() {
     println!("(a') read-only run volume in the worker -> {:?}", r.stdout);
     assert!(r.ok, "{}", r.stderr);
     assert_eq!(
-        // Stage M4i phase 2: the egress gate's socket is beside the gate's.
+        // The egress gate's socket is beside the gate's.
         r.stdout,
         "ro\nrm=1\ntouch=1\nbound=no\negress.sock\nworker.sock\n",
         "{}",
@@ -537,9 +535,9 @@ async fn real_teardown_and_reaper_leave_nothing() {
         .unwrap();
     let (ps, vols) = labelled(&docker, &spec.runner_id);
     println!("(d) while open: containers {ps:?} volumes {vols:?}");
-    // The gate and (stage M4i phase 2) the egress gate.
+    // The gate and the egress gate.
     assert_eq!(ps.lines().count(), 2);
-    // The run volume and (stage M4h step 5) the cache volume.
+    // The run volume and the cache volume.
     let mut want = vec![a.gate.volume.clone(), a.gate.cache.clone().unwrap()];
     want.sort();
     let mut got: Vec<String> = vols.lines().map(String::from).collect();
@@ -586,7 +584,7 @@ async fn real_teardown_and_reaper_leave_nothing() {
     assert!(ps.is_empty() && vols.is_empty());
 }
 
-/// Stage M4h step 5: each worker's cache volume exists while its transport is open, is
+/// Each worker's cache volume exists while its transport is open, is
 /// labelled for the reaper, is writable by the worker's uid (the image's 10001 here) at
 /// `/cache` with `XDG_CACHE_HOME` there, is capped at `cache_mb`, is not visible to another
 /// task's worker (A's file is not in B's cache while A is still running), and is gone after
@@ -793,8 +791,7 @@ async fn real_the_clean_cli_keeps_proxy_variables_out_of_the_worker() {
     assert!(proxied(&clean.stdout).is_empty(), "{}", clean.stdout);
 }
 
-// Stage M4h step 3 (piece K): the worker image itself (`client/worker-image/Dockerfile`,
-// stage M4h3 design notes, not in this repository). Never with a model or any credential:
+// The worker image itself (`client/worker-image/Dockerfile`). Never with a model or any credential:
 // `claude` runs only
 // `--version`, the hook and the tool server talk only to this test's listener.
 
@@ -1217,7 +1214,7 @@ async fn real_image_hook_reaches_the_runner_through_the_gate() {
     assert_eq!(alone, cosmea::worker_mcp::HOOK_UNREACHABLE);
 }
 
-/// Stage M4i phase 2: a fake model API on the host's loopback. It records each request head
+/// A fake model API on the host's loopback. It records each request head
 /// it gets and answers every request with a fixed message carrying usage.
 async fn fake_upstream() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1354,7 +1351,7 @@ fn section<'a>(out: &'a str, name: &str) -> &'a str {
     &rest[..rest.find("\n== ").unwrap_or(rest.len())]
 }
 
-/// (M4i) The egress path end to end with the worker image, the real gates, run volume and
+/// The egress path end to end with the worker image, the real gates, run volume and
 /// per-worker proxies, and a fake model API on the host's loopback: (a) the product's call
 /// with its dummy reaches the fake API with the runner's key and without the dummy; (b) from
 /// the `--network none` worker nothing else is reachable (direct addresses, the host by name,
@@ -1581,10 +1578,8 @@ echo "== end""#;
     assert_eq!((c.trim(), v.trim()), ("", ""));
 }
 
-// Stage M4h step 5, part 2 (piece M): the M4h row's acceptance properties
-// (the M4 plan; table in the stage M4h5 design notes, "Acceptance on Linux CI"; both not in
-// this repository),
-// each on the real daemon with the worker image as the worker, started the way the runner
+// The acceptance properties of container mode, each on the real daemon with the worker
+// image as the worker, started the way the runner
 // starts one for a task. The transport is this computer's default
 // ([`TransportKind::default_here`]): `unix` on Linux (CI), `tcp` on Docker Desktop. Stand-in
 // files hold a marker string only, never a credential.

@@ -1,4 +1,4 @@
-//! Stage M4i (phase 1): the egress proxy against a fake upstream on 127.0.0.1. No real key, no
+//! The egress proxy against a fake upstream on 127.0.0.1. No real key, no
 //! real network, no real product.
 
 #![cfg(unix)]
@@ -511,7 +511,7 @@ fn the_key_is_read_from_a_private_file_or_a_variable() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// --- Stage M4i fix round ------------------------------------------------------------------
+// --- More cases ------------------------------------------------------------------
 
 /// A Claude-Code-like request body: client tools only (no `type`), a cached system block,
 /// a tool use and its result, thinking on.

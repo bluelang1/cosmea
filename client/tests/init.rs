@@ -1,7 +1,7 @@
-//! Stage M5j1: `cosmea init` as security properties: every file it writes is one the runner
+//! `cosmea init` as security properties: every file it writes is one the runner
 //! accepts, an existing one is never changed, nothing outside cosmea's own folder changes, no
-//! secret is asked for, and without a terminal every choice must be named. Stage M5j2 (section
-//! 9): the other products are changed through their own commands only; the service (section 10)
+//! secret is asked for, and without a terminal every choice must be named. In section 9,
+//! the other products are changed through their own commands only; the service (section 10)
 //! is installed only after a yes, and never by a real launchd or systemd.
 //!
 //! No real product and no real server: `PATH` is an empty folder or one with scripts that stand
@@ -1078,7 +1078,7 @@ async fn a_sign_in_the_server_no_longer_accepts_writes_no_file() {
     assert!(!r.out.contains("MARKER"), "{}", r.out);
 }
 
-// ---- 9. The other products (stage M5j2) ----
+// ---- 9. The other products ----
 
 /// Stand-ins for the products, outside the home folder: `bin` holds them, `wrappers of ada` a
 /// checkout. Each writes down how it was started (`<name>.args`, a line per start, and
@@ -1962,7 +1962,7 @@ async fn a_wrappers_folder_that_is_not_cosmeas_is_refused_before_a_product_start
         assert_eq!(r.result, Err(want.clone()), "{p}");
         chmod(&f.wrappers().join(p), 0o755);
     }
-    // Or something far inside it, where Claude Code runs hooks from (stage M5j3 follow-up).
+    // Or something far inside it, where Claude Code runs hooks from.
     let inside = f.wrappers().join("plugins/claude/hooks/deep");
     fs::create_dir_all(&inside).unwrap();
     for d in [inside.parent().unwrap(), &inside] {
@@ -2287,7 +2287,7 @@ async fn a_command_that_fails_is_reported_without_its_words() {
     }
 }
 
-// ---- 9b. Gemini CLI (stage M5j3) ----
+// ---- 9b. Gemini CLI ----
 
 const NOT_GEMINI: &str = "not registered with: Gemini CLI";
 /// What follows the command a person is told to run.
@@ -2850,7 +2850,7 @@ async fn an_env_file_above_the_extension_keeps_gemini_from_starting() {
     assert_eq!(r.step("gemini").0, "done", "{}", r.out);
 }
 
-// ---- 10. The service (stage M5j2) ----
+// ---- 10. The service ----
 
 /// Programs a service can be installed with: the products' stand-ins and a `git`.
 fn with_git() -> Fakes {

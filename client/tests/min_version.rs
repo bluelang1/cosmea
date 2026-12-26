@@ -1,4 +1,4 @@
-//! Stage M5b, the client's side of the server's `min_client_version`: a refused command says so
+//! The client's side of the server's `min_client_version`: a refused command says so
 //! in fixed text and exits with 3; a refused runner takes no work, sends next to nothing, says
 //! why in its status and goes on by itself once the server lets it in again.
 //!
