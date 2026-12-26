@@ -505,7 +505,7 @@ mod tests {
     #[test]
     fn the_mode_comes_from_the_flag_then_the_environment() {
         let env = |s: &'static str| Some(OsStr::new(s));
-        // The secure store is never chosen by default (lead decision, notes-m5c.md).
+        // The secure store is never chosen by default.
         assert_eq!(mode_choice(None, None), Ok(Mode::File));
         assert_eq!(mode_choice(None, env("")), Ok(Mode::File));
         assert_eq!(mode_choice(None, env("auto")), Ok(Mode::Auto));

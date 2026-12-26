@@ -2,8 +2,7 @@
 //! what the pool and a Codex worker build on).
 //!
 //! A [`Product`] starts a [`Worker`] *warm*: the process runs and has been given no message, so
-//! it has cost nothing yet (measured for Claude Code: the warm worker spike research notes,
-//! not in this repository).
+//! it has cost nothing yet (measured for Claude Code).
 //! The runner writes the brief with [`Worker::send`]; every turn ends with one
 //! [`Event::TurnDone`] carrying the turn's own token numbers. [`Worker::close_input`] lets the
 //! program end by itself; [`Worker::kill`] ends its whole process group at once.

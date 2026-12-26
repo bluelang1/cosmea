@@ -1,7 +1,8 @@
 //! The runner's log: one line per entry, `<UTC time> <LEVEL> <text>`, to stderr, to a file with
-//! a size cap (`--log-file`) or to a buffer in tests. Every line has control characters removed (text from a server must not move the
-//! cursor or forge lines) and every registered secret replaced by `<redacted>`, so even a
-//! server that echoes the token back cannot get it into the log.
+//! a size cap (`--log-file`) or to a buffer in tests. Every line has control characters removed
+//! (text from a server must not move the cursor or forge lines) and every registered secret
+//! replaced by `<redacted>`, so even a server that echoes the token back cannot get it into the
+//! log.
 
 use std::io::Write;
 use std::sync::{Arc, Mutex};

@@ -481,7 +481,7 @@ mod tests {
                 { "team": "core", "seq": 1, "leaseEpoch": 3 },
                 { "team": "core", "seq": 2, "leaseEpoch": 5 }]})
         );
-        const { assert!(TICK_COMPLETE, "stage M3h sends complete ticks") };
+        const { assert!(TICK_COMPLETE, "the runner sends complete ticks") };
         assert_eq!(tick_body("acct", 1, &e, true)["complete"], true);
         // The answer names core#2 at epoch 5 (core#1 at another epoch does not count).
         let lost = lost_in(

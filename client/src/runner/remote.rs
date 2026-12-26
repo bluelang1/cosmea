@@ -152,7 +152,7 @@ pub struct RemoteEntry {
     /// on a checkpoint of this remote's write-only tasks when the executor asks for checks, in
     /// a throwaway container from a digest-pinned image. None: no checks run here.
     pub check: Option<super::isolation::CheckCommand>,
-    /// Piece G (`scans`, default true): the outside scanners installed here
+    /// `scans` (default true): the outside scanners installed here
     /// ([`super::scanners`]) read this remote's returned work before it lands.
     pub scans: bool,
     /// Tests only: git talks to this local bare repository (`file://`, allowed for this entry's
@@ -1010,9 +1010,10 @@ mod ops {
         format!("refs/remotes/origin/{branch}")
     }
 
-    /// Push exactly `<commit>:refs/heads/<branch>` (the branch name and the commit id) from `mirror` to the entry's URL: no
-    /// force, no tags, no hooks, nothing else. On success the branch is noted as pushed in the
-    /// mirror ([`pushed_ref`]). `branch` is the runner's own `agent/…` name, `commit` its own commit.
+    /// Push exactly `<commit>:refs/heads/<branch>` (the branch name and the commit id) from
+    /// `mirror` to the entry's URL: no force, no tags, no hooks, nothing else. On success the
+    /// branch is noted as pushed in the mirror ([`pushed_ref`]). `branch` is the runner's own
+    /// `agent/…` name, `commit` its own commit.
     pub fn push_branch(
         mirror: &Path,
         entry: &RemoteEntry,

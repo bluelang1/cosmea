@@ -156,8 +156,7 @@ pub fn render_settings(profile: &Profile, hook: &[String]) -> Value {
 /// The same tool allow and deny rules, the same hook (`hook` holds in-container paths), no
 /// host path at all (the host's path rules name places the container does not have), and
 /// Claude Code's own sandbox **off**: it cannot start inside a default container (Docker's
-/// seccomp profile blocks the user namespaces bubblewrap needs; measured in
-/// the container spike research notes M13-M15, not in this repository), so the container is
+/// seccomp profile blocks the user namespaces bubblewrap needs), so the container is
 /// the boundary.
 pub fn render_settings_container(profile: &Profile, hook: &[String]) -> Value {
     let (allow, deny) = tool_rules(profile);
@@ -1177,8 +1176,8 @@ impl ClaudeCode {
         // The worker's own build cache volume (made with the run volume).
         launch.cache_volume = transport.as_ref().and_then(|t| t.gate.cache.clone());
         // The model calls go through the in-container forwarder to this
-        // worker's egress proxy, with its dummy (the key stays with the proxy). Fix round:
-        // the dummy by the transport's private env file, never in docker's argv.
+        // worker's egress proxy, with its dummy (the key stays with the proxy). The dummy
+        // goes by the transport's private env file, never in docker's argv.
         if let Some(t) = &transport {
             launch.egress = true;
             launch.env.extend(isolation::egress_env());
@@ -1230,7 +1229,7 @@ pub fn container_launch(
         inside(&spec.mcp_config)?,
         inside(&spec.rules_file)?,
     ];
-    // The worker key, for the hook and the tool server inside (see notes-m4h1: a hostile
+    // The worker key, for the hook and the tool server inside (a hostile
     // agent in the container can read it, which gives it only its own grant).
     let key = dir.join("hook.key");
     if key.is_file() {

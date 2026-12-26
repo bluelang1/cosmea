@@ -4,7 +4,7 @@
 //! The relay claims a `requested` check, verifies the checkpoint bundle like a result
 //! ([`super::relay::checkpoint_tree_blocking`]), makes a throwaway folder of its plain files and
 //! hands the rest to [`drive`] on a task of its own (one check container at a time per runner).
-//! The folder is never mounted (piece D): its files go as a tar archive ([`write_tree_tar`])
+//! The folder is never mounted: its files go as a tar archive ([`write_tree_tar`])
 //! on the container's stdin into its `/work`, a tmpfs of exactly `[checks] work_mb`
 //! ([`isolation::CHECK_PRELUDE`]), so no path of this computer is visible inside. A checkpoint
 //! over `[checks] work_mb` is not run ([`WORK_FULL`]); a write past it while the check runs
@@ -704,7 +704,7 @@ pub fn remove_tree(p: &Path) -> bool {
     gone()
 }
 
-/// Piece D: the checkpoint's plain files `tree` as a tar archive (ustar, PAX records only for
+/// The checkpoint's plain files `tree` as a tar archive (ustar, PAX records only for
 /// a long name or a large size or id) under `.` (unpacked into the check's `/work`): folders
 /// and regular files only (a link or a special file is left out, never followed), names
 /// relative and from `read_dir` (no absolute name, no `..`), sorted; every entry owned by
@@ -1333,7 +1333,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Piece D step 2: the archive of a checkpoint has plain files and folders only, under
+    /// The archive of a checkpoint has plain files and folders only, under
     /// `work/`, owned by the check's ids, owner-only modes, no link followed; `tar` reads it.
     #[test]
     fn the_checkpoint_archive_has_plain_files_only_and_is_measured() {

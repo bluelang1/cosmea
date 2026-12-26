@@ -50,13 +50,13 @@ pub mod relay;
 pub mod remote;
 #[cfg(unix)]
 pub mod review;
-// Piece G: outside scanners read returned work before it lands.
+// Outside scanners read returned work before it lands.
 #[cfg(unix)]
 pub mod scanners;
 // `cosmea runner service` (a launchd agent or a systemd user unit).
 #[cfg(unix)]
 pub mod service;
-// Piece H (C-T1): the executor's safe tool list (`check_files` of a write-only job).
+// The executor's safe tool list (`check_files` of a write-only job).
 pub mod safe_tools;
 pub mod settings;
 pub mod sse;
@@ -1000,7 +1000,7 @@ impl Runner {
                             let _ = done.send((k, job::Retry::Soon));
                             return;
                         }
-                        // Review fix: claim only once the server acknowledged a presence report
+                        // Claim only once the server acknowledged a presence report
                         // that carries these `accepts` (own tasks never wait for this).
                         let want = expected_accepts(&ctx.status);
                         if !wait_acked(&ctx.status, &want, ack_wait).await {
@@ -1017,7 +1017,7 @@ impl Runner {
                     // claimed task released.
                     let run = tokio::spawn(job::run(ctx.clone(), k.0.clone(), k.1, take, stop_rx));
                     let retry = match run.await {
-                        // Review fix: a scope refusal of another account's task is tried again
+                        // A scope refusal of another account's task is tried again
                         // (once per change) when the acknowledged presence changed since the
                         // claim began; one that persists stays skipped as before.
                         Ok((job::Outcome::NotClaimed(e), retry))

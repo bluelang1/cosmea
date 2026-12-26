@@ -325,7 +325,7 @@ mod tests {
             (r#"{"authMethod": "bedrock"}"#, PlanKind::Cloud),
             (r#"{"authMethod": "vertex"}"#, PlanKind::Cloud),
             (r#"{"authMethod": "foundry"}"#, PlanKind::Cloud),
-            // Review fix: values are compared whole. Prose and near-misses are consumer.
+            // Values are compared whole. Prose and near-misses are consumer.
             (
                 "Auth method: Claude subscription (no API key configured)\n",
                 PlanKind::Consumer,

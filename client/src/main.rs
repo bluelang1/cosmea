@@ -535,7 +535,7 @@ mod runner_cli {
                     if let Some(e) = setup.product.container().and_then(|c| c.egress.as_ref()) {
                         log.redact(e.key.expose());
                     }
-                    // Piece H (C-T1): `[accept.tools]` for write-only jobs' `check_files`.
+                    // `[accept.tools]` for write-only jobs' `check_files`.
                     // Review: the settings check only a written `work_dir`; the default one
                     // is known here, so a tool inside it stops the start.
                     let mut dirs = vec![setup.work_dir.clone()];

@@ -23,7 +23,7 @@
 //!   ([`forget_worktree`]: the entry whose `gitdir` file names this tree). `git worktree prune`
 //!   is never run (it prunes every dangling worktree of the checkout, the user's own too), and
 //!   `git worktree remove` is not used (without `--force` it runs `git status` inside the
-//!   worktree; notes-m3h.md).
+//!   worktree).
 //! - A branch is deleted only when its head is reachable from another local branch that is not
 //!   `agent/…` or from a remote-tracking branch (a remote `HEAD` alone does not count), for
 //!   every final state. Otherwise it is the only copy of the work: the branch stays, the

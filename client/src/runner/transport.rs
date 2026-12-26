@@ -122,7 +122,7 @@ impl Transport {
                 return Err(e);
             }
         };
-        // Fix round: the dummy reaches the worker by a private env file, never by argv.
+        // The dummy reaches the worker by a private env file, never by argv.
         let (env_dir, env_file) = match write_env_file(state_dir, &suffix, &dummy) {
             Ok(x) => x,
             Err(e) => {
@@ -215,7 +215,7 @@ impl Transport {
 
     fn close_listener(&self) {
         self.serve.abort();
-        // Fix round: aborting the proxy's serve task aborts its exchanges in flight too (their
+        // Aborting the proxy's serve task aborts its exchanges in flight too (their
         // upstream calls included); then its dummy leaves the log's redaction.
         self.egress_serve.abort();
         self.egress.close();
@@ -333,7 +333,7 @@ pub fn sweep_leftover_dirs(state_dir: &Path) -> usize {
     for e in entries.flatten() {
         let name = e.file_name();
         let Some(name) = name.to_str() else { continue };
-        // Fix round: a worker's env directory (`e-<8 hex>`, [`write_env_file`]) once older
+        // A worker's env directory (`e-<8 hex>`, [`write_env_file`]) once older
         // than [`ENV_DIR_KEEP`]; never through a link.
         if name.strip_prefix("e-").is_some_and(is_hex8) {
             let old = std::fs::symlink_metadata(e.path()).is_ok_and(|m| {
