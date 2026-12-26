@@ -6,6 +6,8 @@ commands, settings, the API and the database schema may change between versions.
 
 ## Unreleased
 
+## 0.1.2 - 2026-12-26
+
 ### Added
 
 - **Install script.** `install.sh` installs or updates the client from a release (macOS, Linux).
