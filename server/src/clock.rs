@@ -203,6 +203,29 @@ mod tests {
     }
 
     #[test]
+    fn years_outside_four_digits_are_written_with_a_sign() {
+        // 10000-01-01T00:00:00Z and one microsecond before 0000-01-01T00:00:00Z.
+        let late = at(253_402_300_800_000_000);
+        let early = at(-62_167_219_200_000_001);
+        assert_eq!(rfc3339_us(&late), "+10000-01-01T00:00:00.000000Z");
+        assert_eq!(rfc3339_us(&early), "-0001-12-31T23:59:59.999999Z");
+        assert_eq!(rfc3339_ms(&late), "+10000-01-01T00:00:00.000Z");
+        assert_eq!(rfc3339_auto(&late), "+10000-01-01T00:00:00+00:00");
+        assert_eq!(minute_utc(&late), "+10000-01-01 00:00 UTC");
+        assert_eq!(minute_utc(&early), "-0001-12-31 23:59 UTC");
+        // The latest four-digit local time west of UTC is a five-digit UTC year.
+        assert_eq!(
+            us_text("9999-12-31T23:59:59-05:00").as_deref(),
+            Some("+10000-01-01T04:59:59.000000Z")
+        );
+        assert_eq!(
+            us_text("0000-01-01T00:00:00+01:00").as_deref(),
+            Some("-0001-12-31T23:00:00.000000Z")
+        );
+        assert_eq!(epoch_us(&late), 253_402_300_800_000_000);
+    }
+
+    #[test]
     fn page_times_show_utc_minutes() {
         assert_eq!(
             minute_utc(&at(1_763_800_000_123_456)),
