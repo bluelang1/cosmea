@@ -197,7 +197,7 @@ pub struct Caller {
     pub token_prefix: Option<String>,
     pub request_id: String,
     /// The request came through the MCP endpoint (a lead agent's tool call), not straight
-    /// from a runner or a script (stage M3c: what counts as lead activity).
+    /// from a runner or a script (what counts as lead activity).
     pub via_mcp: bool,
 }
 

@@ -1,4 +1,4 @@
-//! The minimum client version (stage M5b): how a version is read and compared, and which
+//! The minimum client version: how a version is read and compared, and which
 //! requests the setting `min_client_version` refuses. The version is the client's own word, so
 //! this keeps honest old clients away from the board; it is no defence against a modified one.
 

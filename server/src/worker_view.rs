@@ -1,4 +1,4 @@
-//! Piece O (M4g follow-up): who sees which account worked on a task.
+//! Who sees which account worked on a task.
 //!
 //! The score pages hide a suspended or revoked account from other members. This module applies
 //! the same rule ([`dashboard::hidden_accounts`], read in the request, never cached) to the

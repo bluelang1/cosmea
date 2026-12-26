@@ -1,8 +1,8 @@
 //! HTTP: the router, its middleware (request id, trace, panic guard, body limit, timeout; no
-//! CORS), the three M1b endpoints, the `/v1` API (`api.rs`), browser sign-in (`web.rs`, when
-//! configured) and the connection loop (header-read / idle timeout, a cap on concurrent
-//! connections, graceful shutdown). API bodies are JSON; errors never carry SQL, connection
-//! details or panic text.
+//! CORS), the `/health`, `/ready` and `/version` endpoints, the `/v1` API (`api.rs`), browser
+//! sign-in (`web.rs`, when configured) and the connection loop (header-read / idle timeout, a
+//! cap on concurrent connections, graceful shutdown). API bodies are JSON; errors never carry
+//! SQL, connection details or panic text.
 
 use std::any::Any;
 use std::future::Future;
@@ -189,7 +189,7 @@ pub fn router_with(state: AppState, limits: Limits, signin: Option<Arc<SignIn>>)
     if signin.is_some() {
         routes = routes.merge(crate::web::routes(state.clone()));
     }
-    // Stage M4c: the artifact routes stream bodies far larger than `body_limit` (the handler
+    // The artifact routes stream bodies far larger than `body_limit` (the handler
     // enforces `[artifacts] max_bytes` while it reads) and may take longer than
     // `request_timeout`; they get their own middleware with those two limits changed.
     let art_timeout = state
@@ -217,7 +217,7 @@ pub fn router_with(state: AppState, limits: Limits, signin: Option<Arc<SignIn>>)
 }
 
 /// The middleware every route gets (also used by tests with extra routes). `min_client`: the
-/// setting `min_client_version` (stage M5b); a refused request reaches no handler, so its
+/// setting `min_client_version`; a refused request reaches no handler, so its
 /// token is not read, the database not asked and its body not consumed.
 pub fn with_middleware(
     routes: Router,

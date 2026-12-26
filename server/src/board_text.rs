@@ -1,4 +1,4 @@
-//! Rules for board text (stage M1e): every text field the board API accepts is checked here
+//! Rules for board text: every text field the board API accepts is checked here
 //! before the store call, and a refused character is a 422 naming the field.
 //!
 //! Refused: C0 and C1 control characters except newline and tab (DEL included), Unicode tag

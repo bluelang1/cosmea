@@ -1,4 +1,4 @@
-//! The sweeper (stage M3a): a background loop, every `sweep_every_secs`, that makes leases end
+//! The sweeper: a background loop, every `sweep_every_secs`, that makes leases end
 //! without anybody reading the board.
 //!
 //! - **Expiry.** The store expires a lease that ran out only inside a read or write of that
@@ -14,11 +14,11 @@
 //!   attempt's account on the runner's instance), ends the attempt as `expired` with
 //!   `runner_gone`, and writes a `task.expired` change row with that reason. A runner with a
 //!   late tick but fresh presence is left alone (only the lease's own expiry ends it).
-//! - **Hold limit (stage M4a).** An open attempt whose account is not the task's issuer
+//! - **Hold limit.** An open attempt whose account is not the task's issuer
 //!   account (`is_foreign`) and that was claimed more than `foreign_hold_max_secs` ago is
 //!   ended the same way as a rescue, with `hold_limit` (never a failure of the task), whether
 //!   or not its runner still ticks. Own attempts are never ended by it.
-//! - **Suspension (stage M4f).** Every open attempt whose account is suspended is released the
+//! - **Suspension.** Every open attempt whose account is suspended is released the
 //!   same way, with `account_suspended` (voluntary: never a failure of the task, not a pause
 //!   streak), within one sweep of the suspension.
 //!
@@ -26,7 +26,7 @@
 //! advisory lock keyed by the schema (`pg_try_advisory_lock`); a replica that cannot take it
 //! skips this round. Every release still re-checks under the team row lock, so two sweepers
 //! (or a sweeper and a runner) never release one attempt twice. Each item is its own
-//! transaction. Decisions: stage M3a design notes (not in this repository).
+//! transaction.
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -56,26 +56,26 @@ pub struct Sweep {
     pub expired: usize,
     /// Attempts ended as `runner_gone`.
     pub rescued: usize,
-    /// Other accounts' attempts ended as `hold_limit` (stage M4a).
+    /// Other accounts' attempts ended as `hold_limit`.
     pub hold_limited: usize,
-    /// Attempts of suspended accounts released as `account_suspended` (stage M4f).
+    /// Attempts of suspended accounts released as `account_suspended`.
     pub suspended_released: usize,
-    /// Questions expired past their timeout (stage M3d; their tasks released as
+    /// Questions expired past their timeout (their tasks released as
     /// `question_timed_out`).
     pub questions_expired: usize,
-    /// Questions closed by the sweeper's own closing pass (stage M3d).
+    /// Questions closed by the sweeper's own closing pass.
     pub questions_closed: usize,
-    /// `Idempotency-Key` answers older than 24 h removed (stage M3e; one bounded batch).
+    /// `Idempotency-Key` answers older than 24 h removed (one bounded batch).
     pub idempotency_removed: u64,
-    /// Approval requests expired past their time (stage M3g; their tasks are not released).
+    /// Approval requests expired past their time (their tasks are not released).
     pub approvals_expired: usize,
-    /// Approval requests closed by the sweeper's own closing pass (stage M3g).
+    /// Approval requests closed by the sweeper's own closing pass.
     pub approvals_closed: usize,
-    /// Step S-R1: open checks closed because their attempt ended, and checks expired past
+    /// Open checks closed because their attempt ended, and checks expired past
     /// `[checks] check_wait_secs`.
     pub checks_closed: usize,
     pub checks_expired: usize,
-    /// Stage M4c: artifacts removed by the cleanup (it runs at most once per
+    /// Artifacts removed by the cleanup (it runs at most once per
     /// `[artifacts] cleanup_every_secs`, under its own lock, after the sweep).
     pub artifacts_removed: usize,
 }
@@ -134,7 +134,7 @@ pub async fn sweep_once(db: &Db) -> Result<Sweep, String> {
     };
     let mut out = sweep_locked(db).await;
     lock.release().await;
-    // Stage M4c: the artifact cleanup, when due (its own lock: it walks the folder).
+    // The artifact cleanup, when due (its own lock: it walks the folder).
     if let (Ok(s), Some(r)) = (&mut out, crate::artifacts::cleanup_if_due(db).await) {
         match r {
             Ok(c) => s.artifacts_removed = c.removed + c.orphan_files + c.missing_files,
@@ -159,7 +159,7 @@ impl SweepLock {
         SweepLock::take_key(db, lock_key(&db.schema)).await
     }
 
-    /// [`SweepLock::take`] of another key (stage M4c: the artifact cleanup's own lock).
+    /// [`SweepLock::take`] of another key (the artifact cleanup's own lock).
     pub async fn take_key(db: &Db, key: String) -> Result<Option<SweepLock>, String> {
         let conn = db.pool.acquire().await.map_err(|e| db.err(e))?;
         let mut lock = SweepLock {
@@ -212,7 +212,7 @@ async fn sweep_locked(db: &Db) -> Result<Sweep, String> {
         ran: true,
         ..Default::default()
     };
-    // Stage M4f: suspended accounts' open attempts are released first (never counted; the
+    // Suspended accounts' open attempts are released first (never counted; the
     // expiry and rescue below would end them as counted failures otherwise; `end_attempt`
     // also ends any it reaches as `account_suspended`).
     for cand in candidates(db, Why::Suspended).await? {
@@ -247,7 +247,7 @@ async fn sweep_locked(db: &Db) -> Result<Sweep, String> {
             }
         }
     }
-    // Stage M4a: other accounts' attempts held past the hold limit.
+    // Other accounts' attempts held past the hold limit.
     for cand in candidates(db, Why::HoldLimit).await? {
         match board::retry_busy(board::MAX_ATTEMPTS, |_| {
             rescue_one(db, &cand, Why::HoldLimit)
@@ -261,7 +261,7 @@ async fn sweep_locked(db: &Db) -> Result<Sweep, String> {
             }
         }
     }
-    // Stage M3d: questions left open by reads and lease ticks (which never close them).
+    // Questions left open by reads and lease ticks (which never close them).
     match board::retry_busy(board::MAX_ATTEMPTS, |_| crate::questions::close_all(db)).await {
         Ok(n) => s.questions_closed = n,
         Err(e) => tracing::warn!(error = ?e, "sweeper: closing questions failed"),
@@ -288,7 +288,7 @@ async fn sweep_locked(db: &Db) -> Result<Sweep, String> {
         }
         after = last;
     }
-    // Stage M3g: approval requests left open by reads and ticks, then those past their time
+    // Approval requests left open by reads and ticks, then those past their time
     // (expired only: the runner carries on as denied; a dead runner's task is rescued above).
     match board::retry_busy(board::MAX_ATTEMPTS, |_| crate::approvals::close_all(db)).await {
         Ok(n) => s.approvals_closed = n,
@@ -315,7 +315,7 @@ async fn sweep_locked(db: &Db) -> Result<Sweep, String> {
         }
         after = last;
     }
-    // Step S-R1: checks of ended attempts close, checks past their time expire (after every
+    // Checks of ended attempts close, checks past their time expire (after every
     // release above, so an attempt this sweep ended closes its check in the same sweep).
     match crate::checks::sweep(db).await {
         Ok(k) => {
@@ -324,7 +324,7 @@ async fn sweep_locked(db: &Db) -> Result<Sweep, String> {
         }
         Err(e) => tracing::warn!(error = ?e, "sweeper: check pass failed"),
     }
-    // Stage M3e: expired Idempotency-Key answers, one bounded batch per pass.
+    // Expired Idempotency-Key answers, one bounded batch per pass.
     match crate::idempotency::sweep(db).await {
         Ok(n) => s.idempotency_removed = n,
         Err(e) => tracing::warn!(error = %e, "sweeper: removing old idempotency keys failed"),
@@ -406,9 +406,9 @@ type CandidateRow = (String, String, i64, i64, i64, Uuid, Uuid, String, String);
 enum Why {
     /// Neither its lease tick nor its runner's signs of life came within `rescue_after`.
     RunnerGone,
-    /// Stage M4a: another account's attempt claimed longer than `foreign_hold_max` ago.
+    /// Another account's attempt claimed longer than `foreign_hold_max` ago.
     HoldLimit,
-    /// Stage M4f: the attempt's account is suspended (its runners can no longer tick or
+    /// The attempt's account is suspended (its runners can no longer tick or
     /// release, so the lease would otherwise run out and count as a failure).
     Suspended,
 }
@@ -561,7 +561,7 @@ async fn rescue_one(db: &Db, cand: &Candidate, why: Why) -> Result<bool, BoardEr
     )
     .await?;
     let mut list = changes::expired_of(&h.team, &serde_json::json!({ "expired": out.expired }));
-    // Stage M3b: the failure is counted in this transaction; a task it discards gets its
+    // The failure is counted in this transaction; a task it discards gets its
     // `task.discarded` row after the rows of what discarded it.
     let discarded = out.discarded;
     if out.released {
@@ -591,25 +591,25 @@ async fn rescue_one(db: &Db, cand: &Candidate, why: Why) -> Result<bool, BoardEr
     } else if !still_held_by_store(db, c, h).await? {
         // The store no longer holds the task through that runner (finished, released or
         // expired without its attempt being told): the attempt alone ends. Not counted as a
-        // failure (stage M3b): the store may have finished the task already (done, review).
+        // failure: the store may have finished the task already (done, review).
         meta::end_attempt(db, c, ctx.now, &h.team, &h.task_uid, why.reason(), false).await?;
     }
     list.extend(changes::discarded_of(
         &serde_json::json!({ "discarded": discarded }),
     ));
-    // Stage M3d: the rescued attempt's open question closes with it.
+    // The rescued attempt's open question closes with it.
     let closed = crate::questions::close_stale(db, c, ctx.now, Some(&h.team)).await?;
     list.extend(crate::questions::closed_changes(
         &closed,
         "question.withdrawn",
     ));
-    // Stage M3g: and its open approval request.
+    // And its open approval request.
     let closed = crate::approvals::close_stale(db, c, ctx.now, Some(&h.team)).await?;
     list.extend(crate::approvals::closed_changes(
         &closed,
         "approval.withdrawn",
     ));
-    // Step S-R1: and its open check.
+    // And its open check.
     let closed = crate::checks::close_stale(db, c, ctx.now, Some(&h.team)).await?;
     list.extend(crate::checks::closed_changes(&closed));
     changes::record(db, c, &ctx, None, &list)

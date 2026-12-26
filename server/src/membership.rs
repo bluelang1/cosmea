@@ -2,8 +2,8 @@
 //!
 //! Sign-in alone does not admit anyone (design, "Membership"). A server admits an email when
 //! it is listed in `admin_emails` or `invited_emails`, or when its domain is exactly one of
-//! `allowed_email_domains`. An empty rule admits nobody. Parsed and checked now (stage M1c
-//! part 1); sign-in enforces it from part 2.
+//! `allowed_email_domains`. An empty rule admits nobody. Parsed and checked now;
+//! sign-in enforces it.
 //!
 //! Emails are compared in lower case (also the local part: the providers Barycenter signs in
 //! with treat it case-insensitively, and accounts store emails lower-cased). A subdomain is
