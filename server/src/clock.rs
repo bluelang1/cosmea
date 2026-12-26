@@ -268,6 +268,13 @@ mod tests {
         );
         // A leap second is accepted (as an instant within a second of 23:59:59).
         assert!(parse_rfc3339("2016-12-31T23:59:60Z").is_some());
+        // Its epoch value is the next second's, at the end of a month or anywhere else.
+        let epoch = |s: &str| parse_rfc3339(s).map(|t| epoch_us(&t));
+        assert_eq!(epoch("2016-12-31T23:59:60Z"), epoch("2017-01-01T00:00:00Z"));
+        assert_eq!(
+            epoch("2026-12-25T16:21:60.5Z"),
+            epoch("2026-12-25T16:22:00.5Z")
+        );
     }
 
     #[test]
@@ -286,6 +293,10 @@ mod tests {
             "+2026-12-25T16:21:44Z",
             "26-12-25T16:21:44Z",
             "1766679704",
+            "2026-12-25X16:21:44Z",
+            "2026-12-25T16:21:44+24:00",
+            "2026-12-25T16:21:44+09:60",
+            "2026-12-25T16:21:61Z",
         ] {
             assert_eq!(parse_rfc3339(s), None, "{s:?}");
         }
