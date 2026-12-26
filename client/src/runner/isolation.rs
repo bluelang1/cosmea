@@ -19,7 +19,7 @@
 //! Never `--privileged`, never the docker socket, never the mirror or the user's checkout,
 //! never the host's home or its environment (`docker run` passes only the `-e` given).
 //!
-//! **Not built yet (step 2):** the tool server and the hook inside the container talk to the
+//! **Not built yet:** the tool server and the hook inside the container talk to the
 //! runner over `COSMEA_WORKER_SOCKET`, which nothing serves inside the container yet. Container
 //! mode starts and stops workers correctly, but their tool calls cannot reach the runner.
 
@@ -36,12 +36,12 @@ pub const HOME: &str = "/home/worker";
 pub const CLAUDE_CONFIG: &str = "/home/worker/.claude";
 /// The worker key file inside the container (the task's `hook.key`, read-only).
 pub const KEY_FILE: &str = "/cosmea/hook.key";
-/// Where the worker socket will be inside the container (step 2 serves it).
+/// Where the worker socket will be inside the container.
 pub const SOCKET: &str = "/run/cosmea/worker.sock";
 /// The worker's build cache inside the container (its own cache volume,
 /// read-write; `XDG_CACHE_HOME` points here).
 pub const CACHE_DIR: &str = "/cache";
-/// The cosmea program inside the image (step 3 builds it in).
+/// The cosmea program inside the image.
 pub const COSMEA_IN_IMAGE: &str = "/usr/local/bin/cosmea";
 /// The agent program inside the image.
 pub const PROGRAM_IN_IMAGE: &str = "claude";
@@ -502,8 +502,8 @@ exec \"$@\""
 }
 
 /// The variable that sends the product's model calls through the
-/// forwarder. The worker's dummy is not here: it goes by [`egress_env_file_text`] (fix round:
-/// never in docker's argv, where any local user could read it with `ps`).
+/// forwarder. The worker's dummy is not here: it goes by [`egress_env_file_text`] (never
+/// in docker's argv, where any local user could read it with `ps`).
 pub fn egress_env() -> Vec<(String, String)> {
     vec![(
         "ANTHROPIC_BASE_URL".to_string(),
@@ -933,7 +933,7 @@ fn check_object_name(kind: char, runner_id: &str, task: &str, suffix: &str) -> S
     )
 }
 
-/// The fixed first program of every check container (piece D fix round): the image's
+/// The fixed first program of every check container: the image's
 /// `/bin/sh` unpacks the checkpoint's archive from stdin into [`WORK`] with the image's `tar`,
 /// then replaces itself with the check's command, whose words come after it as separate
 /// arguments (`"$@"`; never put into this string), with stdin from `/dev/null`: the archive is
@@ -945,7 +945,7 @@ pub const CHECK_PRELUDE: &str = "tar -x -f - -C /work || exit 126; exec \"$@\" <
 
 /// The `docker run` arguments of one check (pure; snapshot-tested). As
 /// [`docker_args`] (`--rm --init --pull never`, no network, read-only root, no capability,
-/// the runner's label so [`reap`] removes a leftover), no mount at all (piece D fix round):
+/// the runner's label so [`reap`] removes a leftover), no mount at all:
 /// [`WORK`] is a tmpfs of `[checks] work_mb` (exec, nosuid, nodev, the check's user, mode
 /// 0700) that [`CHECK_PRELUDE`] fills from stdin (`-i` carries the archive only), and a fixed
 /// environment (`HOME` on the tmpfs, `CI=1`; nothing from the runner's). The image needs
@@ -1908,7 +1908,7 @@ mod tests {
     }
 
     /// Container mode takes work only with a released worker image (none
-    /// yet: step 3) or the development switch.
+    /// yet) or the development switch.
     #[test]
     fn only_a_released_image_or_the_switch_takes_work() {
         assert!(RELEASED_WORKER_IMAGES.is_empty());
@@ -2029,7 +2029,7 @@ mod tests {
         assert_eq!(a, want);
     }
 
-    /// Piece D fix round: the prelude is a constant that unpacks into /work only, then runs
+    /// The prelude is a constant that unpacks into /work only, then runs
     /// the check's words as given ("$@"), with stdin from /dev/null.
     #[test]
     fn the_check_prelude_is_fixed_and_takes_the_words_as_arguments() {
@@ -2505,7 +2505,7 @@ mod tests {
         assert!(a
             .windows(2)
             .any(|w| w == ["-e", "ANTHROPIC_BASE_URL=http://127.0.0.1:8787"]));
-        // Fix round: the dummy goes by the private env file, never in the argv.
+        // The dummy goes by the private env file, never in the argv.
         assert!(a
             .windows(2)
             .any(|w| w == ["--env-file", "/state/e-0123abcd/egress.env"]));
