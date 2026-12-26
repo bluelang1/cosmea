@@ -13019,13 +13019,13 @@ const SCAN_SECRET: &str = "ghp_SCANsecret0123456789abcdefABCDEF";
 
 /// A stand-in gitleaks in `dir` (an executable `sh` script, like the docker stand-in):
 /// it notes each run in `gitleaks.ran` and reports a leak in `README.md` line 1 with the secret
-/// text in its report (exit 1, as gitleaks does on a leak).
+/// text in its report (ending with the `--exit-code` it was given, as gitleaks does on a leak).
 fn gitleaks_standin(dir: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir).unwrap();
     let p = dir.join("gitleaks");
     let script = format!(
-        "#!/bin/sh\nprev=\"\"; out=\"\"\nfor a in \"$@\"; do\n  case \"$prev\" in\n    --report-path) out=\"$a\";;\n  esac\n  prev=\"$a\"\ndone\necho run >> '{ran}'\ncat > \"$out\" <<'EOF'\n[{{\"RuleID\":\"generic-api-key\",\"File\":\"README.md\",\"StartLine\":1,\"Secret\":\"{SCAN_SECRET}\",\"Match\":\"key={SCAN_SECRET}\"}}]\nEOF\nexit 1\n",
+        "#!/bin/sh\nprev=\"\"; out=\"\"; leaks=\"\"\nfor a in \"$@\"; do\n  case \"$prev\" in\n    --report-path) out=\"$a\";;\n    --exit-code) leaks=\"$a\";;\n  esac\n  prev=\"$a\"\ndone\necho run >> '{ran}'\ncat > \"$out\" <<'EOF'\n[{{\"RuleID\":\"generic-api-key\",\"File\":\"README.md\",\"StartLine\":1,\"Secret\":\"{SCAN_SECRET}\",\"Match\":\"key={SCAN_SECRET}\"}}]\nEOF\nexit $leaks\n",
         ran = dir.join("gitleaks.ran").display()
     );
     std::fs::write(&p, script).unwrap();

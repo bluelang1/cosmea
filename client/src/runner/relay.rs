@@ -4576,6 +4576,9 @@ mod tests {
         assert!(parse_raw_diff(b"").unwrap().is_empty());
         assert!(parse_raw_diff(b"x\0y\0").is_err());
         assert!(parse_raw_diff(b":100644 100644 a b M\0").is_err());
+        // A name that is not UTF-8 keeps a U+FFFD: the scanners hold such a changed path.
+        let c = parse_raw_diff(b":000000 100644 a b A\0caf\xe9.py\0").unwrap();
+        assert_eq!(c[0].path, "caf\u{FFFD}.py");
     }
 
     fn add(p: &str) -> marks::Change {
