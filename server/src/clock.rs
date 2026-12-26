@@ -12,7 +12,7 @@
 //! time can commit after one that read a later time. Use these times for display, metrics and
 //! deadlines only; never as a cursor or to order rows (the store's `server_seq` does that).
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use sqlx::PgConnection;
 
 /// The SQL for "now" (column defaults and the clock read).
@@ -32,6 +32,41 @@ pub fn rfc3339_us(t: &DateTime<Utc>) -> String {
 /// A time as epoch microseconds, where the API wants a number.
 pub fn epoch_us(t: &DateTime<Utc>) -> i64 {
     t.timestamp_micros()
+}
+
+/// A time as the change feed shows it: `2026-12-25T16:21:44.260Z` (always three fractional
+/// digits, the rest cut off, in UTC).
+pub fn rfc3339_ms(t: &DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+/// A time as artifact records show it: `2025-11-22T08:26:40.123456+00:00`. No fraction for a
+/// whole second, otherwise three, six or nine digits (the fewest that keep the value); the
+/// offset is always written `+00:00`.
+pub fn rfc3339_auto(t: &DateTime<Utc>) -> String {
+    t.to_rfc3339()
+}
+
+/// A time as pages show it next to the exact value: `2025-11-22 08:26 UTC` (minutes cut off).
+pub fn minute_utc(t: &DateTime<Utc>) -> String {
+    t.format("%Y-%m-%d %H:%M UTC").to_string()
+}
+
+/// An RFC 3339 time with any offset, as the same instant; None when `s` is not one.
+pub fn parse_rfc3339(s: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|t| t.with_timezone(&Utc))
+}
+
+/// A calendar date as the configuration writes it (`YYYY-MM-DD`); None when `s` is not one.
+pub fn parse_ymd(s: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()
+}
+
+/// A calendar date as it is shown: `2026-12-01`.
+pub fn ymd(d: &NaiveDate) -> String {
+    d.to_string()
 }
 
 /// Read "now" from the database on `conn`. Call it as the first statement inside the
@@ -124,6 +159,151 @@ mod tests {
         assert_eq!(rfc3339_us(&at(1)), "1970-01-01T00:00:00.000001Z");
         assert_eq!(rfc3339_us(&at(-1)), "1969-12-31T23:59:59.999999Z");
         assert_eq!(epoch_us(&at(1_763_800_000_123_456)), 1_763_800_000_123_456);
+    }
+
+    fn us_text(s: &str) -> Option<String> {
+        parse_rfc3339(s).map(|t| rfc3339_us(&t))
+    }
+
+    #[test]
+    fn change_feed_times_have_three_fractional_digits_in_utc() {
+        assert_eq!(
+            rfc3339_ms(&at(1_763_800_000_123_456)),
+            "2025-11-22T08:26:40.123Z"
+        );
+        assert_eq!(
+            rfc3339_ms(&at(1_763_800_000_999_999)),
+            "2025-11-22T08:26:40.999Z"
+        );
+        assert_eq!(rfc3339_ms(&at(0)), "1970-01-01T00:00:00.000Z");
+        assert_eq!(rfc3339_ms(&at(-1)), "1969-12-31T23:59:59.999Z");
+        let t = parse_rfc3339("2026-12-25T16:21:44.260Z").unwrap();
+        assert_eq!(rfc3339_ms(&t), "2026-12-25T16:21:44.260Z");
+    }
+
+    #[test]
+    fn artifact_times_keep_the_fewest_digits_and_a_written_offset() {
+        assert_eq!(rfc3339_auto(&at(0)), "1970-01-01T00:00:00+00:00");
+        assert_eq!(
+            rfc3339_auto(&at(1_763_800_000_000_000)),
+            "2025-11-22T08:26:40+00:00"
+        );
+        assert_eq!(
+            rfc3339_auto(&at(1_763_800_000_120_000)),
+            "2025-11-22T08:26:40.120+00:00"
+        );
+        assert_eq!(
+            rfc3339_auto(&at(1_763_800_000_123_456)),
+            "2025-11-22T08:26:40.123456+00:00"
+        );
+        assert_eq!(rfc3339_auto(&at(1)), "1970-01-01T00:00:00.000001+00:00");
+        assert_eq!(rfc3339_auto(&at(-1)), "1969-12-31T23:59:59.999999+00:00");
+        let t = parse_rfc3339("2026-12-25T16:21:44.123456789Z").unwrap();
+        assert_eq!(rfc3339_auto(&t), "2026-12-25T16:21:44.123456789+00:00");
+    }
+
+    #[test]
+    fn page_times_show_utc_minutes() {
+        assert_eq!(
+            minute_utc(&at(1_763_800_000_123_456)),
+            "2025-11-22 08:26 UTC"
+        );
+        assert_eq!(minute_utc(&at(-1)), "1969-12-31 23:59 UTC");
+        assert_eq!(minute_utc(&at(0)), "1970-01-01 00:00 UTC");
+    }
+
+    #[test]
+    fn rfc3339_input_in_every_accepted_form_parses_to_the_same_instant() {
+        let utc = Some("2026-12-25T16:21:44.000000Z".to_string());
+        assert_eq!(us_text("2026-12-25T16:21:44Z"), utc);
+        assert_eq!(us_text("2026-12-25t16:21:44z"), utc);
+        assert_eq!(us_text("2026-12-25 16:21:44Z"), utc);
+        assert_eq!(us_text("2026-12-25T16:21:44+00:00"), utc);
+        assert_eq!(us_text("2026-12-25T16:21:44-00:00"), utc);
+        assert_eq!(us_text("2026-12-26T01:21:44+09:00"), utc);
+        assert_eq!(us_text("2026-12-25T11:21:44-05:00"), utc);
+        assert_eq!(us_text("2026-12-26T16:20:44+23:59"), utc);
+        assert_eq!(
+            us_text("2026-12-25T16:21:44.260Z").as_deref(),
+            Some("2026-12-25T16:21:44.260000Z")
+        );
+        assert_eq!(
+            us_text("2026-12-25T16:21:44.5Z").as_deref(),
+            Some("2026-12-25T16:21:44.500000Z")
+        );
+        assert_eq!(
+            us_text("2026-12-25T16:21:44.123456789Z").as_deref(),
+            Some("2026-12-25T16:21:44.123456Z")
+        );
+        assert_eq!(
+            us_text("2026-12-25T16:21:44.1234567891Z").as_deref(),
+            Some("2026-12-25T16:21:44.123456Z")
+        );
+        assert_eq!(
+            us_text("1969-12-31T23:59:59.999999Z").as_deref(),
+            Some("1969-12-31T23:59:59.999999Z")
+        );
+        // A leap second is accepted (as an instant within a second of 23:59:59).
+        assert!(parse_rfc3339("2016-12-31T23:59:60Z").is_some());
+    }
+
+    #[test]
+    fn text_that_is_not_an_rfc3339_time_is_refused() {
+        for s in [
+            "",
+            "2026-12-25",
+            "2026-12-25T16:21Z",
+            "2026-12-25T16:21:44",
+            "2026-12-25T16:21:44+0900",
+            "2026-12-25T16:21:44.Z",
+            " 2026-12-25T16:21:44Z",
+            "2026-12-25T16:21:44Z ",
+            "2026-02-30T00:00:00Z",
+            "2026-12-25T24:00:00Z",
+            "+2026-12-25T16:21:44Z",
+            "26-12-25T16:21:44Z",
+            "1766679704",
+        ] {
+            assert_eq!(parse_rfc3339(s), None, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn configuration_dates_parse_and_show_as_year_month_day() {
+        let d = parse_ymd("2026-12-01").unwrap();
+        assert_eq!(ymd(&d), "2026-12-01");
+        assert_eq!(
+            parse_ymd("2026-1-5").map(|d| ymd(&d)).as_deref(),
+            Some("2026-01-05")
+        );
+        assert_eq!(
+            parse_ymd("0999-12-01").map(|d| ymd(&d)).as_deref(),
+            Some("0999-12-01")
+        );
+        assert_eq!(
+            parse_ymd("26-12-01").map(|d| ymd(&d)).as_deref(),
+            Some("0026-12-01")
+        );
+        assert_eq!(
+            parse_ymd("+2026-12-01").map(|d| ymd(&d)).as_deref(),
+            Some("2026-12-01")
+        );
+        assert_eq!(
+            parse_ymd("2026- 12- 1").map(|d| ymd(&d)).as_deref(),
+            Some("2026-12-01")
+        );
+        for s in [
+            "",
+            "2026-02-30",
+            "2026-13-01",
+            "2026-12-01x",
+            "2026/12/01",
+            "20261201",
+            "2026-012-01",
+            "12026-12-01",
+        ] {
+            assert_eq!(parse_ymd(s), None, "{s:?}");
+        }
     }
 
     #[test]
