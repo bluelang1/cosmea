@@ -712,7 +712,7 @@ async fn a_version_9_database_with_open_attempts_migrates_to_10() {
     let plan = barycenter::migrate::plan(&mdb).await.unwrap();
     assert_eq!(
         plan.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
-        vec![10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+        vec![10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
     );
     barycenter::migrate::apply(&mdb).await.unwrap();
     assert!(barycenter::migrate::apply(&mdb).await.unwrap().up_to_date());

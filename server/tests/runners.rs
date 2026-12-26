@@ -504,11 +504,11 @@ async fn a_version_7_database_with_task_meta_rows_migrates_to_8() {
     let plan = barycenter::migrate::plan(&mdb).await.unwrap();
     assert_eq!(
         plan.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
-        vec![8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+        vec![8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
     );
     assert_eq!(
         barycenter::migrate::apply(&mdb).await.unwrap().steps.len(),
-        18
+        19
     );
     assert!(barycenter::migrate::apply(&mdb).await.unwrap().up_to_date());
     let row: (String, String, Option<String>, Option<String>) =

@@ -1771,11 +1771,11 @@ async fn a_version_5_database_with_tasks_upgrades_to_6() {
     let plan = barycenter::migrate::plan(&mdb).await.unwrap();
     assert_eq!(
         plan.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
-        vec![6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+        vec![6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
     );
     assert_eq!(
         barycenter::migrate::apply(&mdb).await.unwrap().steps.len(),
-        20
+        21
     );
     assert!(barycenter::migrate::apply(&mdb).await.unwrap().up_to_date());
     assert_eq!(

@@ -1253,12 +1253,12 @@ async fn a_version_4_database_upgrades_to_5_once() {
     let plan = barycenter::migrate::plan(&mdb).await.unwrap();
     assert_eq!(
         plan.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
-        vec![5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+        vec![5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
     );
     assert!(plan.board_steps.is_empty());
     assert_eq!(
         barycenter::migrate::apply(&mdb).await.unwrap().steps.len(),
-        21
+        22
     );
     assert!(barycenter::migrate::apply(&mdb).await.unwrap().up_to_date());
     let db = Arc::new(Db::connect_lazy(&cfg, barycenter::db::Mode::Serve));

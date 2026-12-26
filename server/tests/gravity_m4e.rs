@@ -912,7 +912,7 @@ async fn events_written_before_v20_are_kept_and_scored() {
     let done = barycenter::migrate::apply(&mdb).await.unwrap();
     assert_eq!(
         done.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
-        vec![20, 21, 22, 23, 24, 25]
+        vec![20, 21, 22, 23, 24, 25, 26]
     );
     let kept: i64 = sqlx::query_scalar(&mdb.s("SELECT count(*) FROM @@.gravity_events"))
         .fetch_one(&mdb.pool)

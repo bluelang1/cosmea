@@ -14,7 +14,7 @@ use crate::clock::DB_NOW;
 use crate::db::Db;
 
 /// The version of Barycenter's own tables this binary knows.
-pub const SCHEMA_VERSION: i64 = 25;
+pub const SCHEMA_VERSION: i64 = 26;
 /// The board tables' version this binary needs (the imported store's).
 pub const BOARD_SCHEMA_VERSION: i64 = board_store::pg::SCHEMA_VERSION;
 /// PostgreSQL 14 or newer (`server_version_num`).
@@ -1216,6 +1216,23 @@ fn v25(db_schema: &str) -> Step {
     }
 }
 
+/// The issuer's own usage, apart. `usage_daily` gets the kind `issuer_own`: what the issuer
+/// account's own runners reported on its tasks, written beside the `issuer` row (which keeps
+/// every attempt's usage, own and foreign). Existing rows are kept as they are.
+fn v26(db_schema: &str) -> Step {
+    let q = board_store::config::quote_ident(db_schema);
+    Step {
+        version: 26,
+        description: "Daily ledger: the issuer's own usage apart",
+        sql: vec![
+            format!("ALTER TABLE {q}.usage_daily DROP CONSTRAINT usage_daily_kind_check"),
+            format!(
+                "ALTER TABLE {q}.usage_daily ADD CONSTRAINT usage_daily_kind_check CHECK (kind IN ('issuer','issuer_own','runner'))"
+            ),
+        ],
+    }
+}
+
 /// Every step this binary knows, in order.
 pub fn all_steps(db_schema: &str) -> Vec<Step> {
     vec![
@@ -1244,6 +1261,7 @@ pub fn all_steps(db_schema: &str) -> Vec<Step> {
         v23(db_schema),
         v24(db_schema),
         v25(db_schema),
+        v26(db_schema),
     ]
 }
 
@@ -1803,10 +1821,10 @@ mod tests {
             steps.iter().map(|s| s.version).collect::<Vec<_>>(),
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25
+                24, 25, 26
             ]
         );
-        assert_eq!(steps_from(Some(1), "team_one").unwrap().len(), 24);
+        assert_eq!(steps_from(Some(1), "team_one").unwrap().len(), 25);
         assert_eq!(steps_between(Some(1), 2, "team_one").unwrap().len(), 1);
         assert_eq!(steps_between(None, 1, "team_one").unwrap().len(), 1);
         let v2 = steps[1].sql.join("\n");
@@ -2082,6 +2100,19 @@ mod tests {
         assert!(v25.contains("CREATE TABLE \"team_one\".task_landings ("));
         assert!(v25.contains("state IN ('held','confirmed','landed','refused')"));
         assert!(v25.contains("result_id UUID NOT NULL UNIQUE"));
+    }
+
+    #[test]
+    fn version_26_only_widens_the_ledger_kinds() {
+        let steps = all_steps("team_one");
+        assert_eq!(steps[25].version, 26);
+        let v26 = steps[25].sql.join("\n");
+        assert!(v26.contains(
+            "ALTER TABLE \"team_one\".usage_daily DROP CONSTRAINT usage_daily_kind_check"
+        ));
+        assert!(v26.contains("CHECK (kind IN ('issuer','issuer_own','runner'))"));
+        assert!(!v26.contains("CREATE TABLE"));
+        assert!(!v26.contains("UPDATE"));
     }
 
     #[test]

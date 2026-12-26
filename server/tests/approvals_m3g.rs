@@ -974,7 +974,7 @@ async fn a_version_15_database_migrates_to_16_with_no_requests() {
     let plan = barycenter::migrate::plan(&mdb).await.unwrap();
     assert_eq!(
         plan.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
-        vec![16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+        vec![16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
     );
     barycenter::migrate::apply(&mdb).await.unwrap();
     assert!(barycenter::migrate::apply(&mdb).await.unwrap().up_to_date());

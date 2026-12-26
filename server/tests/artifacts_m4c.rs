@@ -1057,7 +1057,7 @@ async fn a_version_18_database_migrates_to_19_and_takes_bundle_tasks() {
     let done = barycenter::migrate::apply(&mdb).await.unwrap();
     assert_eq!(
         done.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
-        vec![19, 20, 21, 22, 23, 24, 25]
+        vec![19, 20, 21, 22, 23, 24, 25, 26]
     );
     mdb.pool.close().await;
     barycenter::artifacts::init(cfg.artifacts.as_ref().unwrap()).unwrap();

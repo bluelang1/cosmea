@@ -2807,10 +2807,12 @@ async fn claim_gate(
     if let Some(full) = pool_full(db, c, who.runner, &trust, Some(&t.uid)).await? {
         return Err(BoardError::PoolFull(full));
     }
-    // Stage M4b: daily limits (temporary refusals). The issuer's own limit applies to every
-    // runner, its own included; a runner's cap for other accounts' work only to foreign claims.
+    // Daily limits (temporary refusals). The issuer's limit applies to every runner: its own
+    // runners against their own usage only, other accounts' runners against the issuer's total.
+    // A runner's cap for other accounts' work applies only to foreign claims.
     if let Some(issuer) = t.issuer {
-        if let Some(why) = crate::budget::issuer_exhausted(db, c, issuer).await? {
+        let own = !t.foreign_to(who.account);
+        if let Some(why) = crate::budget::issuer_exhausted(db, c, issuer, own).await? {
             return Err(BoardError::BudgetExhausted(format!("#{}: {why}", t.seq)));
         }
     }

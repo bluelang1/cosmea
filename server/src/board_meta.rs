@@ -1883,10 +1883,11 @@ pub async fn pick(
     foreign_spent: bool,
     prio: &crate::blocks::Gate,
 ) -> R<Option<i64>> {
-    // Stage M4b: the issuer account's daily limit (every runner), and the runner's cap for
-    // other accounts' work (`foreign_spent`: the foreign branch is closed).
+    // The issuer account's daily limit (its own runners against their own usage, other
+    // accounts' runners against its total), and the runner's cap for other accounts' work
+    // (`foreign_spent`: the foreign branch is closed).
     let issuer = "(CASE WHEN m.task_uid IS NULL THEN ca.uid ELSE m.issuer_account_uid END)";
-    let exhausted = crate::budget::issuer_exhausted_sql(issuer, "$10", "$11");
+    let exhausted = crate::budget::issuer_exhausted_sql(issuer, "$4", "$10", "$11");
     // Stage M4f: a blocked pair (either direction) never matches.
     let blocked = crate::blocks::blocked_sql(issuer, "$4");
     // Stage M4f: min_gravity, probation and the priority window (only when enabled).
@@ -4321,6 +4322,10 @@ async fn meter(
     .map_err(|e| db_err(db, e))?;
     let day = crate::budget::day_of(&ctx.now);
     crate::budget::add_usage(db, c, day, "issuer", t.issuer, issuer_dt, issuer_dc).await?;
+    // The issuer's own runners' usage again, apart: their claims are refused only when it
+    // reaches the issuer's limit, whatever other accounts' runners reported.
+    let own_issuer = t.issuer.filter(|_| !foreign);
+    crate::budget::add_usage(db, c, day, "issuer_own", own_issuer, issuer_dt, issuer_dc).await?;
     let foreign_runner = runner.filter(|_| foreign);
     crate::budget::add_usage(
         db,

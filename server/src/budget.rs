@@ -1,4 +1,4 @@
-//! Stage M4b: budgets and prices on the server.
+//! Budgets and prices on the server.
 //!
 //! - **Prices**: the operator's dated price table (`prices_as_of`, `[prices."<model>"]` in the
 //!   configuration file; dollars per million tokens, stored as whole micro-dollars). The built-in
@@ -7,13 +7,15 @@
 //!   with tokens and no price makes the cost **unknown** (NULL), never guessed. The runner's own
 //!   number (`costUsdEstimate`) is kept as reported and never used for a limit.
 //! - **Daily ledger** (`usage_daily`): tokens and server cost per issuer account (every attempt
-//!   on its tasks) and per runner (its foreign attempts only), by UTC day, raised by the delta of
-//!   each cumulative report in the report's own transaction.
+//!   on its tasks, kind `issuer`), per issuer account again for its own runners' attempts only
+//!   (kind `issuer_own`), and per runner (its foreign attempts only, kind `runner`), by UTC day,
+//!   raised by the delta of each cumulative report in the report's own transaction.
 //! - **Limits**: an issuer account's daily tokens / cost (server default, per-account override
 //!   set by an admin), and a runner's daily cap for other accounts' work (declared in presence).
+//!   The issuer's limit stops another account's runner when the issuer's total (`issuer`) reaches
+//!   it, and the issuer's own runners only when their own usage (`issuer_own`) reaches it: other
+//!   accounts' usage never closes an issuer's tasks to the issuer itself.
 //!   A used-up limit refuses claims (409 `budget_exhausted`, claim-next skips); it is temporary.
-//!
-//! Decisions: stage M4b design notes (not in this repository).
 
 use std::collections::BTreeMap;
 
@@ -145,7 +147,7 @@ pub fn day_of(now: &OffsetDateTime) -> Date {
 /// The database's UTC day, as SQL (claims compare with it).
 pub const TODAY_SQL: &str = "(clock_timestamp() AT TIME ZONE 'UTC')::date";
 
-/// Add a delta to one ledger row (`issuer` or `runner`) of `day`. Atomic increment (`ON
+/// Add a delta to one ledger row (`issuer`, `issuer_own` or `runner`) of `day`. Atomic increment (`ON
 /// CONFLICT DO UPDATE`): concurrent reports never lose an update; the sum saturates at the
 /// largest BIGINT (computed in numeric, so the addition itself cannot overflow). Nothing is
 /// written for a zero delta.
@@ -208,30 +210,50 @@ pub fn foreign_issuer_share(
     (tokens, cost)
 }
 
-/// SQL: the issuer account `issuer` (an expression) has used up its daily limit today. `tok`
-/// and `cost` are the parameters holding the server's defaults (NULL: no limit); an account's
-/// override row replaces both (its NULL: no limit of that kind).
-pub fn issuer_exhausted_sql(issuer: &str, tok: &str, cost: &str) -> String {
+/// The ledger row an issuer's daily limit is checked against: for one of the issuer's own
+/// runners only its own runners' usage, for another account's runner the issuer's total.
+pub fn issuer_ledger_kind(own: bool) -> &'static str {
+    if own {
+        "issuer_own"
+    } else {
+        "issuer"
+    }
+}
+
+/// SQL: the issuer account `issuer` (an expression) has used up its daily limit today for a
+/// runner of `account` (an expression): when `account` is the issuer, its own runners' usage
+/// (`issuer_own`) is compared, else its total (`issuer`). `tok` and `cost` are the parameters
+/// holding the server's defaults (NULL: no limit); an account's override row replaces both (its
+/// NULL: no limit of that kind).
+pub fn issuer_exhausted_sql(issuer: &str, account: &str, tok: &str, cost: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM @@.usage_daily u LEFT JOIN @@.account_budgets b ON b.account_uid = u.subject
-           WHERE u.kind = 'issuer' AND u.subject = {issuer} AND u.day = {TODAY_SQL}
+           WHERE u.kind = (CASE WHEN {issuer} = {account} THEN 'issuer_own' ELSE 'issuer' END)
+             AND u.subject = {issuer} AND u.day = {TODAY_SQL}
              AND (u.tokens >= (CASE WHEN b.account_uid IS NULL THEN {tok}::bigint ELSE b.daily_max_tokens END)
                OR u.cost_micros >= (CASE WHEN b.account_uid IS NULL THEN {cost}::bigint ELSE b.daily_max_cost_micros END)))"
     )
 }
 
-/// Why `issuer`'s tasks may not be claimed today (None: its limits are not used up).
-pub async fn issuer_exhausted(db: &Db, c: &mut PgConnection, issuer: Uuid) -> R<Option<String>> {
+/// Why `issuer`'s tasks may not be claimed today (None: its limits are not used up). `own`: the
+/// claiming runner belongs to the issuer account (only its own runners' usage counts then).
+pub async fn issuer_exhausted(
+    db: &Db,
+    c: &mut PgConnection,
+    issuer: Uuid,
+    own: bool,
+) -> R<Option<String>> {
     let row: Option<(i64, i64, Option<i64>, Option<i64>)> = sqlx::query_as(&db.s(&format!(
         "SELECT u.tokens, u.cost_micros,
            CASE WHEN b.account_uid IS NULL THEN $2::bigint ELSE b.daily_max_tokens END,
            CASE WHEN b.account_uid IS NULL THEN $3::bigint ELSE b.daily_max_cost_micros END
          FROM @@.usage_daily u LEFT JOIN @@.account_budgets b ON b.account_uid = u.subject
-         WHERE u.kind = 'issuer' AND u.subject = $1 AND u.day = {TODAY_SQL}"
+         WHERE u.kind = $4 AND u.subject = $1 AND u.day = {TODAY_SQL}"
     )))
     .bind(issuer)
     .bind(db.issuer_daily_max_tokens)
     .bind(db.issuer_daily_max_cost_micros)
+    .bind(issuer_ledger_kind(own))
     .fetch_optional(&mut *c)
     .await
     .map_err(|e| db_err(db, e))?;

@@ -342,7 +342,10 @@ async fn an_issuers_daily_limit_refuses_claims_until_the_next_utc_day() {
     let e = claim(app, ta, tm, n1).await;
     let r = report(app, ta, tm, n1, e, "m-1", (900, 100), 0.0).await;
     assert_eq!(r.status, 200, "{}", r.body);
-    // Used up (1000 >= 1000): alice's own runner and bob's runner are both refused.
+    // Own work is counted in the total and in the issuer's own usage.
+    assert_eq!(ledger(db, "issuer", f.alice.0.uid).await, (1000, 0));
+    assert_eq!(ledger(db, "issuer_own", f.alice.0.uid).await, (1000, 0));
+    // Used up by her own runners (1000 >= 1000): alice's own runner and bob's are both refused.
     for tok in [ta, tb] {
         let r = op(app, tok, tm, n2, "claim", json!({})).await;
         assert_eq!(code(&r), (409, "budget_exhausted".into()), "{}", r.body);
@@ -364,6 +367,223 @@ async fn an_issuers_daily_limit_refuses_claims_until_the_next_utc_day() {
         r2.body
     );
     assert_eq!(ledger(db, "issuer", f.alice.0.uid).await, (0, 0));
+}
+
+#[tokio::test]
+async fn other_accounts_usage_never_stops_the_issuers_own_runners() {
+    let Some(url) = pg_url() else { return };
+    let f = team(
+        &url,
+        "bc_m4b_ownuse",
+        "issuer_daily_max_tokens = 1000",
+        any_read(),
+    )
+    .await;
+    let (app, db) = (&f.t.app, &f.t.db);
+    let (ta, tb) = (&f.alice.2, &f.bob.2);
+    let tm = "ownuse";
+    let n1 = add(app, ta, tm, foreign_task("bob's work")).await;
+    let n2 = add(app, ta, tm, foreign_task("next")).await;
+    // bob's runner fills alice's day alone (1000 >= 1000).
+    let e = claim(app, tb, tm, n1).await;
+    let r = report(app, tb, tm, n1, e, "m-1", (900, 100), 0.0).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(ledger(db, "issuer", f.alice.0.uid).await, (1000, 0));
+    assert_eq!(ledger(db, "issuer_own", f.alice.0.uid).await, (0, 0));
+    // Another account's runner is refused (the total is used up), directly and by claim-next.
+    let r = op(app, tb, tm, n2, "claim", json!({})).await;
+    assert_eq!(code(&r), (409, "budget_exhausted".into()), "{}", r.body);
+    assert_eq!(claim_next(app, tb, tm).await["task"], Value::Null);
+    // alice's own runner still claims her tasks: claim-next finds one, a direct claim works.
+    assert_eq!(claim_next(app, ta, tm).await["task"]["seq"], n2);
+    let n3 = add(app, ta, tm, json!({ "title": "mine" })).await;
+    let e3 = claim(app, ta, tm, n3).await;
+    // Her own usage reaching the limit (1000 own, 2000 in all) stops her own runners too.
+    let r = report(app, ta, tm, n3, e3, "m-1", (1000, 0), 0.0).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(ledger(db, "issuer", f.alice.0.uid).await, (2000, 0));
+    assert_eq!(ledger(db, "issuer_own", f.alice.0.uid).await, (1000, 0));
+    let n4 = add(app, ta, tm, json!({ "title": "one more" })).await;
+    let r = op(app, ta, tm, n4, "claim", json!({})).await;
+    assert_eq!(code(&r), (409, "budget_exhausted".into()), "{}", r.body);
+    assert_eq!(claim_next(app, ta, tm).await["task"], Value::Null);
+}
+
+/// A claim of `seq` is refused as a used-up daily limit of this kind (`token limit` /
+/// `cost limit`).
+async fn refused_by(app: &Router, tok: &str, team: &str, seq: i64, limit: &str) {
+    let r = op(app, tok, team, seq, "claim", json!({})).await;
+    assert_eq!(code(&r), (409, "budget_exhausted".into()), "{}", r.body);
+    assert!(
+        r.json()["message"].as_str().unwrap().contains(limit),
+        "{}",
+        r.body
+    );
+}
+
+/// The headers of a new admin's browser session.
+async fn admin_headers(db: &Db) -> Vec<(&'static str, String)> {
+    let admin = account(db, "root", true).await;
+    let cookie = session(db, &admin, "m4b").await;
+    vec![
+        ("cookie", cookie.clone()),
+        ("content-type", "application/json".into()),
+        ("origin", ORIGIN.into()),
+        ("x-csrf-token", csrf_of(&cookie)),
+    ]
+}
+
+#[tokio::test]
+async fn other_accounts_cost_never_stops_the_issuers_own_runners() {
+    let Some(url) = pg_url() else { return };
+    let extra = format!("prices_as_of = \"2026-11-01\"\nissuer_daily_max_cost_usd = 1.0\n{PRICES}");
+    let f = team(&url, "bc_m4b_owncost", &extra, any_read()).await;
+    let (app, db) = (&f.t.app, &f.t.db);
+    let (ta, tb) = (&f.alice.2, &f.bob.2);
+    let tm = "owncost";
+    let n1 = add(app, ta, tm, foreign_task("bob's work")).await;
+    let n2 = add(app, ta, tm, foreign_task("next")).await;
+    // bob's runner fills alice's day alone: 1M input of m-1 is $1.
+    let e = claim(app, tb, tm, n1).await;
+    let r = report(app, tb, tm, n1, e, "m-1", (1_000_000, 0), 0.0).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        ledger(db, "issuer", f.alice.0.uid).await,
+        (1_000_000, 1_000_000)
+    );
+    assert_eq!(ledger(db, "issuer_own", f.alice.0.uid).await, (0, 0));
+    // Another account's runner is refused, directly and by claim-next.
+    refused_by(app, tb, tm, n2, "cost limit").await;
+    assert_eq!(claim_next(app, tb, tm).await["task"], Value::Null);
+    // alice's own runner still claims her tasks: claim-next finds one, a direct claim works.
+    assert_eq!(claim_next(app, ta, tm).await["task"]["seq"], n2);
+    let n3 = add(app, ta, tm, json!({ "title": "mine" })).await;
+    let e3 = claim(app, ta, tm, n3).await;
+    // Her own cost just below the limit does not stop her; reaching it does.
+    let r = report(app, ta, tm, n3, e3, "m-1", (999_999, 0), 0.0).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let n4 = add(app, ta, tm, json!({ "title": "one more" })).await;
+    claim(app, ta, tm, n4).await;
+    let r = report(app, ta, tm, n3, e3, "m-1", (1_000_000, 0), 0.0).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        ledger(db, "issuer_own", f.alice.0.uid).await,
+        (1_000_000, 1_000_000)
+    );
+    let n5 = add(app, ta, tm, json!({ "title": "too many" })).await;
+    refused_by(app, ta, tm, n5, "cost limit").await;
+    assert_eq!(claim_next(app, ta, tm).await["task"], Value::Null);
+}
+
+#[tokio::test]
+async fn an_admin_override_keeps_the_issuers_own_usage_apart() {
+    let Some(url) = pg_url() else { return };
+    // The server's defaults are never reached here: every refusal comes from the override.
+    let extra = format!(
+        "prices_as_of = \"2026-11-01\"\nissuer_daily_max_tokens = 1000000\nissuer_daily_max_cost_usd = 100.0\n{PRICES}"
+    );
+    let f = team(&url, "bc_m4b_ownover", &extra, any_read()).await;
+    let (app, db) = (&f.t.app, &f.t.db);
+    let (ta, tb) = (&f.alice.2, &f.bob.2);
+    let tm = "ownover";
+    let h = admin_headers(db).await;
+    let path = format!("/v1/admin/accounts/{}/budget", f.alice.0.uid);
+    let body = json!({ "dailyMaxTokens": 1000 }).to_string();
+    let r = send(app, "POST", &path, &h, Some(body)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let n1 = add(app, ta, tm, foreign_task("bob's work")).await;
+    let n2 = add(app, ta, tm, foreign_task("next")).await;
+    // Token override: bob's 1000 tokens stop bob's runner, not alice's.
+    let e = claim(app, tb, tm, n1).await;
+    let r = report(app, tb, tm, n1, e, "m-1", (1000, 0), 0.0).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    refused_by(app, tb, tm, n2, "token limit").await;
+    assert_eq!(claim_next(app, tb, tm).await["task"], Value::Null);
+    let n3 = add(app, ta, tm, json!({ "title": "mine" })).await;
+    let e3 = claim(app, ta, tm, n3).await;
+    // Her own 1000 tokens stop her runners too, directly and by claim-next.
+    let r = report(app, ta, tm, n3, e3, "m-1", (1000, 0), 0.0).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let n4 = add(app, ta, tm, json!({ "title": "one more" })).await;
+    refused_by(app, ta, tm, n4, "token limit").await;
+    assert_eq!(claim_next(app, ta, tm).await["task"], Value::Null);
+    // Cost override instead ($0.002): the total ($0.002) reaches it, her own $0.001 does not.
+    let body = json!({ "dailyMaxCostUsd": 0.002 }).to_string();
+    let r = send(app, "POST", &path, &h, Some(body)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(ledger(db, "issuer", f.alice.0.uid).await, (2000, 2000));
+    assert_eq!(ledger(db, "issuer_own", f.alice.0.uid).await, (1000, 1000));
+    refused_by(app, tb, tm, n2, "cost limit").await;
+    claim(app, ta, tm, n4).await;
+    let r = report(app, ta, tm, n3, e3, "m-1", (2000, 0), 0.0).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let n5 = add(app, ta, tm, json!({ "title": "too many" })).await;
+    refused_by(app, ta, tm, n5, "cost limit").await;
+}
+
+#[tokio::test]
+async fn the_admin_account_view_shows_the_own_usage_beside_the_total() {
+    let Some(url) = pg_url() else { return };
+    let extra = format!("prices_as_of = \"2026-11-01\"\n{PRICES}");
+    let f = team(&url, "bc_m4b_ownview", &extra, any_read()).await;
+    let (app, db) = (&f.t.app, &f.t.db);
+    let (ta, tb) = (&f.alice.2, &f.bob.2);
+    let tm = "ownview";
+    let n1 = add(app, ta, tm, foreign_task("bob's work")).await;
+    let n2 = add(app, ta, tm, json!({ "title": "mine" })).await;
+    let e1 = claim(app, tb, tm, n1).await;
+    let r = report(app, tb, tm, n1, e1, "m-1", (500_000, 0), 0.0).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let e2 = claim(app, ta, tm, n2).await;
+    let r = report(app, ta, tm, n2, e2, "m-1", (250_000, 0), 0.0).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let h = admin_headers(db).await;
+    let r = send(app, "GET", "/v1/admin/accounts", &h, None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let v = r.json();
+    let budget = |uid: uuid::Uuid| {
+        let uid = uid.to_string();
+        let list = v["accounts"].as_array().unwrap();
+        let a = list.iter().find(|a| a["uid"] == uid.as_str());
+        a.unwrap_or_else(|| panic!("no account {uid}: {v}"))["dailyBudget"].clone()
+    };
+    let alice = budget(f.alice.0.uid);
+    assert_eq!(
+        alice["today"],
+        json!({ "tokens": 750_000, "costUsd": 0.75 })
+    );
+    assert_eq!(
+        alice["todayOwn"],
+        json!({ "tokens": 250_000, "costUsd": 0.25 })
+    );
+    // bob issued nothing: work on alice's task is in neither of his sums.
+    let bob = budget(f.bob.0.uid);
+    assert_eq!(bob["today"], json!({ "tokens": 0, "costUsd": 0.0 }));
+    assert_eq!(bob["todayOwn"], json!({ "tokens": 0, "costUsd": 0.0 }));
+}
+
+#[tokio::test]
+async fn without_an_issuer_limit_no_usage_refuses_a_claim() {
+    let Some(url) = pg_url() else { return };
+    let f = team(&url, "bc_m4b_nolimit", "", any_read()).await;
+    let (app, db) = (&f.t.app, &f.t.db);
+    let (ta, tb) = (&f.alice.2, &f.bob.2);
+    let tm = "nolimit";
+    let n1 = add(app, ta, tm, foreign_task("bob's work")).await;
+    let n2 = add(app, ta, tm, json!({ "title": "mine" })).await;
+    let e1 = claim(app, tb, tm, n1).await;
+    let r = report(app, tb, tm, n1, e1, "m-1", (5_000_000, 0), 0.0).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let e2 = claim(app, ta, tm, n2).await;
+    let r = report(app, ta, tm, n2, e2, "m-1", (5_000_000, 0), 0.0).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(ledger(db, "issuer", f.alice.0.uid).await.0 > 5_000_000);
+    assert_eq!(ledger(db, "issuer_own", f.alice.0.uid).await.0, 5_000_000);
+    // No limit: both accounts' runners keep claiming alice's tasks.
+    let n3 = add(app, ta, tm, foreign_task("for bob")).await;
+    let n4 = add(app, ta, tm, json!({ "title": "for alice" })).await;
+    claim(app, tb, tm, n3).await;
+    claim(app, ta, tm, n4).await;
 }
 
 #[tokio::test]
@@ -722,7 +942,7 @@ async fn a_version_17_database_with_usage_migrates_to_18_and_counts_only_new_usa
     let done = barycenter::migrate::apply(&mdb).await.unwrap();
     assert_eq!(
         done.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
-        vec![18, 19, 20, 21, 22, 23, 24, 25]
+        vec![18, 19, 20, 21, 22, 23, 24, 25, 26]
     );
     // The existing attempt starts the ledger at its current tokens, with no cost baseline yet.
     let row: (i64, Option<i64>, Option<i64>) = sqlx::query_as(

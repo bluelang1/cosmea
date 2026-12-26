@@ -636,7 +636,7 @@ async fn a_version_20_database_upgrades_to_21_and_keeps_its_counts() {
     let done = barycenter::migrate::apply(&mdb).await.unwrap();
     assert_eq!(
         done.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
-        vec![21, 22, 23, 24, 25]
+        vec![21, 22, 23, 24, 25, 26]
     );
     // Counts kept, no streak and no pause; the old task has no min_gravity; no blocks.
     let (counted, streak, paused): (i64, i32, Option<time::OffsetDateTime>) =

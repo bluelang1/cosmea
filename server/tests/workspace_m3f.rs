@@ -888,7 +888,7 @@ async fn a_version_13_database_migrates_to_14_with_local_tasks_and_no_checkpoint
     let plan = barycenter::migrate::plan(&mdb).await.unwrap();
     assert_eq!(
         plan.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
-        vec![14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+        vec![14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
     );
     barycenter::migrate::apply(&mdb).await.unwrap();
     assert!(barycenter::migrate::apply(&mdb).await.unwrap().up_to_date());

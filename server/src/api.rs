@@ -502,6 +502,8 @@ async fn budget_json(db: &Db, c: &mut sqlx::PgConnection, uid: Uuid) -> Result<V
             "override": o.is_some(),
         },
         "today": crate::budget::today(db, c, "issuer", uid).await.map_err(store)?,
+        // What the account's own runners reported: the sum its own claims are checked against.
+        "todayOwn": crate::budget::today(db, c, "issuer_own", uid).await.map_err(store)?,
         "failures": crate::budget::failures(db, c, "account", uid).await.map_err(store)?,
     }))
 }
