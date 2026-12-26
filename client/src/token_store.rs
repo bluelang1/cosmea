@@ -1,4 +1,4 @@
-//! The operating system's secure store as a place for this computer's token (stage M5c).
+//! The operating system's secure store as a place for this computer's token.
 //!
 //! - macOS: the login keychain, through `/usr/bin/security`. Linux: the Secret Service
 //!   (GNOME Keyring, KWallet), through `/usr/bin/secret-tool` when it is installed.
@@ -76,7 +76,7 @@ impl std::str::FromStr for Mode {
 ///
 /// The default is the file, not `auto` (the plan's Q3): the file is known to sit behind a host
 /// worker's sandbox, and whether a worker's build script can reach the secure store has not
-/// been measured (stage M5c design notes, not in this repository). The secure store is an
+/// been measured. The secure store is an
 /// explicit choice.
 pub fn mode_choice(flag: Option<&str>, env: Option<&OsStr>) -> Result<Mode, String> {
     match (flag, env.filter(|e| !e.is_empty())) {

@@ -1,4 +1,4 @@
-//! Stage M5j2, the step `service`: offer the runner as a user service (stage M5e, Enter: no).
+//! The step `service`: offer the runner as a user service (Enter: no).
 //! It installs through [`service::install`] and never changes a unit that is there.
 
 use std::io::Write;

@@ -1,8 +1,8 @@
-//! Stage M5j2: the Cosmea skill inside the program, and its copy for Codex.
+//! The Cosmea skill inside the program, and its copy for Codex.
 //!
 //! `cosmea init` writes the copy into `~/.agents/skills/cosmea/`, the one folder of another
 //! product it writes itself (Codex has no command for it; the plugin that would bring the skill
-//! has not been seen to load, stage M5h design notes, not in this repository). The rules:
+//! has not been seen to load). The rules:
 //!
 //! - Only the folder `cosmea` is written, and only the names of [`FILES`] and [`MARKER`] in it.
 //! - A folder without the marker, with anything cosmea did not write, or reached through a link
