@@ -610,7 +610,7 @@ async fn limits_suspension_revocation_and_sessions() {
 
     // Suspended: 403; revoked: 401.
     let admin = account(&t.db, "root-admin", true).await;
-    let until = chrono::Utc::now() + chrono::Duration::hours(1);
+    let until = time::OffsetDateTime::now_utc() + time::Duration::hours(1);
     tx(&t.db, move |db, c, ctx| {
         Box::pin(async move {
             accounts::suspend(

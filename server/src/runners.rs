@@ -26,10 +26,10 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sqlx::Row;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::accounts;
@@ -360,13 +360,13 @@ fn parse_presence(raw: &Bytes) -> Result<Presence, BoardError> {
 }
 
 /// `{product: until}` for the limits that have not ended at `now`.
-fn limited_json(now: DateTime<Utc>, limited: &[(String, i64)]) -> Value {
+fn limited_json(now: OffsetDateTime, limited: &[(String, i64)]) -> Value {
     let m: Map<String, Value> = limited
         .iter()
         .map(|(p, secs)| {
             (
                 p.clone(),
-                json!(rfc3339_us(&(now + ChronoDuration::seconds(*secs)))),
+                json!(rfc3339_us(&(now + time::Duration::seconds(*secs)))),
             )
         })
         .collect();
@@ -574,7 +574,7 @@ async fn list_runners(
                         .collect()
                 })
                 .unwrap_or_default();
-            let seen: DateTime<Utc> = r.try_get("last_seen_at")?;
+            let seen: OffsetDateTime = r.try_get("last_seen_at")?;
             Ok(json!({
                 "uid": r.try_get::<Uuid, _>("uid")?.to_string(),
                 "name": r.try_get::<String, _>("name")?,

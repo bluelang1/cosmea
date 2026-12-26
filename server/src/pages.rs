@@ -25,9 +25,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Router};
-use chrono::Duration;
 use serde_json::json;
 use sqlx::Row;
+use time::Duration;
 use uuid::Uuid;
 
 use crate::accounts::{self, account_cols, account_from, Account, Actor};
@@ -736,8 +736,8 @@ async fn sessions(
     for row in &rows {
         let get = || -> Result<_, sqlx::Error> {
             Ok((
-                row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")?,
-                row.try_get::<chrono::DateTime<chrono::Utc>, _>("last_seen_at")?,
+                row.try_get::<time::OffsetDateTime, _>("created_at")?,
+                row.try_get::<time::OffsetDateTime, _>("last_seen_at")?,
                 row.try_get::<String, _>("user_agent")?,
                 row.try_get::<bool, _>("this")?,
             ))

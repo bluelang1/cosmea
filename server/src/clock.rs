@@ -12,8 +12,8 @@
 //! time can commit after one that read a later time. Use these times for display, metrics and
 //! deadlines only; never as a cursor or to order rows (the store's `server_seq` does that).
 
-use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use sqlx::PgConnection;
+use time::{Date, Duration, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
 /// The SQL for "now" (column defaults and the clock read).
 pub const DB_NOW: &str = "clock_timestamp()";
@@ -24,55 +24,226 @@ pub fn us_to_ms(us: i64) -> i64 {
     us.div_euclid(1000)
 }
 
-/// A time as the API shows it: `2026-11-22T09:15:00.123456Z` (always six fractional digits).
-pub fn rfc3339_us(t: &DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(SecondsFormat::Micros, true)
+/// A year as the API has always written it: four digits for 0..=9999, otherwise signed with at
+/// least four.
+fn year(y: i32) -> String {
+    if (0..=9999).contains(&y) {
+        format!("{y:04}")
+    } else {
+        format!("{y:+05}")
+    }
 }
 
-/// A time as epoch microseconds, where the API wants a number.
-pub fn epoch_us(t: &DateTime<Utc>) -> i64 {
-    t.timestamp_micros()
+fn utc(t: &OffsetDateTime) -> OffsetDateTime {
+    t.to_offset(UtcOffset::UTC)
+}
+
+fn date_text(t: &OffsetDateTime) -> String {
+    format!(
+        "{}-{:02}-{:02}",
+        year(t.year()),
+        u8::from(t.month()),
+        t.day()
+    )
+}
+
+/// A time as the API shows it: `2026-11-22T09:15:00.123456Z` (always six fractional digits).
+pub fn rfc3339_us(t: &OffsetDateTime) -> String {
+    let t = utc(t);
+    format!(
+        "{}T{:02}:{:02}:{:02}.{:06}Z",
+        date_text(&t),
+        t.hour(),
+        t.minute(),
+        t.second(),
+        t.microsecond()
+    )
+}
+
+/// A time as epoch microseconds, where the API wants a number (rounded down; saturating at
+/// the ends of `i64`, which no stored time reaches).
+pub fn epoch_us(t: &OffsetDateTime) -> i64 {
+    let us = t.unix_timestamp_nanos().div_euclid(1000);
+    i64::try_from(us).unwrap_or(if us < 0 { i64::MIN } else { i64::MAX })
+}
+
+/// The instant `us` epoch microseconds name; None outside the range a time can hold.
+pub fn from_epoch_us(us: i64) -> Option<OffsetDateTime> {
+    OffsetDateTime::from_unix_timestamp_nanos(i128::from(us) * 1000).ok()
+}
+
+/// The UTC calendar day of `t`.
+pub fn utc_day(t: &OffsetDateTime) -> Date {
+    utc(t).date()
 }
 
 /// A time as the change feed shows it: `2026-12-25T16:21:44.260Z` (always three fractional
 /// digits, the rest cut off, in UTC).
-pub fn rfc3339_ms(t: &DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(SecondsFormat::Millis, true)
+pub fn rfc3339_ms(t: &OffsetDateTime) -> String {
+    let t = utc(t);
+    format!(
+        "{}T{:02}:{:02}:{:02}.{:03}Z",
+        date_text(&t),
+        t.hour(),
+        t.minute(),
+        t.second(),
+        t.millisecond()
+    )
 }
 
 /// A time as artifact records show it: `2025-11-22T08:26:40.123456+00:00`. No fraction for a
 /// whole second, otherwise three, six or nine digits (the fewest that keep the value); the
 /// offset is always written `+00:00`.
-pub fn rfc3339_auto(t: &DateTime<Utc>) -> String {
-    t.to_rfc3339()
+pub fn rfc3339_auto(t: &OffsetDateTime) -> String {
+    let t = utc(t);
+    let n = t.nanosecond();
+    let frac = if n == 0 {
+        String::new()
+    } else if n.is_multiple_of(1_000_000) {
+        format!(".{:03}", n / 1_000_000)
+    } else if n.is_multiple_of(1000) {
+        format!(".{:06}", n / 1000)
+    } else {
+        format!(".{n:09}")
+    };
+    format!(
+        "{}T{:02}:{:02}:{:02}{frac}+00:00",
+        date_text(&t),
+        t.hour(),
+        t.minute(),
+        t.second()
+    )
 }
 
 /// A time as pages show it next to the exact value: `2025-11-22 08:26 UTC` (minutes cut off).
-pub fn minute_utc(t: &DateTime<Utc>) -> String {
-    t.format("%Y-%m-%d %H:%M UTC").to_string()
+pub fn minute_utc(t: &OffsetDateTime) -> String {
+    let t = utc(t);
+    format!("{} {:02}:{:02} UTC", date_text(&t), t.hour(), t.minute())
 }
 
 /// An RFC 3339 time with any offset, as the same instant; None when `s` is not one.
-pub fn parse_rfc3339(s: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(s)
-        .ok()
-        .map(|t| t.with_timezone(&Utc))
+///
+/// Accepted: `T`, `t` or a space between date and time; any number of fraction digits (past
+/// nine ignored); `Z`, `z` or `+hh:mm`/`-hh:mm` up to 23:59; a leap second `:60`, taken as the
+/// next second.
+pub fn parse_rfc3339(s: &str) -> Option<OffsetDateTime> {
+    let b = s.as_bytes();
+    let num = |from: usize, to: usize| -> Option<u32> {
+        b.get(from..to)?.iter().try_fold(0u32, |n, c| {
+            c.is_ascii_digit().then(|| n * 10 + u32::from(c - b'0'))
+        })
+    };
+    let lit = |i: usize, set: &[u8]| b.get(i).is_some_and(|c| set.contains(c));
+    if !(lit(4, b"-") && lit(7, b"-") && lit(10, b"Tt ") && lit(13, b":") && lit(16, b":")) {
+        return None;
+    }
+    let (y, mo, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    let (h, mi, sec) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    let mut i = 19;
+    let mut nanos = 0u32;
+    if lit(i, b".") {
+        i += 1;
+        let start = i;
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == start {
+            return None;
+        }
+        let kept = &b[start..i.min(start + 9)];
+        nanos = kept.iter().fold(0, |n, c| n * 10 + u32::from(c - b'0'))
+            * 10u32.pow(9 - kept.len() as u32);
+    }
+    let offset_secs: i64 = match *b.get(i)? {
+        b'Z' | b'z' => {
+            i += 1;
+            0
+        }
+        sign @ (b'+' | b'-') => {
+            if !lit(i + 3, b":") {
+                return None;
+            }
+            let (oh, om) = (num(i + 1, i + 3)?, num(i + 4, i + 6)?);
+            if oh > 23 || om > 59 {
+                return None;
+            }
+            i += 6;
+            let v = i64::from(oh * 3600 + om * 60);
+            if sign == b'-' {
+                -v
+            } else {
+                v
+            }
+        }
+        _ => return None,
+    };
+    if i != b.len() || h > 23 || mi > 59 || sec > 60 {
+        return None;
+    }
+    let date = Date::from_calendar_date(
+        i32::try_from(y).ok()?,
+        Month::try_from(u8::try_from(mo).ok()?).ok()?,
+        u8::try_from(d).ok()?,
+    )
+    .ok()?;
+    let time = Time::from_hms_nano(h as u8, mi as u8, sec.min(59) as u8, nanos).ok()?;
+    let leap = if sec == 60 {
+        Duration::SECOND
+    } else {
+        Duration::ZERO
+    };
+    let t = PrimitiveDateTime::new(date, time)
+        .checked_sub(Duration::seconds(offset_secs))?
+        .checked_add(leap)?;
+    Some(t.assume_utc())
 }
 
 /// A calendar date as the configuration writes it (`YYYY-MM-DD`); None when `s` is not one.
-pub fn parse_ymd(s: &str) -> Option<NaiveDate> {
-    NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()
+/// Whitespace before each number is skipped; the year has one to four digits or a sign and
+/// any number; month and day have one or two digits.
+pub fn parse_ymd(s: &str) -> Option<Date> {
+    fn digits(s: &str, max: usize) -> Option<(i64, &str)> {
+        let n = s.bytes().take(max).take_while(u8::is_ascii_digit).count();
+        if n == 0 {
+            return None;
+        }
+        Some((s[..n].parse().ok()?, &s[n..]))
+    }
+    let s = s.trim_start();
+    let (y, rest) = match s.as_bytes().first()? {
+        b'+' => digits(&s[1..], usize::MAX)?,
+        b'-' => digits(&s[1..], usize::MAX).map(|(v, r)| (-v, r))?,
+        _ => digits(s, 4)?,
+    };
+    let rest = rest.strip_prefix('-')?;
+    let (m, rest) = digits(rest.trim_start(), 2)?;
+    let rest = rest.strip_prefix('-')?;
+    let (d, rest) = digits(rest.trim_start(), 2)?;
+    if !rest.is_empty() || !(-262_144..=262_143).contains(&y) {
+        return None;
+    }
+    Date::from_calendar_date(
+        i32::try_from(y).ok()?,
+        Month::try_from(u8::try_from(m).ok()?).ok()?,
+        u8::try_from(d).ok()?,
+    )
+    .ok()
 }
 
 /// A calendar date as it is shown: `2026-12-01`.
-pub fn ymd(d: &NaiveDate) -> String {
-    d.to_string()
+pub fn ymd(d: &Date) -> String {
+    format!(
+        "{}-{:02}-{:02}",
+        year(d.year()),
+        u8::from(d.month()),
+        d.day()
+    )
 }
 
 /// Read "now" from the database on `conn`. Call it as the first statement inside the
 /// request's transaction, so every row the request writes can use this one reading.
-pub async fn db_now(conn: &mut PgConnection) -> Result<DateTime<Utc>, sqlx::Error> {
-    sqlx::query_scalar::<_, DateTime<Utc>>(&format!("SELECT {DB_NOW}"))
+pub async fn db_now(conn: &mut PgConnection) -> Result<OffsetDateTime, sqlx::Error> {
+    sqlx::query_scalar::<_, OffsetDateTime>(&format!("SELECT {DB_NOW}"))
         .fetch_one(conn)
         .await
 }
@@ -82,7 +253,7 @@ pub async fn db_now(conn: &mut PgConnection) -> Result<DateTime<Utc>, sqlx::Erro
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ctx {
     /// Database clock (wall clock; see the module notes).
-    pub now: DateTime<Utc>,
+    pub now: OffsetDateTime,
     pub request_id: String,
 }
 
@@ -123,8 +294,8 @@ impl Ctx {
 mod tests {
     use super::*;
 
-    fn at(us: i64) -> DateTime<Utc> {
-        DateTime::from_timestamp_micros(us).unwrap()
+    fn at(us: i64) -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp_nanos(i128::from(us) * 1000).unwrap()
     }
 
     #[test]

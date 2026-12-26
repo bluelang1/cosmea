@@ -741,7 +741,7 @@ async fn a_version_10_database_migrates_to_11_with_nothing_discarded() {
     );
     barycenter::migrate::apply(&mdb).await.unwrap();
     assert!(barycenter::migrate::apply(&mdb).await.unwrap().up_to_date());
-    let row: (i32, Option<chrono::DateTime<chrono::Utc>>, Option<String>) = sqlx::query_as(
+    let row: (i32, Option<time::OffsetDateTime>, Option<String>) = sqlx::query_as(
         &mdb.s("SELECT failures_since_reset, discarded_at, discard_reason FROM @@.task_meta"),
     )
     .fetch_one(&mdb.pool)

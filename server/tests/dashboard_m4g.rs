@@ -8,12 +8,12 @@ mod support;
 
 use barycenter::dashboard::path_segment;
 use barycenter::db::Db;
-use chrono::{DateTime, Duration, Utc};
 use serde_json::json;
 use support::*;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-async fn db_now(db: &Db) -> DateTime<Utc> {
+async fn db_now(db: &Db) -> OffsetDateTime {
     sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(&db.pool)
         .await
@@ -22,7 +22,7 @@ async fn db_now(db: &Db) -> DateTime<Utc> {
 
 /// What one ledger row says (the worker, its computer and profile, the task's type).
 struct Ev<'a> {
-    at: DateTime<Utc>,
+    at: OffsetDateTime,
     worker: Uuid,
     kind: &'a str,
     task: String,
@@ -58,7 +58,7 @@ async fn event(db: &Db, e: Ev<'_>) {
 #[allow(clippy::too_many_arguments)]
 async fn approvals(
     db: &Db,
-    at: DateTime<Utc>,
+    at: OffsetDateTime,
     worker: Uuid,
     approver: Uuid,
     runner: Option<Uuid>,

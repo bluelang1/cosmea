@@ -11,8 +11,8 @@ use std::sync::OnceLock;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION, REFERRER_POLICY, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
 
 use crate::strings as s;
 
@@ -72,7 +72,7 @@ pub fn url_encode(s: &str) -> String {
 }
 
 /// `2026-11-22 09:15 UTC` inside a `<time>` element carrying the exact RFC 3339 value.
-pub fn time(t: &DateTime<Utc>) -> String {
+pub fn time(t: &OffsetDateTime) -> String {
     format!(
         "<time datetime=\"{}\">{}</time>",
         esc(&crate::clock::rfc3339_us(t)),
@@ -80,7 +80,7 @@ pub fn time(t: &DateTime<Utc>) -> String {
     )
 }
 
-pub fn opt_time(t: &Option<DateTime<Utc>>) -> String {
+pub fn opt_time(t: &Option<OffsetDateTime>) -> String {
     match t {
         Some(t) => time(t),
         None => esc(s::NEVER),
@@ -255,7 +255,7 @@ mod tests {
 
     #[test]
     fn times_are_shown_in_utc_minutes_with_the_exact_value_kept() {
-        let t = DateTime::from_timestamp_micros(1_763_800_000_123_456).unwrap();
+        let t = crate::clock::from_epoch_us(1_763_800_000_123_456).unwrap();
         assert_eq!(
             time(&t),
             "<time datetime=\"2025-11-22T08:26:40.123456Z\">2025-11-22 08:26 UTC</time>"

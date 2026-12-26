@@ -11,9 +11,9 @@ mod support;
 use axum::Router;
 use barycenter::accounts::Account;
 use barycenter::db::Db;
-use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
 use support::*;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 fn bearer(tok: &str) -> Vec<(&'static str, String)> {
@@ -165,7 +165,7 @@ async fn team(url: &str) -> Team {
     }
 }
 
-async fn db_now(db: &Db) -> DateTime<Utc> {
+async fn db_now(db: &Db) -> OffsetDateTime {
     sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(&db.pool)
         .await
@@ -176,7 +176,7 @@ async fn db_now(db: &Db) -> DateTime<Utc> {
 #[allow(clippy::too_many_arguments)]
 async fn event(
     db: &Db,
-    at: DateTime<Utc>,
+    at: OffsetDateTime,
     worker: Uuid,
     kind: &str,
     task: &str,

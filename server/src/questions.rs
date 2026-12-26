@@ -24,9 +24,9 @@
 use board_store::model::MAX_REASON_CHARS;
 use board_store::pg::PgConnection;
 use board_store::{Actor, PostInput, StoreError, TaskOpInput};
-use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use sqlx::Row;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::board::{self, db_err, Audit, BoardError, Who, BOARD_HOST};
@@ -96,7 +96,7 @@ const VIEW_SQL: &str =
  LEFT JOIN @@.posts qp ON qp.id = q.question_post_uid
  LEFT JOIN @@.posts ap ON ap.id = q.answer_post_uid";
 
-fn ts(v: Option<DateTime<Utc>>) -> Value {
+fn ts(v: Option<OffsetDateTime>) -> Value {
     json!(v.map(|t| clock::rfc3339_us(&t)))
 }
 
@@ -581,7 +581,7 @@ pub(crate) async fn of_task(db: &Db, c: &mut PgConnection, team: &str, seq: i64)
 pub(crate) async fn waiting(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     who: &Who,
     after: i64,
     limit: i64,
@@ -649,7 +649,7 @@ pub(crate) async fn waiting(
 pub(crate) async fn close_stale(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     team: Option<&str>,
 ) -> Result<Vec<Value>, StoreError> {
     let rows: Vec<(i64, String, i64, String)> = sqlx::query_as(&db.s(

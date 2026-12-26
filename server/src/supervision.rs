@@ -18,8 +18,8 @@
 use board_store::model::MAX_REASON_CHARS;
 use board_store::pg::PgConnection;
 use board_store::{Actor, StoreError};
-use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::board::{self, db_err, Audit, BoardError, Who};
@@ -110,7 +110,7 @@ pub(crate) async fn shown(
     Ok(v)
 }
 
-fn lease_json(account: Uuid, name: &str, epoch: i64, until: Option<DateTime<Utc>>) -> Value {
+fn lease_json(account: Uuid, name: &str, epoch: i64, until: Option<OffsetDateTime>) -> Value {
     json!({
         "account": account.to_string(),
         "name": name,
@@ -159,12 +159,12 @@ pub(crate) async fn supervise(
         lease_ended = meta::end_lease(db, c, &t.uid, ctx.now, "not_eligible").await?;
         t.supervisor = None;
     }
-    let lease = chrono::Duration::from_std(db.supervise_lease).unwrap_or_default();
-    let cap = chrono::Duration::from_std(db.supervise_hold_max).unwrap_or_default();
-    let limit_reached = |until_cap: DateTime<Utc>| {
+    let lease = time::Duration::try_from(db.supervise_lease).unwrap_or_default();
+    let cap = time::Duration::try_from(db.supervise_hold_max).unwrap_or_default();
+    let limit_reached = |until_cap: OffsetDateTime| {
         conflict(format!(
             "#{n}: hold limit reached: you have supervised it for the longest one hold may last ({} s); others may take it now, you again after {}",
-            cap.num_seconds(),
+            cap.whole_seconds(),
             clock::rfc3339_us(&(until_cap + lease))
         ))
     };

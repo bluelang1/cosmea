@@ -29,9 +29,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Extension, Router};
-use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use sqlx::PgConnection;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::board::db_err;
@@ -279,7 +279,7 @@ impl std::fmt::Debug for ScoresCache {
 /// One computation of every score with the names the pages need (what is cached). Filters are
 /// applied when a page is drawn, so one computation serves every filter.
 pub struct Scored {
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     truncated: bool,
     min: u32,
     cfg: gravity::GravityConfig,
@@ -389,12 +389,12 @@ async fn compute(db: &Db) -> Result<Scored, StoreError> {
 async fn score_at(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     rising: bool,
 ) -> Result<Scored, StoreError> {
     let cfg = db.gravity.clone();
     let (events, truncated) = gravity::load(db, c, now, &cfg).await?;
-    let now_us = now.timestamp_micros();
+    let now_us = crate::clock::epoch_us(&now);
     let older: Vec<gravity::Event> = if rising {
         events
             .iter()
@@ -530,7 +530,7 @@ impl Board {
 
     /// Points and scored events of the last 7 days (of one type when given).
     fn week(&self, sc: &Score, t: Option<&str>) -> (i64, u32) {
-        let cutoff = self.now.timestamp_micros() - WEEK_US;
+        let cutoff = crate::clock::epoch_us(&self.now) - WEEK_US;
         sc.contributions
             .iter()
             .filter(|c| c.at_us >= cutoff && t.is_none_or(|t| c.task_type == t))
@@ -1087,7 +1087,7 @@ fn profile_body(
     ));
     let start = (page - 1).saturating_mul(EVENTS_PAGE);
     for c in sc.contributions.iter().skip(start).take(EVENTS_PAGE) {
-        let when = DateTime::<Utc>::from_timestamp_micros(c.at_us)
+        let when = crate::clock::from_epoch_us(c.at_us)
             .map(|t| ui::time(&t))
             .unwrap_or_default();
         let by = c.counterpart.map(|u| b.name(u)).unwrap_or_default();
@@ -1126,7 +1126,7 @@ fn profile_body(
 
 /// The scores and states of one API read, inside its transaction at its clock. Not the pages'
 /// cache: a read sees every event written before it. No rising names (the API has none).
-async fn fresh(db: &Db, c: &mut PgConnection, now: DateTime<Utc>) -> Result<Board, StoreError> {
+async fn fresh(db: &Db, c: &mut PgConnection, now: OffsetDateTime) -> Result<Board, StoreError> {
     let data = Arc::new(score_at(db, c, now, false).await?);
     states(db, c, data).await
 }
@@ -1137,7 +1137,7 @@ async fn fresh(db: &Db, c: &mut PgConnection, now: DateTime<Utc>) -> Result<Boar
 pub async fn scores_json(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     f: &gravity::Filter,
 ) -> Result<Value, StoreError> {
     let b = fresh(db, c, now).await?;
@@ -1202,7 +1202,7 @@ pub async fn scores_json(
 pub async fn subject_json(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     viewer: Uuid,
     subject: &Subject,
 ) -> Result<Option<Value>, StoreError> {
@@ -1213,7 +1213,7 @@ pub async fn subject_json(
     let cfg = &b.cfg;
     let mut v = gravity::subject_head(subject, sc, &b.nick, &b.owner);
     let at = |us: i64| {
-        DateTime::<Utc>::from_timestamp_micros(us)
+        crate::clock::from_epoch_us(us)
             .map(|t| crate::clock::rfc3339_us(&t))
             .unwrap_or_default()
     };

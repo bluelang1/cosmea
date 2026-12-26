@@ -21,9 +21,9 @@ use std::time::Duration;
 
 use board_store::pg::PgConnection;
 use board_store::StoreError;
-use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use sqlx::Row;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::board::{db_err, Audit, BoardError, Who};
@@ -164,7 +164,7 @@ const VIEW_SQL: &str = "SELECT k.id, k.team, k.seq, k.attempt_id, k.lease_epoch,
  LEFT JOIN @@.accounts ca ON ca.uid = k.claimed_by_account
  LEFT JOIN @@.runners cr ON cr.uid = k.claimed_by_runner";
 
-fn ts(v: Option<DateTime<Utc>>) -> Value {
+fn ts(v: Option<OffsetDateTime>) -> Value {
     json!(v.map(|t| clock::rfc3339_us(&t)))
 }
 
@@ -220,7 +220,7 @@ async fn views(
     db: &Db,
     c: &mut PgConnection,
     who: &Who,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     task_uid: &str,
     id: Option<i64>,
 ) -> R<Vec<Value>> {
@@ -243,7 +243,7 @@ async fn view(
     db: &Db,
     c: &mut PgConnection,
     who: &Who,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     task_uid: &str,
     id: i64,
 ) -> R<Value> {
@@ -428,7 +428,7 @@ pub(crate) async fn request(
 async fn locked_check(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     t: &meta::Target,
     id: i64,
 ) -> R<(String, bool, bool, Option<Uuid>, bool)> {
@@ -590,7 +590,7 @@ pub(crate) async fn of_task(
     team: &str,
     seq: i64,
     id: Option<i64>,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> R<Value> {
     let Some(uid) = meta::task_uid(db, c, team, seq).await? else {
         return Err(not_found(format!("no task #{seq} in team {team}")));
@@ -615,7 +615,7 @@ pub(crate) async fn of_task(
 pub(crate) async fn close_stale(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     team: Option<&str>,
 ) -> Result<Vec<Value>, StoreError> {
     let rows: Vec<(i64, String, i64, String)> = sqlx::query_as(&db.s(
@@ -645,7 +645,7 @@ pub(crate) async fn close_stale(
 async fn expire(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     team: &str,
     attempt: Option<i64>,
 ) -> Result<Vec<Value>, StoreError> {

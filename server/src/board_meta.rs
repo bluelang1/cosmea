@@ -6,10 +6,10 @@
 
 use board_store::pg::PgConnection;
 use board_store::{StoreError, TaskFacts, TaskOpInput};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sqlx::Row;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::board::{db_err, BOARD_HOST};
@@ -1046,7 +1046,7 @@ pub struct Target {
     pub supervisor_epoch: i64,
     /// Stage M3c: the last supervision lease as stored, live or not (`holder`, its end, the
     /// start of its hold): a release keeps it (ended at once) for the hold limit.
-    pub last_lease: Option<(Uuid, DateTime<Utc>, Option<DateTime<Utc>>)>,
+    pub last_lease: Option<(Uuid, OffsetDateTime, Option<OffsetDateTime>)>,
     /// Stage M3c: the decider is `issuer` and the issuer has shown no lead activity for
     /// `orphan_after` (the orphan fallback lets any other lead decide).
     pub issuer_silent: bool,
@@ -1070,13 +1070,13 @@ pub struct Supervisor {
     pub account: Uuid,
     /// The holder's nickname (never its email).
     pub name: String,
-    pub until: DateTime<Utc>,
+    pub until: OffsetDateTime,
     pub epoch: i64,
     /// Taken through the orphan fallback: the decider by right pre-empts it.
     pub fallback: bool,
     /// The start of this account's hold (renewals do not move it; the hold limit counts
     /// from it).
-    pub taken_at: Option<DateTime<Utc>>,
+    pub taken_at: Option<OffsetDateTime>,
 }
 
 impl Target {
@@ -1203,7 +1203,7 @@ const TARGET_SQL: &str =
 
 fn target_of(
     r: &sqlx::postgres::PgRow,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     orphan_after: std::time::Duration,
 ) -> Result<Target, sqlx::Error> {
     let kind: Option<String> = r.try_get(9)?;
@@ -1240,7 +1240,7 @@ fn target_of(
         discard_mark: r.try_get::<Option<bool>, _>(16)?.unwrap_or(false),
         supervisor: match (
             r.try_get::<Option<Uuid>, _>(17)?,
-            r.try_get::<Option<DateTime<Utc>>, _>(18)?,
+            r.try_get::<Option<OffsetDateTime>, _>(18)?,
         ) {
             (Some(account), Some(until)) if until > now => Some(Supervisor {
                 account,
@@ -1254,15 +1254,15 @@ fn target_of(
         },
         last_lease: match (
             r.try_get::<Option<Uuid>, _>(17)?,
-            r.try_get::<Option<DateTime<Utc>>, _>(18)?,
+            r.try_get::<Option<OffsetDateTime>, _>(18)?,
         ) {
             (Some(u), Some(until)) => Some((u, until, r.try_get(23)?)),
             _ => None,
         },
         supervisor_epoch: r.try_get::<Option<i64>, _>(19)?.unwrap_or(0),
         issuer_silent: r
-            .try_get::<Option<DateTime<Utc>>, _>(21)?
-            .zip(chrono::Duration::from_std(orphan_after).ok())
+            .try_get::<Option<OffsetDateTime>, _>(21)?
+            .zip(time::Duration::try_from(orphan_after).ok())
             .is_some_and(|(at, after)| at < now - after),
         scope: r
             .try_get::<Option<String>, _>(24)?
@@ -1284,7 +1284,7 @@ pub async fn load_target(
     c: &mut PgConnection,
     team_uid: &str,
     seq: i64,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> R<Option<Target>> {
     let row = sqlx::query(&db.s(&format!(
         "{TARGET_SQL} WHERE t.team_uid = $1 AND t.seq = $2 AND t.deleted_at IS NULL"
@@ -1548,7 +1548,7 @@ pub fn orphan_note(reason: Option<&str>, after: std::time::Duration) -> String {
 
 /// Record the first orphan-fallback decision on a task (`orphan_fallback_at`); true when this
 /// was the first.
-pub async fn note_orphan(db: &Db, c: &mut PgConnection, uid: &str, now: DateTime<Utc>) -> R<bool> {
+pub async fn note_orphan(db: &Db, c: &mut PgConnection, uid: &str, now: OffsetDateTime) -> R<bool> {
     let first: Option<i32> = sqlx::query_scalar(&db.s(
         "UPDATE @@.task_meta SET orphan_fallback_at = $2 WHERE task_uid = $1 AND orphan_fallback_at IS NULL RETURNING 1",
     ))
@@ -1567,7 +1567,7 @@ pub async fn end_lease(
     db: &Db,
     c: &mut PgConnection,
     uid: &str,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     reason: &str,
 ) -> R<Option<Value>> {
     let row: Option<(Uuid, bool, i64, Option<String>)> = sqlx::query_as(&db.s(
@@ -1608,7 +1608,7 @@ pub async fn lead_activity(
     db: &Db,
     c: &mut PgConnection,
     account: Uuid,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> R<()> {
     sqlx::query(&db.s(
         "UPDATE @@.accounts SET last_lead_activity_at = $2
@@ -2098,7 +2098,7 @@ pub async fn hold_cooldown_until(
     task_uid: &str,
     account: Uuid,
     cooldown: std::time::Duration,
-) -> R<Option<DateTime<Utc>>> {
+) -> R<Option<OffsetDateTime>> {
     sqlx::query_scalar(&db.s(
         "SELECT max(ended_at) + make_interval(secs => $3) FROM @@.task_attempts
          WHERE task_uid = $1 AND account_uid = $2 AND end_reason = 'hold_limit'
@@ -2182,7 +2182,7 @@ pub async fn none_ready(
 pub async fn count_failure(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     uid: &str,
     reason: &str,
     attempt: i64,
@@ -2363,7 +2363,7 @@ async fn set_times(
     c: &mut PgConnection,
     task_uid: &str,
     cols: &[(&str, Set)],
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> R<()> {
     let sets: Vec<String> = cols
         .iter()
@@ -2392,8 +2392,8 @@ async fn set_times(
 struct AttemptFacts {
     id: i64,
     account: Uuid,
-    claimed_at: DateTime<Utc>,
-    ended_at: Option<DateTime<Utc>>,
+    claimed_at: OffsetDateTime,
+    ended_at: Option<OffsetDateTime>,
     tokens: [i64; 4],
     n: i32,
 }
@@ -2414,9 +2414,10 @@ fn attempt_facts(r: &sqlx::postgres::PgRow) -> Result<AttemptFacts, sqlx::Error>
 
 impl AttemptFacts {
     fn detail(&self) -> Value {
-        let ms = self
-            .ended_at
-            .map(|e| (e - self.claimed_at).num_milliseconds());
+        let ms = self.ended_at.map(|e| {
+            let ms = (e - self.claimed_at).whole_milliseconds();
+            i64::try_from(ms).unwrap_or(if ms < 0 { i64::MIN } else { i64::MAX })
+        });
         json!({
             "attempt": self.n,
             "durationMs": ms,
@@ -2440,7 +2441,7 @@ async fn close_open(
     outcome: &str,
     error: Option<&str>,
     end_reason: Option<&str>,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> R<Option<AttemptFacts>> {
     close_open_streak(db, c, task_uid, outcome, error, end_reason, now, true).await
 }
@@ -2455,7 +2456,7 @@ async fn close_open_streak(
     outcome: &str,
     error: Option<&str>,
     end_reason: Option<&str>,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     ends_streak: bool,
 ) -> R<Option<AttemptFacts>> {
     debug_assert!(end_reason.is_none_or(|r| END_REASONS.contains(&r)));
@@ -2568,7 +2569,7 @@ async fn latest_attempt(db: &Db, c: &mut PgConnection, task_uid: &str) -> R<Opti
 async fn gravity(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     about: Uuid,
     kind: &str,
     team: &str,
@@ -2609,7 +2610,7 @@ async fn gravity(
 /// attempts end as `expired` (`lease_ran_out`), each with a `lease_expired` event about the
 /// worker.
 /// Each such failure is counted (stage M3b); tasks it discards go to the answer's `discarded`.
-async fn expired(db: &Db, c: &mut PgConnection, now: DateTime<Utc>, v: &mut Value) -> R<()> {
+async fn expired(db: &Db, c: &mut PgConnection, now: OffsetDateTime, v: &mut Value) -> R<()> {
     let Some(list) = v.get("expired").and_then(Value::as_array).cloned() else {
         return Ok(());
     };
@@ -2649,7 +2650,7 @@ async fn expired(db: &Db, c: &mut PgConnection, now: DateTime<Utc>, v: &mut Valu
 pub async fn end_attempt(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     team: &str,
     uid: &str,
     reason: &str,
@@ -4347,7 +4348,7 @@ async fn meter(
 
 // ── Reads: attempts, gravity, decoration ─────────────────────────────────
 
-fn ts(v: Option<DateTime<Utc>>) -> Value {
+fn ts(v: Option<OffsetDateTime>) -> Value {
     v.map(|t| json!(clock::rfc3339_us(&t)))
         .unwrap_or(Value::Null)
 }
@@ -4609,7 +4610,7 @@ pub async fn decorate_tasks(
     db: &Db,
     c: &mut PgConnection,
     v: &mut Value,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> R<()> {
     let mut tasks = task_objects(v);
     let ids: Vec<String> = tasks
@@ -4679,7 +4680,7 @@ pub async fn decorate_tasks(
             m.insert("times".into(), Value::Object(times));
             let at = 11 + TIME_COLS.len();
             m.insert("failuresSinceReset".into(), json!(r.try_get::<i32, _>(at)?));
-            let discarded_at: Option<DateTime<Utc>> = r.try_get(at + 1)?;
+            let discarded_at: Option<OffsetDateTime> = r.try_get(at + 1)?;
             let reason: Option<String> = r.try_get(at + 2)?;
             m.insert(
                 "discarded".into(),
@@ -5285,7 +5286,7 @@ mod tests {
         let lease = |holder: Uuid| Supervisor {
             account: holder,
             name: "lead".into(),
-            until: Utc::now() + chrono::Duration::minutes(5),
+            until: OffsetDateTime::now_utc() + time::Duration::minutes(5),
             epoch: 1,
             fallback: false,
             taken_at: None,

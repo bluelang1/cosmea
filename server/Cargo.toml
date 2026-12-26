@@ -15,14 +15,15 @@ path = "src/main.rs"
 # Only the PostgreSQL engine: the server never opens a SQLite board.
 board-store = { path = "../store", default-features = false, features = ["pg"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
-chrono = { version = "0.4", default-features = false, features = ["std"] }
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "server", "http1", "server-graceful", "service"] }
 clap = { version = "4", features = ["derive", "env"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # TLS: ring (as the store) with the system trust store, so a company CA works.
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "uuid", "chrono"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "uuid", "time"] }
+# large-dates: PostgreSQL holds instants past the year 9999, and reading one must not panic.
+time = { version = "0.3", default-features = false, features = ["std", "large-dates"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "time", "io-util", "fs", "sync"] }
 toml = "0.9"
 tower = { version = "0.5", default-features = false, features = ["util"] }

@@ -16,10 +16,10 @@ use barycenter::config::Config;
 use barycenter::db::{Db, Mode};
 use barycenter::http::{router, AppState, Limits, Readiness};
 use barycenter::migrate::{self, SCHEMA_VERSION};
-use chrono::{DateTime, Utc};
 use http_body_util::BodyExt;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection};
+use time::OffsetDateTime;
 use tower::ServiceExt;
 
 fn pg_url() -> Option<String> {
@@ -135,7 +135,7 @@ async fn migrate_on_an_empty_schema_creates_the_tables() {
     ] {
         assert!(exists(&db, rel).await, "{rel} missing");
     }
-    let (version, created_at, server_uid): (i64, DateTime<Utc>, uuid::Uuid) = sqlx::query_as(
+    let (version, created_at, server_uid): (i64, OffsetDateTime, uuid::Uuid) = sqlx::query_as(
         &db.s("SELECT schema_version, created_at, server_uid FROM @@.barycenter_meta"),
     )
     .fetch_one(&db.pool)
@@ -145,7 +145,7 @@ async fn migrate_on_an_empty_schema_creates_the_tables() {
     assert!(!server_uid.is_nil());
     let mut c = db.pool.acquire().await.unwrap();
     let now = db_now(&mut c).await.unwrap();
-    assert!(created_at <= now && now - created_at < chrono::Duration::seconds(60));
+    assert!(created_at <= now && now - created_at < time::Duration::seconds(60));
     let types: Vec<String> = sqlx::query_scalar(
         "SELECT data_type FROM information_schema.columns
          WHERE table_schema = $1 AND table_name LIKE 'barycenter%' AND column_name IN ('created_at', 'updated_at', 'applied_at')",
@@ -197,7 +197,7 @@ async fn migrate_twice_is_a_no_op() {
         let sql = db.s("SELECT created_at, updated_at, server_uid FROM @@.barycenter_meta");
         let pool = db.pool.clone();
         async move {
-            sqlx::query_as::<_, (DateTime<Utc>, DateTime<Utc>, uuid::Uuid)>(&sql)
+            sqlx::query_as::<_, (OffsetDateTime, OffsetDateTime, uuid::Uuid)>(&sql)
                 .fetch_one(&pool)
                 .await
                 .unwrap()
@@ -488,7 +488,7 @@ async fn the_clock_is_read_inside_the_request_transaction() {
     let mut tx = c.begin().await.unwrap();
     let ctx = Ctx::read(&mut tx, "req-clock").await.unwrap();
     // The same transaction: now() is its start, so our first-statement reading is not earlier.
-    let (tx_start, second): (DateTime<Utc>, DateTime<Utc>) =
+    let (tx_start, second): (OffsetDateTime, OffsetDateTime) =
         sqlx::query_as("SELECT now(), clock_timestamp()")
             .fetch_one(&mut *tx)
             .await
@@ -504,8 +504,8 @@ async fn the_clock_is_read_inside_the_request_transaction() {
     let shown = rfc3339_us(&ctx.now);
     assert_eq!(shown.len(), "2026-11-22T09:15:00.123456Z".len(), "{shown}");
     // A timestamptz keeps every microsecond on a round trip.
-    let t = DateTime::from_timestamp_micros(1_763_800_000_123_457).unwrap();
-    let back: DateTime<Utc> = sqlx::query_scalar("SELECT $1::timestamptz")
+    let t = barycenter::clock::from_epoch_us(1_763_800_000_123_457).unwrap();
+    let back: OffsetDateTime = sqlx::query_scalar("SELECT $1::timestamptz")
         .bind(t)
         .fetch_one(&db.pool)
         .await

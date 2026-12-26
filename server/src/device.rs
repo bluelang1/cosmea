@@ -43,10 +43,10 @@ use axum::middleware::{from_fn, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Row};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::accounts::{self, account_cols, account_from, Account, Actor, Runner};
@@ -190,8 +190,8 @@ pub struct Pending {
     pub requester: String,
     pub state: String,
     pub account_uid: Option<Uuid>,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
 }
 
 const PENDING_COLS: &str = "uid, runner_name, client_name, client_version, requester, state, account_uid, created_at, expires_at";
@@ -315,7 +315,7 @@ pub async fn create(
 pub async fn find(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     norm: &str,
 ) -> Result<Option<Pending>, sqlx::Error> {
     let row = sqlx::query(&db.s(&format!(
@@ -332,7 +332,7 @@ pub async fn find(
 pub async fn wrong_counts(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     account: Uuid,
     address: &str,
 ) -> Result<(i64, i64), sqlx::Error> {
@@ -586,14 +586,14 @@ pub async fn poll(
     let uid: Uuid = row.try_get("uid")?;
     let state: String = row.try_get("state")?;
     let interval: i32 = row.try_get("interval_secs")?;
-    let last: Option<DateTime<Utc>> = row.try_get("last_poll_at")?;
-    let expires: DateTime<Utc> = row.try_get("expires_at")?;
+    let last: Option<OffsetDateTime> = row.try_get("last_poll_at")?;
+    let expires: OffsetDateTime = row.try_get("expires_at")?;
     if expires <= ctx.now {
         delete_request(db, c, &hash).await?;
         return Ok(Poll::Expired);
     }
     if let Some(last) = last {
-        if ctx.now - last < chrono::Duration::seconds(i64::from(interval)) {
+        if ctx.now - last < time::Duration::seconds(i64::from(interval)) {
             let next = (interval + SLOW_DOWN_STEP_SECS).min(MAX_INTERVAL_SECS);
             sqlx::query(&db.s(
                 "UPDATE @@.device_requests SET interval_secs = $2, last_poll_at = $3 WHERE device_code_hash = $1",
@@ -706,7 +706,7 @@ pub async fn poll(
 pub async fn cleanup(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(u64, u64), sqlx::Error> {
     let r = sqlx::query(&db.s("DELETE FROM @@.device_requests WHERE expires_at <= $1"))
         .bind(now)
@@ -1395,8 +1395,8 @@ mod tests {
             requester: "198.51.100.7".into(),
             state: "pending".into(),
             account_uid: None,
-            created_at: DateTime::from_timestamp_micros(1_763_800_000_000_000).unwrap(),
-            expires_at: DateTime::from_timestamp_micros(1_763_800_600_000_000).unwrap(),
+            created_at: crate::clock::from_epoch_us(1_763_800_000_000_000).unwrap(),
+            expires_at: crate::clock::from_epoch_us(1_763_800_600_000_000).unwrap(),
         };
         let html = confirm_body("csrf", "BCDFGHJK", &p, "<b>me</b>", "203.0.113.9");
         assert!(html.contains("different address"), "{html}");

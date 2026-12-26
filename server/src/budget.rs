@@ -18,9 +18,9 @@
 use std::collections::BTreeMap;
 
 use board_store::StoreError;
-use chrono::NaiveDate;
 use serde_json::Value;
 use sqlx::PgConnection;
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::board::db_err;
@@ -45,7 +45,7 @@ pub struct Price {
 /// The operator's price table (empty by default) and its date.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Prices {
-    pub as_of: Option<NaiveDate>,
+    pub as_of: Option<Date>,
     pub models: BTreeMap<String, Price>,
 }
 
@@ -138,8 +138,8 @@ impl Prices {
 }
 
 /// The UTC day of a database time (the ledger's key).
-pub fn day_of(now: &chrono::DateTime<chrono::Utc>) -> NaiveDate {
-    now.date_naive()
+pub fn day_of(now: &OffsetDateTime) -> Date {
+    crate::clock::utc_day(now)
 }
 
 /// The database's UTC day, as SQL (claims compare with it).
@@ -153,7 +153,7 @@ pub const TODAY_SQL: &str = "(clock_timestamp() AT TIME ZONE 'UTC')::date";
 pub async fn add_usage(
     db: &Db,
     c: &mut PgConnection,
-    day: NaiveDate,
+    day: Date,
     kind: &str,
     subject: Option<Uuid>,
     tokens: i64,

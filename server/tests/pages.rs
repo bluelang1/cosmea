@@ -505,7 +505,7 @@ async fn admins_suspend_lift_and_revoke_through_pages_with_the_last_admin_guard(
                 ctx,
                 actor,
                 uid,
-                ctx.now + chrono::Duration::hours(1),
+                ctx.now + time::Duration::hours(1),
                 "t",
             )
             .await

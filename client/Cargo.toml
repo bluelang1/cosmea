@@ -38,10 +38,10 @@ rustyline = { version = "19", default-features = false }
 # The integration test runs a real Barycenter in-process against PostgreSQL.
 barycenter = { path = "../server" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "time"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync"] }
 uuid = { version = "1", features = ["v4", "v7"] }
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+time = { version = "0.3", default-features = false, features = ["std", "large-dates"] }
 # The scripted change stream of `tests/runner.rs` (already in the tree through the server).
 futures-util = { version = "0.3", default-features = false }
 
