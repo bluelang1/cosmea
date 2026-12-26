@@ -20,7 +20,10 @@ commands, settings, the API and the database schema may change between versions.
 - **gitleaks error exits.** A gitleaks run that ends in an error holds the result even when its
   report names only unchanged files. gitleaks is now started with `--exit-code 7`.
 - **File names that are not UTF-8.** Returned work that changes a file whose name is not UTF-8
-  waits for a person.
+  waits for a person (not with `scans = false`).
+- **Special files in a repository's git folder.** A repository whose git configuration,
+  attributes file or worktree files are a FIFO, a broken link or unreadable is not worked on:
+  the runner says which file, and starts no worker there until it is a regular file or gone.
 
 ## 0.1.3 - 2026-12-26
 
