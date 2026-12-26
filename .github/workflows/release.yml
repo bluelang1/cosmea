@@ -6,8 +6,8 @@
 # it may write releases, and it makes a DRAFT release of the checked files. Only the release
 # page stays private until the owner publishes it by hand. The rest of the run is public, as the
 # repository is: anyone can read its logs, which print every SHA-256 and the release notes, and
-# any signed-in GitHub user can download its artifacts, every built file, until they expire
-# (14 days). The signed build provenance of the last job is public as soon as it is made, draft
+# any signed-in GitHub user can download its artifacts, every built file and the Upgrading text
+# of the notes, until they expire (14 days). The signed build provenance of the last job is public as soon as it is made, draft
 # or not. Nothing here publishes a release, no image is pushed anywhere. See RELEASING.md.
 #
 # client/tests/release_files.rs reads this file and fails when anything not listed there appears.
@@ -53,9 +53,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      # The tag may name any commit, one of a branch or a pull request too; a release is made of
+      # merged ones only. The checkout is one commit deep, which is enough: this fetches the whole
+      # history of main (no `--depth`), down to the tagged commit if it is there. No token: the
+      # repository is public. This catches a mistake, not an attack: the workflow that runs is the
+      # tagged commit's own file, this step included.
+      - name: The tagged commit is on main
+        run: |
+          set -u
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA^{commit}" refs/remotes/origin/main; then
+            echo "the tag's commit is not on main: '$GITHUB_REF_NAME' names $GITHUB_SHA" >&2; exit 1
+          fi
       - name: Compare the tag with the version
         run: |
-          # First, before anything is built: a tag cannot be moved or deleted, so a wrong one
+          # Early, before anything is built: a tag cannot be moved or deleted, so a wrong one
           # should fail in seconds. The publish job checks the form again.
           if [[ ! "$GITHUB_REF_NAME" =~ ^v0\.[0-9]+\.[0-9]+$ ]]; then
             echo "'$GITHUB_REF_NAME' is not v0.N.N: from 1.0.0 on, look at --prerelease and the notes again" >&2; exit 1

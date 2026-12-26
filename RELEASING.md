@@ -26,11 +26,15 @@ of the tag:
   entry has an `### Upgrading` subsection (written exactly so), its text appears in the release
   notes; write there what a person must do to update.
   `sh scripts/release/changelog-section.sh 0.Y.Z Upgrading` prints that text, as the notes will
-  have it, and nothing when there is no such subsection. Keep that subsection to plain
-  paragraphs, `-` lists and ``` code blocks: indented wrapped lines are joined into one line
-  for the release page, which would break an indented table, quote or `~~~` block, and a line
-  starting with `## ` or `### ` inside a code block ends the text.
-- That change is merged on `main`, and the CI run of that commit on `main` is green.
+  have it, and nothing when there is no such subsection. Indented wrapped lines are joined into
+  one line for the release page. Paragraphs, lists, quotes, headings, tables whose rows start
+  with `|`, and code blocks (``` or `~~~`, or indented by four spaces or more after a blank line)
+  come out right; keep to these, as other forms (HTML, a table without the outer `|`, a heading
+  underlined with `---`) may be joined wrongly. A paragraph indented by four spaces or more after
+  a blank line keeps its line breaks. An entry with a ``` or `~~~` block that is not closed stops
+  the workflow, and so does one with a version's heading (`## 0.Y.Z - `) inside such a block.
+- That change is merged on `main`, and the CI run of that commit on `main` is green. The workflow
+  refuses a tag on a commit that is not on `main`.
 - Versions from 1.0.0 on need a workflow change first: the workflow refuses any tag that is not
   `v0.N.N`, because every release below 1.0.0 is marked pre-release and its notes say so.
 
@@ -43,9 +47,10 @@ Tag the commit CI tested on `main`, not whatever your local checkout holds:
    CI run is green (Actions tab, or the commit's check mark on GitHub).
 3. `git tag v0.Y.Z origin/main` (the version in the files, with a `v`).
 4. `git push origin v0.Y.Z`
-5. Wait for the **Release** workflow of that tag to finish (Actions tab). A tag that is not
-   `v0.N.N`, not `v` plus the version in the files, or without an entry in `CHANGELOG.md`, fails
-   within a minute or two, in the version job, before anything is built.
+5. Wait for the **Release** workflow of that tag to finish (Actions tab). A tag on a commit that
+   is not on `main`, or that is not `v0.N.N`, not `v` plus the version in the files, or without an
+   entry in `CHANGELOG.md`, fails within a minute or two, in the version job, before anything is
+   built.
 6. Open the draft release of `v0.Y.Z` (Releases page). Check that it has these eleven files:
    - `cosmea-darwin-arm64`, `cosmea-darwin-x64`, `cosmea-linux-arm64`, `cosmea-linux-x64`
    - `cosmea-claude-plugin.tar.gz`, `cosmea-codex-plugin.tar.gz`,
@@ -93,8 +98,9 @@ job refuses on purpose; do not change that. Instead:
 `.github/workflows/release.yml`, started by the push of a `v*` tag:
 
 1. Scans the whole history of the tagged commit for secrets (gitleaks).
-2. Checks that the tag has the form `v0.N.N`, that it is `v` plus the version in the files, that
-   the client, the server and the manifests agree (`stamp-version.sh --check`), and that
+2. Checks that the tagged commit is on `main` (against a mistake only: the workflow that runs is
+   the tagged commit's own copy, so a commit that changed it is not held by it), that the tag has
+   the form `v0.N.N`, that it is `v` plus the version in the files, that the client, the server and the manifests agree (`stamp-version.sh --check`), and that
    `CHANGELOG.md` has a dated entry for the version (`changelog-section.sh`). The same job reads
    the entry's `### Upgrading`, prints it, and hands it to the last job as an artifact
    (`release-notes-upgrading`): the last job may sign and write releases, so it checks out nothing

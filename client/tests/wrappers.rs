@@ -2736,6 +2736,136 @@ A first line.
         }
     }
 
+    /// Tables, quotes, headings, items of every kind and code: joined with the line before them,
+    /// or with the line after them, they would be something else.
+    #[test]
+    fn what_is_no_wrapped_line_of_a_subsection_stays_as_it_is() {
+        let entry = "## 0.1.3 - 2026-12-26\n\n### Upgrading\n\n";
+        let mut wrong = Vec::new();
+        for (text, wanted) in [
+            // A table, and the line after it.
+            (
+                "- See\n  this:\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n  after\n  it.\n",
+                "- See this:\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n  after it.\n",
+            ),
+            ("- Note:\n  > one\n  > two\n", "- Note:\n  > one\n  > two\n"),
+            (
+                "- One\n  #### Heading\n  text,\n  wrapped.\n",
+                "- One\n  #### Heading\n  text, wrapped.\n",
+            ),
+            // The other two kinds of item, with their own wrapped lines.
+            (
+                "- One,\n  two.\n  + Plus,\n    wrapped.\n  12) Number,\n      too.\n",
+                "- One, two.\n  + Plus, wrapped.\n  12) Number, too.\n",
+            ),
+            ("- One\n  +two\n  3)four.\n", "- One +two 3)four.\n"),
+            // A `~~~` block. Only its own mark ends a block, as long as the first or longer.
+            (
+                "- Run\n  this:\n  ~~~sh\n  one\n    two\n\n  three\n  ~~~\n  then\n  that.\n",
+                "- Run this:\n  ~~~sh\n  one\n    two\n\n  three\n  ~~~\n  then that.\n",
+            ),
+            (
+                "~~~\n  one\n  ```\n  two\n  three\n~~~\n",
+                "~~~\n  one\n  ```\n  two\n  three\n~~~\n",
+            ),
+            (
+                "````\n  one\n  ```\n  two\n  three\n````\n",
+                "````\n  one\n  ```\n  two\n  three\n````\n",
+            ),
+            (
+                "```\n  one\n  ``` two\n  three\n```\n",
+                "```\n  one\n  ``` two\n  three\n```\n",
+            ),
+            // A block that is the first thing of an item.
+            (
+                "- One.\n- ```sh\n  one\n  two\n  ```\n- 1. ~~~\n     one\n     two\n     ~~~\n",
+                "- One.\n- ```sh\n  one\n  two\n  ```\n- 1. ~~~\n     one\n     two\n     ~~~\n",
+            ),
+            // Code within a line starts no block.
+            (
+                "- One\n  ```two``` is\n  code.\n",
+                "- One ```two``` is code.\n",
+            ),
+            // An indented code block, after a paragraph or in an item.
+            (
+                "Run:\n\n    one\n    two\n      three\n\n    four\n    five\n\nThen\n",
+                "Run:\n\n    one\n    two\n      three\n\n    four\n    five\n\nThen\n",
+            ),
+            (
+                "- Run:\n\n      one\n      two\n\n  Then,\n  wrapped.\n",
+                "- Run:\n\n      one\n      two\n\n  Then, wrapped.\n",
+            ),
+        ] {
+            let bench = with_changelog(&format!("{entry}{text}"));
+            let run = bench.run(SECTION, &["0.1.3", "Upgrading"]);
+            if (run.code, run.stdout.as_str()) != (0, wanted) {
+                wrong.push(format!("{text:?}\n  gave {:?} {}", run.stdout, run.stderr));
+            }
+        }
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    /// `## ` and `### ` start a comment in a shell example: inside a code block they end nothing
+    /// and begin nothing.
+    #[test]
+    fn a_heading_inside_a_code_block_is_no_heading() {
+        for mark in ["```", "~~~"] {
+            let upgrading = format!(
+                "Run:\n\n{mark}sh\n## first\n  one\n  two\n### Added\n\n### Upgrading\nthree\n{mark}\n\n- Last.\n"
+            );
+            let added = format!("{mark}\n### Upgrading\nNot this.\n## 0.1.2\n{mark}\n");
+            let whole = format!("### Added\n\n{added}\n### Upgrading\n\n{upgrading}");
+            let bench = with_changelog(&format!(
+                "# Changelog\n\n## 0.1.3 - 2026-12-26\n\n{whole}\n### Fixed\n\n- A bug.\n\n## 0.1.2 - 2026-12-26\n\n- Old.\n"
+            ));
+            for (args, wanted) in [
+                (&["0.1.3", "Upgrading"][..], &upgrading),
+                (&["0.1.3", "Added"], &added),
+                (&["0.1.3", "Fixed"], &"- A bug.\n".to_string()),
+                (&["0.1.3"], &format!("{whole}\n### Fixed\n\n- A bug.\n")),
+                (&["0.1.2"], &"- Old.\n".to_string()),
+            ] {
+                let run = bench.run(SECTION, args);
+                assert_eq!((run.code, run.stderr.as_str()), (0, ""), "{mark} {args:?}");
+                assert_eq!(&run.stdout, wanted, "{mark} {args:?}");
+            }
+        }
+    }
+
+    /// An open code block would take the rest of the release notes with it, the checksums too.
+    /// The heading of a version ends an entry even inside one, so that no other version's text is
+    /// taken for this one's.
+    #[test]
+    fn a_changelog_entry_with_an_open_code_block_is_refused() {
+        let old = "## 0.1.2 - 2026-12-26\n\n### Upgrading\n\n```\nold\n```\n";
+        for text in [
+            "### Upgrading\n\n```sh\none\n",
+            "### Upgrading\n\n~~~\none\n```\n",
+            "### Upgrading\n\n````\none\n```\n",
+            "### Upgrading\n\n- One:\n  ```sh\n  one\n",
+            "### Upgrading\n\n- ```sh\n  one\n",
+            // In another subsection: the entry is as broken on its own page.
+            "### Upgrading\n\n- One.\n\n### Added\n\n```\none\n",
+        ] {
+            let ours = format!("## 0.1.3 - 2026-12-26\n\n{text}");
+            let bench = with_changelog(&format!("{ours}\n{old}"));
+            for args in [&["0.1.3"][..], &["0.1.3", "Upgrading"]] {
+                bench.assert_refused(
+                    SECTION,
+                    args,
+                    "the entry of 0.1.3 in CHANGELOG.md has a code block that is not closed",
+                );
+            }
+            // Another version's open block is that version's matter.
+            let run = bench.run(SECTION, &["0.1.2", "Upgrading"]);
+            assert_eq!((run.code, run.stderr.as_str()), (0, ""), "{text:?}");
+            assert_eq!(run.stdout, "```\nold\n```\n", "{text:?}");
+            // At the end of the file.
+            let bench = with_changelog(&ours);
+            bench.assert_refused(SECTION, &["0.1.3", "Upgrading"], "is not closed");
+        }
+    }
+
     /// Windows line ends change nothing: neither which entry is found nor what is printed.
     #[test]
     fn a_changelog_with_windows_line_ends_reads_the_same() {
