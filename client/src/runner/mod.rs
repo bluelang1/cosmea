@@ -1321,7 +1321,8 @@ impl Runner {
             );
             if let Err(m) = job::price_ready(&b, &w.setup.prices, product.model().as_deref()) {
                 self.log.error(format!(
-                    "{name}: a cost limit is set but there is no price for model {m}: its tasks are not started (add [prices.\"<model>\"] to the runner settings)"
+                    "{name}: a cost limit is set but there is no price for model {m}: its tasks are not started ({})",
+                    usage::add_price_hint(&m)
                 ));
             }
         }

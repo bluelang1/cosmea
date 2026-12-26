@@ -51,7 +51,7 @@ const FAKE_TOKEN: &str = "cosmea_fakefake_NOTREALNOTREALNOTREALNOTREAL";
 const WAIT: Duration = Duration::from_secs(60);
 
 /// Every check id, in the order of the report.
-const IDS: [&str; 14] = [
+const IDS: [&str; 15] = [
     "config_folder",
     "signed_in",
     "token_place",
@@ -63,6 +63,7 @@ const IDS: [&str; 14] = [
     "product_claude",
     "product_codex",
     "product_gemini",
+    "accept",
     "memory",
     "container",
     "service",
@@ -846,6 +847,79 @@ async fn a_healthy_products_path_version_and_sign_in_are_shown() {
     for id in ["product_claude", "product_codex"] {
         assert_eq!(check(&r, id).state, State::Note, "{id}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_accept_line_says_what_other_accounts_tasks_this_computer_would_take() {
+    let c = Computer::new();
+    c.healthy_products();
+    const BASE: &str = "teams = [\"core\"]\nproducts = [\"claude\"]\ntypes = [\"implement\"]\n";
+    let own =
+        "no other account's tasks, only this account's own (the default, [accept] scope = \"own\")";
+    // No settings file, and the default table: nothing from other accounts, never a failure.
+    let r = c.doctor().await;
+    let a = check(&r, "accept");
+    assert_eq!((a.state, a.required), (State::Note, false), "{}", r.text());
+    assert!(
+        a.text.contains("no settings file: the default"),
+        "{}",
+        a.text
+    );
+    fs::create_dir(c.at("cfg")).unwrap();
+    chmod(&c.at("cfg"), 0o700);
+    c.settings(&format!("{BASE}[accept]\nscope = \"own\"\n"));
+    let r = c.doctor().await;
+    assert_eq!(check(&r, "accept").text, own);
+
+    // same_company on a personal subscription (the fake prints no plan): not met, and why.
+    let wide =
+        format!("{BASE}[accept]\nscope = \"any\"\nclasses = [\"read\"]\nsame_company = true\n");
+    c.settings(&wide);
+    let r = c.doctor().await;
+    let a = check(&r, "accept");
+    assert_eq!(a.state, State::Note, "{}", r.text());
+    assert!(a.text.starts_with("[accept] scope = \"any\" takes other accounts' tasks only with a model sign-in kind that is read and is not a personal subscription"), "{}", a.text);
+    assert!(
+        a.text.contains("model sign-in kind here: consumer (read (no API key, cloud or company plan named)); this computer does not meet it: takes own account's tasks only; not taken: consumer plan: same_company = true has no effect"),
+        "{}",
+        a.text
+    );
+    // Only the sign-in fails here (this computer is not signed in); never the accept line.
+    let failed: Vec<&str> = r
+        .checks
+        .iter()
+        .filter(|c| c.state == State::Failed)
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(failed, ["signed_in"], "{}", r.text());
+
+    // The same settings with a company plan: met, same company only.
+    c.program(
+        "bin",
+        "claude",
+        r#"[ "$1" = auth ] && { echo '{"loggedIn": true, "subscriptionType": "team"}'; exit 0; }; echo 2.1.325"#,
+    );
+    let r = c.doctor().await;
+    let a = check(&r, "accept");
+    assert!(
+        a.text.ends_with("model sign-in kind here: company (read); this computer meets it: takes other accounts' read (workspace none), same company only"),
+        "{}",
+        a.text
+    );
+
+    // A settings file the runner would not start with: said, the settings check fails.
+    c.settings(&format!("{BASE}[accept]\nscope = \"everyone\"\n"));
+    let r = c.doctor().await;
+    assert_eq!(check(&r, "settings").state, State::Failed);
+    let a = check(&r, "accept");
+    assert_eq!(
+        (a.state, a.text.as_str()),
+        (
+            State::Skipped,
+            "not read: the runner would not start with this settings file (see settings)"
+        )
+    );
+    assert!(!a.text.contains("everyone"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

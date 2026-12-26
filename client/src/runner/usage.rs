@@ -328,6 +328,67 @@ impl Prices {
     pub fn cost(&self, m: &Meter) -> Option<f64> {
         self.picos(m).map(dollars)
     }
+
+    /// The models with tokens in `m` and no price, most tokens first: why [`Prices::cost`]
+    /// is None.
+    pub fn unpriced(&self, m: &Meter) -> Vec<String> {
+        m.models()
+            .into_iter()
+            .filter(|k| self.lookup(k).is_none())
+            .collect()
+    }
+}
+
+/// How many models without a price a message names before "and N more".
+pub const UNPRICED_SHOWN: usize = 3;
+
+/// A model id as printed in a message: cleaned of control and direction characters, at most
+/// 80 characters (it comes from the product).
+fn shown_model(m: &str) -> String {
+    let c = crate::login::clean(m);
+    if c.chars().count() > 80 {
+        format!("{}…", c.chars().take(80).collect::<String>())
+    } else {
+        c
+    }
+}
+
+/// What to add to the runner settings so `model` has a price: its own entry when the name is
+/// a plain model id, else the `<model>` placeholder.
+pub fn add_price_hint(model: &str) -> String {
+    let key = if model_name(model) == model && model != UNKNOWN && model != OTHER {
+        model
+    } else {
+        "<model>"
+    };
+    format!("add [prices.\"{key}\"] to the runner settings")
+}
+
+/// Why a cost is unknown, for a person: the models without a price (cleaned, at most
+/// [`UNPRICED_SHOWN`] named) and what to add.
+pub fn no_price_text(models: &[String]) -> String {
+    match models {
+        [] => "a model has no price".into(),
+        [one] => format!("no price for {}; {}", shown_model(one), add_price_hint(one)),
+        _ => {
+            let names: Vec<String> = models
+                .iter()
+                .take(UNPRICED_SHOWN)
+                .map(|m| shown_model(m))
+                .collect();
+            let list = if models.len() > UNPRICED_SHOWN {
+                format!(
+                    "{} and {} more",
+                    names.join(", "),
+                    models.len() - UNPRICED_SHOWN
+                )
+            } else {
+                let (last, rest) = names.split_last().expect("two or more");
+                format!("{} and {last}", rest.join(", "))
+            };
+            format!("no price for {list}; add [prices.\"<model>\"] for each to the runner settings")
+        }
+    }
 }
 
 /// Where a limit came from (said in the release note).
@@ -449,15 +510,17 @@ impl Crossed {
                 model,
                 during: false,
             } => format!(
-                "A cost budget is set but the runner has no price for model {}.",
-                model_name(model)
+                "A cost budget is set but the runner has no price for model {} ({}).",
+                model_name(model),
+                add_price_hint(&model_name(model))
             ),
             Crossed::NoPrice {
                 model,
                 during: true,
             } => format!(
-                "The worker used model {} while the task ran, and a cost budget is set but the runner has no price for it (price every model the product can use).",
-                model_name(model)
+                "The worker used model {} while the task ran, and a cost budget is set but the runner has no price for it ({}; price every model the product can use).",
+                model_name(model),
+                add_price_hint(&model_name(model))
             ),
         }
     }
@@ -659,6 +722,72 @@ mod tests {
         assert_eq!(m.by_model.len(), MAX_MODELS + 1);
         assert_eq!(m.by_model[OTHER].input, 40 - MAX_MODELS as i64);
         assert_eq!(m.tokens(), 40);
+    }
+
+    #[test]
+    fn an_unknown_cost_names_the_models_without_a_price_and_what_to_add() {
+        let mut o = BTreeMap::new();
+        o.insert(
+            "claude-priced".to_string(),
+            Price::dollars(1.0, 1.0, 1.0, 1.0).unwrap(),
+        );
+        let p = Prices::with(&o);
+        let mut m = Meter::default();
+        m.add_usage("claude-priced", &u(100, 0, 0, 0));
+        assert!(p.unpriced(&m).is_empty());
+        assert_eq!(no_price_text(&p.unpriced(&m)), "a model has no price");
+        // One.
+        m.add_usage("claude-opus-5-6", &u(5, 0, 0, 0));
+        assert_eq!(p.cost(&m), None);
+        assert_eq!(p.unpriced(&m), vec!["claude-opus-5-6".to_string()]);
+        assert_eq!(
+            no_price_text(&p.unpriced(&m)),
+            "no price for claude-opus-5-6; add [prices.\"claude-opus-5-6\"] to the runner settings"
+        );
+        // Several (most tokens first).
+        m.add_usage("claude-b", &u(50, 0, 0, 0));
+        assert_eq!(
+            no_price_text(&p.unpriced(&m)),
+            "no price for claude-b and claude-opus-5-6; add [prices.\"<model>\"] for each to the runner settings"
+        );
+        m.add_usage("claude-c", &u(40, 0, 0, 0));
+        assert_eq!(
+            no_price_text(&p.unpriced(&m)),
+            "no price for claude-b, claude-c and claude-opus-5-6; add [prices.\"<model>\"] for each to the runner settings"
+        );
+        // More than the cap.
+        m.add_usage("claude-d", &u(3, 0, 0, 0));
+        m.add_usage("claude-e", &u(2, 0, 0, 0));
+        assert_eq!(p.unpriced(&m).len(), 5);
+        assert_eq!(
+            no_price_text(&p.unpriced(&m)),
+            "no price for claude-b, claude-c, claude-opus-5-6 and 2 more; add [prices.\"<model>\"] for each to the runner settings"
+        );
+    }
+
+    #[test]
+    fn a_hostile_model_id_is_cleaned_and_never_put_in_the_hint() {
+        let evil = "evil\u{1b}[31m\nnext\u{202e}line\"".to_string();
+        let t = no_price_text(std::slice::from_ref(&evil));
+        assert!(!t.chars().any(|c| c.is_control()), "{t:?}");
+        assert!(!t.contains('\u{202e}'), "{t:?}");
+        assert_eq!(
+            t,
+            "no price for evil[31mnextline\"; add [prices.\"<model>\"] to the runner settings"
+        );
+        let long = "m".repeat(300);
+        let t = no_price_text(&[long.clone(), evil]);
+        assert!(t.contains(&format!("{}…", "m".repeat(80))), "{t}");
+        assert!(!t.contains(&"m".repeat(81)), "{t}");
+        // The placeholder for what is not a plain model id, and for the catch-all names.
+        assert_eq!(
+            add_price_hint("(the program's default; set the product's model)"),
+            "add [prices.\"<model>\"] to the runner settings"
+        );
+        assert_eq!(
+            add_price_hint(OTHER),
+            "add [prices.\"<model>\"] to the runner settings"
+        );
     }
 
     #[test]

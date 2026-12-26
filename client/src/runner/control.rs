@@ -656,7 +656,8 @@ fn usage_line(u: &Value) -> String {
         n(&k["cacheWrite"]),
         match u["costUsd"].as_f64() {
             Some(c) => format!("${c:.4}"),
-            None => "unknown (no price for a model)".into(),
+            None => "unknown (a model has no price; add [prices.\"<model>\"] to the runner settings)"
+                .into(),
         },
         n(&u["requests"]),
         n(&u["durationSecs"]),
