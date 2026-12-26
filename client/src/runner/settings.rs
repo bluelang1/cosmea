@@ -77,8 +77,8 @@
 //! # transport = "tcp"                  # gate -> runner: tcp (macOS default) | unix (elsewhere)
 //! # gate_image = "…@sha256:<64 hex>"   # the gate's image (socat), by digest; default: image
 //! # Tests and development only: take tasks in container mode with an image that is not a
-//! # released worker image. Default false: a container-mode runner takes no work until the
-//! # owner releases the image.
+//! # released worker image. Default false: a container-mode runner takes no work until a
+//! # worker image is released.
 //! allow_unreleased_image = false
 //! # The model credential of container workers, kept on this computer. Each
 //! # container worker reaches the model API only through its own proxy on the runner, which
@@ -197,7 +197,7 @@
 //! # its own account's tasks (no `[accept]` table, or `scope = "own"`). `scope = "any"` with
 //! # `classes` opts in: another account's `read` task is taken only with workspace `none`;
 //! # another account's `code` task only in write-only mode (workspace `bundle`, its base
-//! # stored; not built yet: such tasks are skipped); `secrets` never. The
+//! # stored); `secrets` never. The
 //! # `none_workspace` switch above is for this account's own tasks only: another account's
 //! # `none` task needs `read` here. The runner reads its model sign-in with
 //! # `claude auth status`: an API key, cloud credentials or a company plan (Team,
