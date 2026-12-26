@@ -65,7 +65,7 @@ fn korean_help_keeps_command_names() {
         "사용법: cosmea <COMMAND>",
         "명령:",
         "옵션:",
-        "이 컴퓨터를 보드 서버에 로그인합니다",
+        "이 컴퓨터를 보드 서버에 로그인시킵니다",
         "버전을 출력합니다",
         "도움말을 출력합니다",
         "macOS와 Linux 전용",
