@@ -86,7 +86,7 @@ fn v1(db_schema: &str) -> Step {
     }
 }
 
-/// Version 2 (stage M1c): accounts, runners, access tokens and the audit log.
+/// Version 2:accounts, runners, access tokens and the audit log.
 ///
 /// - `accounts.nickname` is unique case-insensitively (an index on `lower(nickname)`); the
 ///   CHECK repeats the rule `accounts::check_nickname` applies in Rust.
@@ -165,7 +165,7 @@ fn v2(db_schema: &str) -> Step {
     }
 }
 
-/// Version 3 (stage M1c part 2): browser sign-in.
+/// Version 3:browser sign-in.
 ///
 /// - `sessions`: a browser session keeps only the SHA-256 of its cookie value (`id_hash`);
 ///   `expires_at` is the absolute end, the idle end is `last_seen_at` plus the configured idle
@@ -234,7 +234,7 @@ fn v3(db_schema: &str) -> Step {
     }
 }
 
-/// Version 4 (stage M1c part 3): device login (RFC 8628) for the `cosmea` CLI.
+/// Version 4:device login (RFC 8628) for the `cosmea` CLI.
 ///
 /// - `device_requests`: one row per `POST /auth/device/code`, keyed by the SHA-256 of the
 ///   device code (256 random bits, held only by the CLI); the user code is stored as a hash
@@ -290,7 +290,7 @@ fn v4(db_schema: &str) -> Step {
     }
 }
 
-/// Version 5 (stage M1d): who created which board team, for the per-account team quota
+/// Version 5:who created which board team, for the per-account team quota
 /// (`max_teams_created_per_account`). `team_uid` is the store's `teams.uid` (no foreign key:
 /// the board tables are the store's); one row per team, written in the transaction of the
 /// write that created the team.
@@ -315,12 +315,11 @@ fn v5(db_schema: &str) -> Step {
     }
 }
 
-/// Version 6 (stage M1e): what Barycenter keeps beside the store's tasks and posts, keyed by
+/// Version 6:what Barycenter keeps beside the store's tasks and posts, keyed by
 /// the store's ids (no foreign key into the store's tables), written in the transaction of the
 /// board write: task type and decider with the lifecycle times (`task_meta`), one row per try
 /// (`task_attempts`), the gravity ledger (`gravity_events`, append-only) and who wrote a post
-/// (`post_meta`). Every time is `timestamptz` from the database clock. Decisions:
-/// stage M1e design notes (not in this repository).
+/// (`post_meta`). Every time is `timestamptz` from the database clock.
 fn v6(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -441,12 +440,12 @@ $$"
     }
 }
 
-/// Version 7 (stage M1f): the change stream. `change_log` has one row per board change
+/// Version 7:the change stream. `change_log` has one row per board change
 /// (ids, seqs, kinds, state, type, the acting account: never post or task text), written in
 /// the transaction of the board write. `change_head` is one row: `last` hands out the ids
 /// (gapless, in commit order: the row stays locked from the id to the commit) and
 /// `pruned_through` is the highest id the retention cleanup removed (a cursor below it gets
-/// `reset`). Decisions: stage M1f design notes (not in this repository).
+/// `reset`).
 fn v7(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -480,7 +479,7 @@ fn v7(db_schema: &str) -> Step {
     }
 }
 
-/// Version 8 (stage M2a): runner presence and what a task needs from a runner.
+/// Version 8:runner presence and what a task needs from a runner.
 ///
 /// - `runner_presence`: one row per runner that reported itself (`PUT /v1/runner/presence`),
 ///   a side table of `runners` rather than columns on it: a heartbeat every 30 s per runner
@@ -491,9 +490,6 @@ fn v7(db_schema: &str) -> Step {
 /// - `task_meta.product` / `task_meta.repository`: optional; what product the task wants and
 ///   which repository it works in (a name or remote URL, never a credential). NULL: any
 ///   product / no repository named.
-///
-/// Decisions: stage M2a design notes (not in this repository). The design's `workers` table
-/// is stage M2b.
 fn v8(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -531,13 +527,12 @@ fn v8(db_schema: &str) -> Step {
     }
 }
 
-/// Version 9 (stage M2c): the automatic permission decisions of an attempt, written by the
+/// Version 9:the automatic permission decisions of an attempt, written by the
 /// runner holding its lease (`POST …/attempt` with `permissions`, fenced by the lease epoch
 /// like every attempt report). A bounded JSON object on the attempt rather than a table: the
 /// record is read only with its attempt, is bounded per attempt (at most 100 refusals kept,
 /// allowed calls counted), and needs no index of its own. Shape:
 /// `{"refused": [{"tool", "rule", "at", "summary", "recordedAt"}], "refusedTotal", "allowed"}`.
-/// Decisions: stage M2c design notes (not in this repository).
 fn v9(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -549,10 +544,10 @@ fn v9(db_schema: &str) -> Step {
     }
 }
 
-/// Version 10 (stage M3a): why an attempt ended when the server or the runner ended it
+/// Version 10:why an attempt ended when the server or the runner ended it
 /// (`end_reason`, a short code; the closed set is `board_meta::END_REASONS`, checked in code,
 /// the column only checks the code's shape), and the index the sweeper reads open attempts by
-/// heartbeat with. Decisions: stage M3a design notes (not in this repository).
+/// heartbeat with.
 fn v10(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -569,11 +564,10 @@ fn v10(db_schema: &str) -> Step {
     }
 }
 
-/// Version 11 (stage M3b): failed attempts counted per task since the last reset
+/// Version 11:failed attempts counted per task since the last reset
 /// (`failures_since_reset`), and the `discarded` mark set when that count reaches the store's
 /// `max_attempts` (`discarded_at`, `discard_reason`: the end reason of the failure that reached
 /// it, a short code). The store's own state is never changed: views show `discarded`.
-/// Decisions: stage M3b design notes (not in this repository).
 fn v11(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -594,14 +588,13 @@ fn v11(db_schema: &str) -> Step {
     }
 }
 
-/// Version 12 (stage M3c): the supervision lease of a task (`supervisor_uid`, the account that
+/// Version 12:the supervision lease of a task (`supervisor_uid`, the account that
 /// holds it, until `supervisor_lease_until`; `supervisor_epoch` goes up on every take), when a
 /// review was last taken (`review_claimed_at`), when an issuer-decided task was first decided
 /// by another lead because its issuer was silent (`orphan_fallback_at`), and the account's last
 /// lead activity (`accounts.last_lead_activity_at`: board writes and decisions only, never
 /// lease ticks, presence reports, streams or reads). Existing accounts start at the upgrade
-/// time, so no task falls back right after the upgrade. Decisions: stage M3c design notes
-/// (not in this repository).
+/// time, so no task falls back right after the upgrade.
 fn v12(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -628,11 +621,11 @@ fn v12(db_schema: &str) -> Step {
     }
 }
 
-/// Version 13 (stage M3d): a worker's questions about its task and their answers
+/// Version 13:a worker's questions about its task and their answers
 /// (`task_questions`: one row per question, linked to the store's `question` post and, once
 /// answered, its `decision` post; at most one open question per task), and the design's
 /// question times on the task (`task_meta.question_asked_at`, `question_answered_at`: the last
-/// question asked and answered). Decisions: stage M3d design notes (not in this repository).
+/// question asked and answered).
 fn v13(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -683,7 +676,7 @@ fn v13(db_schema: &str) -> Step {
     }
 }
 
-/// Version 14 (stage M3f): the task's workspace kind (`workspace`: `local`, `git` or `none`;
+/// Version 14:the task's workspace kind (`workspace`: `local`, `git` or `none`;
 /// NULL is today's `local`) and the ref its work starts from (`base_ref`), the task's own budget
 /// (`budget_max_tokens`, `budget_max_cost_micros`: integers, the cost in micro-dollars, never a
 /// float), when the workspace, repository or base ref last changed (`workspace_changed_at`: a
@@ -691,8 +684,7 @@ fn v13(db_schema: &str) -> Step {
 /// `checkpoint_branch`, `checkpoint_commit`, and `checkpoint_at`, when it was reported), and
 /// the runner's measured usage of the attempt (`usage_detail`, a bounded object like v9's
 /// `permissions`). The ref name and remote rules are checked in code (`board_meta`); the
-/// columns check the kind, lengths, `agent/` and the commit's shape. Decisions:
-/// stage M3f design notes (not in this repository).
+/// columns check the kind, lengths, `agent/` and the commit's shape.
 fn v14(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -740,12 +732,11 @@ fn v14(db_schema: &str) -> Step {
     }
 }
 
-/// Version 15 (stage M3e): the answers kept for `Idempotency-Key` (`idempotency_keys`: per
+/// Version 15:the answers kept for `Idempotency-Key` (`idempotency_keys`: per
 /// account and key, the request's SHA-256 fingerprint, the answer's status (2xx or a 4xx
 /// refusal, never 5xx or 429) and its exact body bytes, capped at 64 KiB, and when it was
 /// kept; rows older than 24 h are removed by `barycenter cleanup` and the sweeper). No foreign
-/// key to `accounts`: the row only answers its own account and expires in a day. Decisions:
-/// stage M3e design notes (not in this repository).
+/// key to `accounts`: the row only answers its own account and expires in a day.
 fn v15(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -768,13 +759,12 @@ fn v15(db_schema: &str) -> Step {
     }
 }
 
-/// Version 16 (stage M3g): a worker's requests for one action its permission profile refused
+/// Version 16:a worker's requests for one action its permission profile refused
 /// (`approval_requests`: the task, the attempt and lease epoch it was asked in, the runner and
 /// account that asked, the tool and the profile rule that refused it, the risk class the
 /// server computed from the rule, the runner's normalised action as a bounded summary and its
 /// SHA-256, the state, when it was asked and when it expires, who decided it and whether a
-/// person or an agent, and a bounded reason). At most one open request per task. Decisions:
-/// stage M3g design notes (not in this repository).
+/// person or an agent, and a bounded reason). At most one open request per task.
 fn v16(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -825,7 +815,7 @@ fn v16(db_schema: &str) -> Step {
     }
 }
 
-/// Version 17 (stage M4a): trust scope and capability class, enforced by the server.
+/// Version 17:trust scope and capability class, enforced by the server.
 /// `task_meta.scope` (`own`: only runners of the issuer's account; `any`: any member's runner
 /// that accepts it) and `task_meta.capability` (`read`, `code`, `secrets`); existing tasks get
 /// `own` / `code`, the safe defaults. `runner_presence.accepts_scope` (`own`, `any`),
@@ -834,7 +824,7 @@ fn v16(db_schema: &str) -> Step {
 /// `task_attempts.is_foreign` (the attempt's account is not the task's issuer account; shown
 /// as `foreign`; `foreign` itself is an SQL keyword), false for every existing attempt. Two
 /// partial indexes: open attempts per runner (the pool cap) and open foreign attempts by claim
-/// time (the hold limit). Decisions: stage M4a design notes (not in this repository).
+/// time (the hold limit).
 fn v17(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -878,7 +868,7 @@ fn v17(db_schema: &str) -> Step {
     }
 }
 
-/// Version 18 (stage M4b): budgets and prices on the server.
+/// Version 18:budgets and prices on the server.
 /// `task_attempts.cost_server_micros` (the server's own cost of the reported tokens at the
 /// operator's prices; NULL: unknown), `ledger_tokens` / `ledger_cost_micros` (what the attempt
 /// has already added to the daily ledger; existing attempts start with their current tokens and
@@ -888,7 +878,6 @@ fn v17(db_schema: &str) -> Step {
 /// `account_budgets` (an admin's per-account daily limits), `failure_counts` (counted failures
 /// per account and per runner), `runner_presence.foreign_daily_max_*` (a runner's declared cap
 /// for other accounts' work). Every default is "no limit".
-/// Decisions: stage M4b design notes (not in this repository).
 fn v18(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -958,13 +947,12 @@ fn v18(db_schema: &str) -> Step {
     }
 }
 
-/// Version 19 (stage M4c): the artifact store. `artifacts` (one row per stored file: the task,
+/// Version 19:the artifact store. `artifacts` (one row per stored file: the task,
 /// the kind `base`/`checkpoint`/`result`, the attempt and lease epoch of a checkpoint or result,
 /// the SHA-256 and size, the uploading runner and account, `writing` → `stored` → `deleting`;
 /// at most one stored base per task and one stored result per attempt),
 /// `artifact_uploads_daily` (bytes and uploads per runner per UTC day), and `bundle` among the
 /// workspace kinds of `task_meta`. Files live in the configured folder, named by the row's id.
-/// Decisions: stage M4c design notes (not in this repository).
 fn v19(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -1017,12 +1005,12 @@ fn v19(db_schema: &str) -> Step {
     }
 }
 
-/// Stage M4e: gravity scores. `gravity_events` gets two kinds (`attempt_released`: a release
+/// Gravity scores. `gravity_events` gets two kinds (`attempt_released`: a release
 /// that counted a failure; `task_discarded`: the failure that discarded a task), the facts the
 /// scores need written with each event (`runner_uid`, `product`, `model`, `is_foreign` of the
 /// attempt; `first_submission` of an approval or rejection; NULL on older rows, which are read
 /// through their attempt), and an index on `at` for the bounded read. The append-only triggers
-/// stay. Decisions: stage M4e design notes (not in this repository).
+/// stay.
 fn v20(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -1042,13 +1030,12 @@ fn v20(db_schema: &str) -> Step {
     }
 }
 
-/// Stage M4f: personal block lists, automatic pause, priority. `account_blocks` (one row per
+/// Personal block lists, automatic pause, priority. `account_blocks` (one row per
 /// account, blocked account and direction: `issuer` "my tasks never go to their runners",
 /// `executor` "my runners never take their tasks"; never oneself), the pause state on
 /// `failure_counts` (`foreign_streak`: consecutive counted failures or hold-limit ends of
 /// foreign attempts; `paused_until`, `paused_at`, `pause_reason`), and `task_meta.min_gravity_micros`
-/// (the issuer's lowest account score for another account's runner). Decisions:
-/// stage M4f design notes (not in this repository).
+/// (the issuer's lowest account score for another account's runner).
 fn v21(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -1076,11 +1063,10 @@ fn v21(db_schema: &str) -> Step {
     }
 }
 
-/// Stage M4j step S-W1: write-only acceptance of other accounts' `code` tasks.
+/// Write-only acceptance of other accounts' `code` tasks.
 /// `runner_presence.accepts_write_only` (the runner's presence `accepts.writeOnly`; existing
 /// runners get false) and `task_attempts.write_only` (the attempt was granted through
-/// write-only mode, set at claim; existing attempts get false). Decisions:
-/// step M4j-SW1 design notes (not in this repository).
+/// write-only mode, set at claim; existing attempts get false).
 fn v22(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -1097,12 +1083,12 @@ fn v22(db_schema: &str) -> Step {
     }
 }
 
-/// Stage M4j step S-W2: the same-company mark. `accounts.email_verified` (the stored email was
+/// The same-company mark. `accounts.email_verified` (the stored email was
 /// reported verified by the account's provider at its latest sign-in; existing accounts get
 /// false until they sign in again, and the operator's CLI never sets it),
 /// `runner_presence.accepts_company_only` (presence `accepts.companyOnly`; existing runners get
 /// false) and `runner_presence.plan_kind` (presence `planKind`, informational; NULL when not
-/// reported). Decisions: step M4j-SW2 design notes (not in this repository).
+/// reported).
 fn v23(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -1118,12 +1104,11 @@ fn v23(db_schema: &str) -> Step {
     }
 }
 
-/// Step S-R1 (M4l): the check round trip. `task_checks`: one row per check an executor's
+/// The check round trip. `task_checks`: one row per check an executor's
 /// attempt asks the issuer's side to run on one of its stored checkpoints, with its state,
 /// who claimed it, and the outcome (exit code, capped output, duration). One open check per
 /// attempt (unique partial index). `check_gates`: one row per issuer account, updated by every
 /// check request before it counts, so the caps hold under any isolation level.
-/// Decisions: step S-R1 design notes (not in this repository).
 fn v24(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -1178,10 +1163,9 @@ fn v24(db_schema: &str) -> Step {
     }
 }
 
-/// Step S-R2 (M4l): a neutral no-changes ending and the landing record.
-/// `task_attempts.no_changes` (part A: another account's bundle attempt ended "nothing needed
-/// changing"; existing attempts get false). Decisions: step S-R2 design notes
-/// (not in this repository).
+/// A neutral no-changes ending and the landing record.
+/// `task_attempts.no_changes` (another account's bundle attempt ended "nothing needed
+/// changing"; existing attempts get false).
 fn v25(db_schema: &str) -> Step {
     let q = board_store::config::quote_ident(db_schema);
     Step {
@@ -1901,7 +1885,7 @@ mod tests {
         assert!(v8.contains("last_seen_at TIMESTAMPTZ NOT NULL"));
         assert!(v8.contains("ALTER TABLE \"team_one\".task_meta ADD COLUMN product TEXT"));
         assert!(v8.contains("ALTER TABLE \"team_one\".task_meta ADD COLUMN repository TEXT"));
-        // No token material and no workers table yet (M2b).
+        // No token material and no workers table yet.
         assert!(!v8.contains("token"));
         assert!(!v8.contains(".workers ("));
     }
