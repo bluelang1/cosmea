@@ -26,7 +26,10 @@ commands, settings, the API and the database schema may change between versions.
 - **Special files in a repository's git folder.** A repository whose git configuration,
   attributes file or worktree files are a FIFO, a broken link or unreadable is not worked on:
   the runner starts no worker there until it is a regular file or gone, and its log names the
-  file (for the configuration file itself, the log shows only that git did not answer).
+  file. When the configuration file itself is one, its tasks are not claimed until it is fixed.
+- **Files the git configuration includes.** A change during a run in a file that the
+  repository's git configuration pulls in (`include.path`, `includeIf`) is refused as
+  tampering, like a change in the configuration itself.
 
 ## 0.1.3 - 2026-12-26
 
