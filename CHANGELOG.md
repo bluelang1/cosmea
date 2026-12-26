@@ -10,6 +10,8 @@ commands, settings, the API and the database schema may change between versions.
 
 - **Skill.** The lead skill says that when a task names another lead as its decider, only that
   lead decides its approval requests.
+- **Release notes.** The notes of a release carry the version's "Upgrading" section and a link
+  to the changelog; a tag without a changelog entry stops before anything is built.
 
 ### Security
 
