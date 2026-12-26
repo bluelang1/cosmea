@@ -1162,6 +1162,134 @@ async fn the_asking_runner_never_decides_even_as_the_issuer_through_mcp() {
 }
 
 #[tokio::test]
+async fn another_runner_of_the_issuer_is_refused_on_the_plain_api() {
+    let Some(url) = pg_url() else { return };
+    let t = setup_a(&url).await;
+    let f = four(&t).await;
+    let (app, ta) = (&t.app, &f.alice.1);
+    let tm = "sibling";
+    // alice issues, decides and works on it herself; her other runner calls /v1, not /mcp.
+    let n = add(app, ta, tm, json!({ "title": "own" })).await;
+    let e = claim(app, ta, tm, n).await;
+    let id = requested(app, ta, tm, n, e, "profile.command_not_allowed").await;
+    let (_, ta2) = runner(&t.db, &f.alice.0, "phone").await;
+    assert!(ids(&waiting(app, &ta2).await).is_empty());
+    for d in ["approve", "deny"] {
+        let r = decide(app, &ta2, id, json!({ "decision": d })).await;
+        assert_eq!(st(&r), (403, "forbidden".into()), "{}", r.body);
+    }
+    assert_eq!(a_row(&t.db, id).await.0, "open");
+}
+
+#[tokio::test]
+async fn the_issuer_working_its_own_task_does_not_decide_for_a_named_lead() {
+    let Some(url) = pg_url() else { return };
+    let t = setup_a(&url).await;
+    let f = four(&t).await;
+    let (app, ta, tb) = (&t.app, &f.alice.1, &f.bob.1);
+    let tm = "named";
+    // bob issues the task, names alice its decider and works on it himself.
+    let n = add_for_bob(app, &f, tm, json!({ "title": "named" })).await;
+    let e = claim(app, tb, tm, n).await;
+    let low = requested(app, tb, tm, n, e, "profile.command_not_allowed").await;
+    // bob's other runner, through MCP: the request is neither decided by it nor listed for it.
+    let (_, tb2) = runner(&t.db, &f.bob.0, "phone").await;
+    for d in ["approve", "deny"] {
+        let r = tool(
+            app,
+            &tb2,
+            "approval_decide",
+            json!({ "approval": low, "decision": d }),
+        )
+        .await;
+        assert_eq!(r["isError"], true, "{d}: {r}");
+        assert!(r.to_string().contains("forbidden"), "{r}");
+    }
+    assert_eq!(a_row(&t.db, low).await.0, "open");
+    let r = tool(app, &tb2, "approval_list", json!({ "waiting": "me" })).await;
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(
+        r["structuredContent"]["facts"]["approvals"],
+        json!([]),
+        "{r}"
+    );
+    // The lead it names sees and approves it.
+    let r = tool(app, ta, "approval_list", json!({ "waiting": "me" })).await;
+    let listed = &r["structuredContent"]["facts"]["approvals"][0];
+    assert_eq!(listed["id"], low, "{r}");
+    assert_eq!(listed["decidable"], true, "{r}");
+    let r = tool(
+        app,
+        ta,
+        "approval_decide",
+        json!({ "approval": low, "decision": "approve" }),
+    )
+    .await;
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(a_row(&t.db, low).await.0, "approved");
+
+    // The same for a high-risk request and the two persons' browser sessions.
+    let n = add_for_bob(app, &f, tm, json!({ "title": "high" })).await;
+    let e = claim(app, tb, tm, n).await;
+    let high = requested(app, tb, tm, n, e, "profile.interpreter").await;
+    let path = format!("/v1/approvals/{high}/decide");
+    let bob = session(&t.db, &f.bob.0, "test").await;
+    let r = send(
+        app,
+        "GET",
+        "/v1/approvals?waiting=me",
+        &session_headers(&bob, false),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(ids(&r.json()).is_empty(), "{}", r.body);
+    for d in ["approve", "deny"] {
+        let r = send(
+            app,
+            "POST",
+            &path,
+            &session_headers(&bob, true),
+            Some(json!({ "decision": d }).to_string()),
+        )
+        .await;
+        assert_eq!(st(&r), (403, "forbidden".into()), "{}", r.body);
+    }
+    assert_eq!(a_row(&t.db, high).await.0, "open");
+    let alice = session(&t.db, &f.alice.0, "test").await;
+    let r = send(
+        app,
+        "POST",
+        &path,
+        &session_headers(&alice, true),
+        Some(json!({ "decision": "approve" }).to_string()),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Naming the issuer's own account, or any lead, leaves the issuer a decider: its other
+    // runner approves through MCP as on a task that names nobody.
+    for decider in [format!("lead:{}", f.bob.0.uid), "any_lead".to_string()] {
+        let n = add(app, tb, tm, json!({ "title": "own", "decider": decider })).await;
+        let e = claim(app, tb, tm, n).await;
+        let id = requested(app, tb, tm, n, e, "profile.command_not_allowed").await;
+        let r = tool(app, &tb2, "approval_list", json!({ "waiting": "me" })).await;
+        let listed = &r["structuredContent"]["facts"]["approvals"][0];
+        assert_eq!(listed["id"], id, "{decider}: {r}");
+        assert_eq!(listed["decidable"], true, "{decider}: {r}");
+        let r = tool(
+            app,
+            &tb2,
+            "approval_decide",
+            json!({ "approval": id, "decision": "approve" }),
+        )
+        .await;
+        assert_eq!(r["isError"], false, "{decider}: {r}");
+        assert_eq!(a_row(&t.db, id).await.0, "approved");
+    }
+}
+
+#[tokio::test]
 async fn the_action_hash_is_shown_only_to_the_asking_runner() {
     let Some(url) = pg_url() else { return };
     let t = setup_a(&url).await;

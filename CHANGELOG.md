@@ -42,6 +42,9 @@ commands, settings, the API and the database schema may change between versions.
 - **Scanner runs that did not finish properly hold the result.** Returned work now waits for a
   person when OSV-Scanner writes no report, when gitleaks or OSV-Scanner signals findings its
   report does not show, when GuardDog reports errors, or when a changed file cannot be read.
+- **Approval requests go to the lead a task names.** When a task names another lead as its
+  decider, the account that issued the task and works on it can no longer approve or deny its own
+  worker's requests, through MCP or in the browser; only the named lead decides them.
 
 ### Fixed
 

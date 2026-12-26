@@ -264,6 +264,10 @@ other `/v1` routes.
   `GET /v1/approvals?waiting=me`, MCP `approval_list` and the `/approvals` page never list it.
   Questions on foreign attempts are unchanged: the issuer's side answers, the working account
   cannot.
+- **Approval requests on the issuer's own attempt:** the issuer's account decides them through a
+  person's session or MCP (never the asking runner, never a plain API token) only while it is
+  also the task's decider. When the task names another lead, only that lead decides; if that
+  lead is away, suspended or revoked, the request expires, which counts as denied.
 - **Limits:** `board_rate_per_minute` / `board_rate_burst` per runner token or per signed-in
   account (separate from the sign-in limiter), `board_account_writes_per_minute` per account over
   all its runners, `max_teams_created_per_account` new teams per account (409 beyond it); page
