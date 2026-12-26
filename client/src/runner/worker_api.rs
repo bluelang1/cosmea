@@ -716,8 +716,8 @@ pub fn tools_for(closed: bool) -> Value {
 }
 
 /// Check `args` against tool `name`'s schema: an object with only known fields, required ones
-/// present; a string field of 1..=MAX_TEXT characters; an array field (piece H:
-/// `check_files`'s `paths`) of `minItems..=maxItems` strings of 1..=`items.maxLength`
+/// present; a string field of 1..=MAX_TEXT characters; an array field (`check_files`'s
+/// `paths`) of `minItems..=maxItems` strings of 1..=`items.maxLength`
 /// characters each.
 pub fn check_args(name: &str, args: &Value) -> Result<Map<String, Value>, String> {
     // Every tool's schema (the closed list is the full one); where a tool is offered is
