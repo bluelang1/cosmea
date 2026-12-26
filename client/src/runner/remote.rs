@@ -1,4 +1,4 @@
-//! Stage M3i: the `git` workspace. A task whose `workspace` is `git` names a remote; the runner
+//! The `git` workspace. A task whose `workspace` is `git` names a remote; the runner
 //! takes it only when that remote is **exactly** one of the `[[remote]]` entries of its own
 //! settings (the allowlist), keeps a bare mirror of it under `<runner folder>/cache/`, makes the
 //! worktree from the base ref it fetched there, and after its own commit pushes exactly the
@@ -43,7 +43,7 @@ pub const GIT_NET_SECS: std::ops::RangeInclusive<u64> = 10..=7200;
 pub const MIRROR_MB: std::ops::RangeInclusive<u64> = 1..=1_048_576;
 pub const MIRROR_KEEP_DAYS: std::ops::RangeInclusive<u64> = 1..=365;
 pub const CHECKOUT_MB: std::ops::RangeInclusive<u64> = 1..=1_048_576;
-/// Stage M3j: `checkpoint_every_mins` and `checkpoint_max`.
+/// `checkpoint_every_mins` and `checkpoint_max`.
 pub const CHECKPOINT_EVERY_MINS: std::ops::RangeInclusive<u64> = 1..=1440;
 pub const CHECKPOINT_MAX: std::ops::RangeInclusive<u64> = 0..=200;
 
@@ -92,7 +92,7 @@ pub const NET_CONFIG: [&str; 22] = [
 /// every use) and when it was last used (the unused-mirror cleanup).
 pub const URL_FILE: &str = "cosmea-remote";
 pub const USED_FILE: &str = "cosmea-used";
-/// Stage M4l C-W5: written when the issuer's relay lands a result branch in the mirror. Such a
+/// Written when the issuer's relay lands a result branch in the mirror. Such a
 /// mirror is never removed by the unused-mirror cleanup (the landed `agent/*` branches live
 /// only there) until a person deals with the branches and removes this file.
 pub const LANDED_FILE: &str = "cosmea-landed";
@@ -107,9 +107,9 @@ pub struct NetLimits {
     pub checkout_max_bytes: u64,
     /// Longest wait for a mirror another task is using (`mirror_wait_secs`).
     pub lock_wait: Duration,
-    /// Stage M3j: at most one pushed checkpoint per this long (`checkpoint_every_mins`).
+    /// At most one pushed checkpoint per this long (`checkpoint_every_mins`).
     pub checkpoint_every: Duration,
-    /// Stage M3j: most pushed checkpoints per attempt (`checkpoint_max`; 0: none).
+    /// Most pushed checkpoints per attempt (`checkpoint_max`; 0: none).
     pub checkpoint_max: u32,
 }
 
@@ -141,14 +141,14 @@ pub struct RemoteEntry {
     pub allow_internal: bool,
     /// What a worker may run and reach in it (as a repository's entry).
     pub policy: super::profile::Policy,
-    /// Stage M4l C-W5 (`bundle = true`): this runner relays its own account's `bundle` tasks
+    /// `bundle = true`: this runner relays its own account's `bundle` tasks
     /// whose repository is this entry's `name` (base export, local landing of results).
     pub bundle: bool,
-    /// Stage M4l C-W5 review (`bundle_refs = [...]`): the exact branch names whose base may be
+    /// `bundle_refs = [...]`: the exact branch names whose base may be
     /// exported for bundle tasks (None: only the remote's default branch, for a task naming no
     /// base ref). See [`RemoteEntry::bundle_ref_allowed`].
     pub bundle_refs: Option<Vec<String>>,
-    /// Stage M4l C-R2 (`check` with `check_image`): the command this (issuer's) runner runs
+    /// `check` with `check_image`: the command this (issuer's) runner runs
     /// on a checkpoint of this remote's write-only tasks when the executor asks for checks, in
     /// a throwaway container from a digest-pinned image. None: no checks run here.
     pub check: Option<super::isolation::CheckCommand>,
@@ -195,7 +195,7 @@ impl RemoteEntry {
         }
     }
 
-    /// Stage M4l C-W5 review: whether a bundle task's base ref may be exported from this
+    /// Whether a bundle task's base ref may be exported from this
     /// remote. `bundle_refs` lists exact branch names; a task naming a ref must name one of
     /// them (`main` or `refs/heads/main`; never a tag or any other ref). A task naming none
     /// takes the remote's default branch (`HEAD`), allowed only when `bundle_refs` is absent.
@@ -1010,7 +1010,7 @@ mod ops {
         format!("refs/remotes/origin/{branch}")
     }
 
-    /// Push exactly `<commit>:refs/heads/<branch>` (M3i: the branch name; M3j re-review: the commit id) from `mirror` to the entry's URL: no
+    /// Push exactly `<commit>:refs/heads/<branch>` (the branch name and the commit id) from `mirror` to the entry's URL: no
     /// force, no tags, no hooks, nothing else. On success the branch is noted as pushed in the
     /// mirror ([`pushed_ref`]). `branch` is the runner's own `agent/…` name, `commit` its own commit.
     pub fn push_branch(
@@ -1023,7 +1023,7 @@ mod ops {
         push_branch_after(mirror, entry, branch, commit, None, limits)
     }
 
-    /// [`push_branch`], also for a branch this runner pushed before (stage M3j: checkpoints).
+    /// [`push_branch`], also for a branch this runner pushed before (checkpoints).
     /// `previous`: the commit this runner last pushed there (the mirror's [`pushed_ref`]); then
     /// a fast-forward (`' '`) or, for that same commit, "up to date" (`=`) is a success too.
     /// Never a forced update: the refspec has no `+`, so the remote refuses anything else.
@@ -1038,7 +1038,7 @@ mod ops {
         if !branch.starts_with("agent/") || check_ref_name(branch).is_err() {
             return Err(PushError::Failed(format!("not an agent branch: {branch}")));
         }
-        // Stage M3j re-review: exactly the commit that was scanned, never whatever the local
+        // Exactly the commit that was scanned, never whatever the local
         // branch points to when git runs (a commit step may still be moving it).
         if !((commit.len() == 40 || commit.len() == 64)
             && commit.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -1115,8 +1115,8 @@ mod ops {
         Failed(String),
     }
 
-    /// The first link (path) of a tree that is not plainly downward (decided, stage M3i
-    /// review): a target that is empty, absolute or has a `..` part, or one that ends at or
+    /// The first link (path) of a tree that is not plainly downward:
+    /// a target that is empty, absolute or has a `..` part, or one that ends at or
     /// passes through another link of the tree (so no chain, loop or nesting needs resolving).
     /// `links` are (path, target). A downward target without links on its way stays below the
     /// link's own directory, inside the tree.
@@ -1157,8 +1157,8 @@ mod ops {
 
     /// The built-in attributes that change a file at checkout and what the checkout check does
     /// with each (git's documentation, `gitattributes(5)`, "Effects"): `ident` and
-    /// `working-tree-encoding` refuse the tree; `filter` is refused when configured (M2c's
-    /// `repository_filters`) and does nothing otherwise; `text`, `eol` and `crlf` are the only
+    /// `working-tree-encoding` refuse the tree; `filter` is refused when configured
+    /// (`repository_filters`) and does nothing otherwise; `text`, `eol` and `crlf` are the only
     /// conversions left, and with `core.eol=lf` they can only add a CR to each line: counted
     /// twice when any attributes file asks for `crlf`. A new built-in must be added here.
     pub const CHECKOUT_ATTRIBUTES: [(&str, &str); 6] = [
@@ -1231,7 +1231,7 @@ mod ops {
     /// Largest `.gitattributes` file a base tree may hold (the checkout check reads them).
     pub const MAX_ATTRIBUTES_BYTES: u64 = 1024 * 1024;
 
-    /// Check `commit`'s whole tree in `mirror` before it is checked out (stage M3i): at most
+    /// Check `commit`'s whole tree in `mirror` before it is checked out: at most
     /// [`MAX_TREE_ENTRIES`] entries and `max_bytes` of files (blob sizes from
     /// `ls-tree -r -l`; counted twice when an in-tree `.gitattributes` asks for CRLF line ends,
     /// which can at most double text), no gitlink, no link that is not plainly downward
@@ -1467,7 +1467,7 @@ mod ops {
     /// Most commits one push may carry (the range scan); more: withheld.
     pub const MAX_SCAN_COMMITS: usize = 1000;
 
-    /// Stage M3j review: what a push of `tip` would send that the remote may not have yet:
+    /// What a push of `tip` would send that the remote may not have yet:
     /// every commit of `from..tip`, each scanned against its own parent with its own message
     /// ([`scan_for_secrets`]). A merge commit, more than [`MAX_SCAN_COMMITS`] or any error is a
     /// refusal (Err; fail closed). `from` is what the remote already has (the last pushed commit

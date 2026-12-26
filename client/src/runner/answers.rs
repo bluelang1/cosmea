@@ -1,5 +1,4 @@
-//! Stage M3l: a worker's question waiting for its answer (design C of
-//! the answer delivery research notes; stage M3l design notes; both not in this repository).
+//! A worker's question waiting for its answer.
 //!
 //! The worker asks through `ask_question` (worker_api.rs: the board's questions route,
 //! fenced, with `timeoutSecs` = `answer_wait_secs`). When its turn ends with the question
@@ -89,7 +88,7 @@ pub enum Seen {
 pub fn seen_of(view: &Value) -> Seen {
     match view["state"].as_str().unwrap_or("") {
         "open" => Seen::Open,
-        // An answer without text is not delivered as an empty message (review M3l).
+        // An answer without text is not delivered as an empty message.
         "answered"
             if view["answer"]["text"]
                 .as_str()
@@ -139,7 +138,7 @@ pub async fn list(api: &Api, token: &Token, team: &str, seq: i64) -> Result<Vec<
 }
 
 /// The open question asked under lease epoch `epoch` (this attempt's), if any: a question the
-/// board made although its reply never reached the runner (review M3l).
+/// board made although its reply never reached the runner.
 pub fn open_of_epoch(list: &[Value], epoch: i64) -> Option<i64> {
     list.iter()
         .find(|q| q["state"] == "open" && q["leaseEpoch"].as_i64() == Some(epoch))

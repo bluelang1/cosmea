@@ -1,4 +1,4 @@
-//! Stage M4h step 2: the transport of one container worker. The tool server and the hook
+//! The transport of one container worker. The tool server and the hook
 //! inside the worker container connect to [`isolation::SOCKET`] on the worker's run volume
 //! (a small tmpfs named volume); the worker's gate container (socat, fixed argv) listens there
 //! and forwards each connection to a listener the runner opened for this worker only, which
@@ -19,12 +19,12 @@ pub struct Transport {
     pub suffix: String,
     pub gate: GateLaunch,
     serve: tokio::task::AbortHandle,
-    /// Stage M4i phase 2: this worker's egress proxy (its count stays readable after the
+    /// This worker's egress proxy (its count stays readable after the
     /// close) and the dummy the worker holds for it (never the key).
     pub egress: super::egress::EgressProxy,
     pub dummy: super::egress::Secret,
     egress_serve: tokio::task::AbortHandle,
-    /// Stage M4i fix round: the worker's env file (its dummy; docker's `--env-file`), in
+    /// The worker's env file (its dummy; docker's `--env-file`), in
     /// `env_dir` (`e-<suffix>`, 0700, never mounted; removed at the end).
     pub env_file: PathBuf,
     env_dir: PathBuf,
@@ -55,7 +55,7 @@ impl Transport {
         task_dir: &Path,
         state_dir: &Path,
     ) -> Result<Arc<Transport>, String> {
-        // Stage M4i phase 2: no worker without its egress proxy (the settings refuse container
+        // No worker without its egress proxy (the settings refuse container
         // mode without a key; this is the same rule where the worker starts).
         let Some(e) = &spec.egress else {
             return Err(super::settings::API_KEY_NEEDED_IN_CONTAINER.to_string());
@@ -144,7 +144,7 @@ impl Transport {
                 name: isolation::egress_gate_name(&spec.runner_id, &task, &suffix),
                 upstream: egress_upstream,
             }),
-            // Stage M4h step 5: this worker's own build cache, named by fresh randomness only.
+            // This worker's own build cache, named by fresh randomness only.
             cache: Some(isolation::cache_volume_name(&spec.runner_id, &cache_id)),
         };
         let t = Arc::new(Transport {
@@ -243,7 +243,7 @@ impl Drop for Transport {
     }
 }
 
-/// Stage M4i fix round: a fresh 0700 directory `e-<suffix>` in `state_dir` (never mounted
+/// A fresh 0700 directory `e-<suffix>` in `state_dir` (never mounted
 /// in any container) with the 0600 env file holding the worker's dummy
 /// ([`isolation::egress_env_file_text`]); (directory, file).
 fn write_env_file(
@@ -321,7 +321,7 @@ impl Drop for OpenGuard {
     }
 }
 
-/// Stage M4h step 2 (`unix` transport): remove the per-worker directories (`g-<8 hex>`, as
+/// (`unix` transport): remove the per-worker directories (`g-<8 hex>`, as
 /// [`Transport::open`] names them) a runner that died left in `state_dir`, at the start after
 /// the reaper. Only real directories (never a link) whose socket does not answer: a live
 /// runner sharing the state directory keeps its own. The count removed. Blocking.
@@ -405,8 +405,8 @@ fn unix_listener(dir: &Path) -> Result<(tokio::net::UnixListener, PathBuf), Stri
     Ok((l, sock))
 }
 
-/// A 0600 socket `name` bound in the (runner-made, 0700) directory `dir`. Stage M4i phase 2:
-/// also the egress listener ([`isolation::EGRESS_UP_SOCKET`]) beside the worker's.
+/// A 0600 socket `name` bound in the (runner-made, 0700) directory `dir`.
+/// Also the egress listener ([`isolation::EGRESS_UP_SOCKET`]) beside the worker's.
 fn bind_private(dir: &Path, name: &str) -> Result<tokio::net::UnixListener, String> {
     use std::os::unix::fs::PermissionsExt;
     let sock = dir.join(name);
@@ -440,7 +440,7 @@ mod tests {
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&sock), 0o600);
-        // Stage M4i phase 2: the egress socket beside it, private too; never bound twice.
+        // The egress socket beside it, private too; never bound twice.
         let _el = bind_private(&dir, isolation::EGRESS_UP_SOCKET).unwrap();
         assert_eq!(mode(&dir.join(isolation::EGRESS_UP_SOCKET)), 0o600);
         assert!(bind_private(&dir, isolation::EGRESS_UP_SOCKET).is_err());
@@ -453,7 +453,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Stage M4i fix round: the dummy's env file is private, fresh, and a young one survives
+    /// The dummy's env file is private, fresh, and a young one survives
     /// another runner's sweep (an old one is removed: [`ENV_DIR_KEEP`]).
     #[test]
     fn the_env_file_is_private_and_fresh() {

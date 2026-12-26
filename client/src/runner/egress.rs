@@ -1,7 +1,7 @@
-//! Stage M4i (phase 1): the host-side egress proxy of one container worker.
+//! The host-side egress proxy of one container worker.
 //!
-//! A container worker has no network (M4h). Claude Code inside it is pointed at this proxy
-//! (`ANTHROPIC_BASE_URL`, phase 2) and holds only a per-run dummy token
+//! A container worker has no network. Claude Code inside it is pointed at this proxy
+//! (`ANTHROPIC_BASE_URL`) and holds only a per-run dummy token
 //! (`ANTHROPIC_AUTH_TOKEN`, sent as `Authorization: Bearer <dummy>`). The proxy:
 //!
 //! - answers only `POST /v1/messages` (optionally `?beta=true`), `POST
@@ -18,7 +18,7 @@
 //!   read), `expect`, `cookie`, `forwarded`, `via` and any header named in `Connection`; adds
 //!   `x-api-key: <real key>` (marked sensitive). Everything else (`anthropic-version`,
 //!   `anthropic-beta`, `content-type`, the product's own headers) and the body go verbatim;
-//! - (fix round) refuses, with a fixed 403 and nothing forwarded, what would make the model
+//! - refuses, with a fixed 403 and nothing forwarded, what would make the model
 //!   API itself fetch or run something on the worker's behalf ([`body_refusal`],
 //!   [`beta_refused`]): a `/v1/messages` or `count_tokens` body that is not one JSON object, or
 //!   has a top-level `mcp_servers` or `container`, a `tools[]` entry whose `type` is anything
@@ -963,7 +963,7 @@ struct Inner {
 #[derive(Clone)]
 pub struct EgressProxy(Arc<Inner>);
 
-/// Never the secrets (stage M4i phase 2: held in the job's meter).
+/// Never the secrets (held in the job's meter).
 impl std::fmt::Debug for EgressProxy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EgressProxy")

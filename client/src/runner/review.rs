@@ -1,5 +1,4 @@
-//! Stage M4l step C-R4: the issuer's security review of returned work
-//! (stage M4l C-R4 design notes, not in this repository).
+//! The issuer's security review of returned work.
 //!
 //! A result that passed the mechanical checks (`bundle::check_result`, the secret scan, marks)
 //! is read by the issuer's own product and model, headless, with a **read-only closed tool

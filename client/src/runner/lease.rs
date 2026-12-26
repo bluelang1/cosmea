@@ -1,24 +1,24 @@
-//! One lease ticker for the whole runner (stage M2d).
+//! One lease ticker for the whole runner.
 //!
 //! Every running task holds its lease epoch here ([`Leases::hold`]); one task of the runner
 //! sends `POST /v1/leases/tick` every `tick` with **every** held task and its epoch, and hands
 //! each holder its verdict. A task the answer names in `lost` gets [`Tick::Lost`] and only its
 //! worker stops; the others get [`Tick::Renewed`]. A tick that is refused or fails gives no
-//! verdict (each run's own stale timer then decides, as in M2b).
+//! verdict (each run's own stale timer then decides).
 //!
 //! A `409 lease_lost` for the whole tick (an older server answered so when one epoch was stale)
 //! does not say which task: each held task is then ticked alone, so only the stale one stops.
 //!
-//! The server (stage M3a) accepts `complete: true`: the tick lists every task this runner
+//! The server accepts `complete: true`: the tick lists every task this runner
 //! holds and the server releases the others it holds through this runner (`not_held`, named
-//! in the answer's `released`). [`TICK_COMPLETE`] is that switch, on since stage M3h: a task is
+//! in the answer's `released`). [`TICK_COMPLETE`] is that switch, on: a task is
 //! held here from just before its claim is sent (the claim gate, [`Leases::claiming`]) until
 //! its release or submit was answered, so every state of a run (claiming, preparing, working,
 //! submitting, stopping) is listed. A complete tick is sent only while no claim is in flight;
 //! otherwise that one tick goes without `complete`, since the server could see the new claim
 //! before the tick that does not list it yet. A task named in `released` counts as lost.
 //!
-//! Stage M3h, the timing invariant: a run stops its worker and writes nothing more when no tick
+//! The timing invariant: a run stops its worker and writes nothing more when no tick
 //! confirmed its task for `self_stop` ([`SELF_STOP_SECS`] by default), which must stay below
 //! the server's rescue ([`SERVER_RESCUE_SECS`]): a runner cut off from the server stops before
 //! its task is given to someone else. [`check_timing`] refuses settings that break it.
@@ -39,7 +39,7 @@ use super::log::Log;
 use crate::api::{explain, Api, Reply};
 use crate::Token;
 
-/// Send `complete: true` with every tick (the server knows it since stage M3a; on since M3h).
+/// Send `complete: true` with every tick (the server knows it).
 pub const TICK_COMPLETE: bool = true;
 
 pub use super::settings::{check_timing, SELF_STOP_SECS, SERVER_RESCUE_SECS, TICK_SECS};
@@ -64,7 +64,7 @@ struct HoldState {
     /// When a tick last confirmed the task (the hold's start before the first one).
     confirmed: Mutex<tokio::time::Instant>,
     /// The same on the wall clock: the monotonic one does not advance while a Mac sleeps, so
-    /// the self-stop looks at both (as M2e's deadline does).
+    /// the self-stop looks at both.
     confirmed_wall: Mutex<std::time::SystemTime>,
     lost: AtomicBool,
     /// Tests only: left out of the tick bodies (a task the runner "forgot").
@@ -82,7 +82,7 @@ pub struct Leases {
     muted: Arc<AtomicBool>,
 }
 
-/// Stage M3m: whether a run may still write for its task, seen from outside the run.
+/// Whether a run may still write for its task, seen from outside the run.
 #[derive(Clone)]
 pub struct HoldView {
     state: Arc<HoldState>,
@@ -148,7 +148,7 @@ impl Hold {
             && wall.elapsed().unwrap_or_default() < self_stop
     }
 
-    /// Stage M3m: a view of this hold for the worker's hook (which posts approval requests):
+    /// A view of this hold for the worker's hook (which posts approval requests):
     /// it may write only while the run may (not lost, confirmed within the self-stop).
     pub fn view(&self, self_stop: Duration) -> HoldView {
         HoldView {
@@ -397,7 +397,7 @@ pub async fn run(
     let mut t = tokio::time::interval(every);
     t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     t.tick().await;
-    // Stage M5b: the refusal of a too old client already said, by when it began (once each).
+    // The refusal of a too old client already said, by when it began (once each).
     let mut said: Option<std::time::SystemTime> = None;
     let mut refused = |r: &Reply| {
         if !crate::api::is_too_old(r) {

@@ -1,5 +1,5 @@
 //! The runner's log: one line per entry, `<UTC time> <LEVEL> <text>`, to stderr, to a file with
-//! a size cap (`--log-file`, stage M5e) or to a buffer in tests. Every line has control characters removed (text from a server must not move the
+//! a size cap (`--log-file`) or to a buffer in tests. Every line has control characters removed (text from a server must not move the
 //! cursor or forge lines) and every registered secret replaced by `<redacted>`, so even a
 //! server that echoes the token back cannot get it into the log.
 
@@ -70,7 +70,7 @@ impl Log {
         Log::new(Box::new(std::io::stderr()), debug)
     }
 
-    /// Stage M5e: a log into the file `path` (see [`CappedFile`]), for a runner whose stderr
+    /// A log into the file `path` (see [`CappedFile`]), for a runner whose stderr
     /// nobody keeps.
     #[cfg(unix)]
     pub fn file(path: &std::path::Path, cap_bytes: u64, debug: bool) -> Result<Log, String> {
@@ -86,7 +86,7 @@ impl Log {
     }
 
     /// Never write `secret` (replaced wherever it appears). Registering one again changes
-    /// nothing (stage M4i: the list does not grow with every worker).
+    /// nothing (the list does not grow with every worker).
     pub fn redact(&self, secret: &str) {
         if secret.len() >= 8 {
             let mut s = self.0.secrets.lock().unwrap_or_else(|e| e.into_inner());
@@ -96,7 +96,7 @@ impl Log {
         }
     }
 
-    /// Stop redacting `secret` (stage M4i: a worker's dummy once its proxy is closed).
+    /// Stop redacting `secret` (a worker's dummy once its proxy is closed).
     pub fn unredact(&self, secret: &str) {
         self.0
             .secrets
@@ -137,7 +137,7 @@ impl Log {
         }
         let t = printable(&t);
         let mut out = self.0.out.lock().unwrap_or_else(|e| e.into_inner());
-        // One write per line, so a file with a cap never splits one (stage M5e).
+        // One write per line, so a file with a cap never splits one.
         let _ = out.write_all(format!("{} {:<5} {t}\n", utc_now(), l.name()).as_bytes());
         let _ = out.flush();
     }
@@ -156,7 +156,7 @@ impl Log {
     }
 }
 
-/// The cap of `--log-file` (stage M5e): with the one old file kept, at most twice this on disk.
+/// The cap of `--log-file`: with the one old file kept, at most twice this on disk.
 pub const FILE_CAP: u64 = 10 * 1024 * 1024;
 
 /// The old file kept beside the log file `path`: `<path>.1`.
@@ -167,7 +167,7 @@ pub fn old_file(path: &std::path::Path) -> std::path::PathBuf {
     s.into()
 }
 
-/// Stage M5e: a log file (mode 0600, its folder made 0700) that is renamed to [`old_file`]
+/// A log file (mode 0600, its folder made 0700) that is renamed to [`old_file`]
 /// (replacing the one before) when the next line would take it past `cap` bytes. A link at
 /// `path` is refused, and so is anything that is not a plain file.
 #[cfg(unix)]

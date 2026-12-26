@@ -1,5 +1,4 @@
-//! Marks on returned work (stage M4l, step C-R1; design the M4 plan §7.1 step 1, notes stage
-//! M4l C-R1 design notes; both not in this repository).
+//! Marks on returned work.
 //!
 //! Work written by another account comes back to the requester. Before it runs or lands, this
 //! module marks every change to a file that grants execution rather than adds code (build
@@ -14,9 +13,9 @@
 //! spelling is marked the same way.
 //!
 //! Marks are one layer, not the boundary: a change to an ordinary source file that the existing
-//! build already compiles and runs is not marked (see the notes, "What is not caught").
+//! build already compiles and runs is not marked.
 
-// Nothing calls this module yet: C-R2 (checks in the container) and C-R4 (landing) will.
+// Nothing calls this module yet: the checks in the container and the landing will.
 #![allow(dead_code)]
 
 use std::fmt::Write as _;
@@ -129,8 +128,7 @@ pub const MAX_PATH_PARTS: usize = 64;
 /// The path rules, as globs over the folded path ([`fold`]; so written in lower case). A rule
 /// that starts with `**/` applies at any depth; any other rule only at the root of the
 /// repository. `*` and `?` stay inside one path part, `**` is any number of parts. Path rules
-/// apply to added, changed and removed files alike. Reasons and the root-only choices are in
-/// the stage M4l C-R1 design notes (not in this repository).
+/// apply to added, changed and removed files alike.
 pub const RULES: &[(Kind, &str)] = &[
     // Build: run by the build tool, a shell hook, or the container build.
     (Kind::Build, "**/build.rs"),
