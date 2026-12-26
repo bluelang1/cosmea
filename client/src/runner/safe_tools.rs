@@ -1,4 +1,4 @@
-//! Piece H (write-only plan, Phase 3, step C-T1): the executor's safe tool list.
+//! The executor's safe tool list.
 //!
 //! A write-only job (another account's `code` task, the closed tool list) has no shell, so its
 //! worker cannot run a formatter or a linter. `check_files {tool, paths[]}` runs one of a fixed
@@ -6,7 +6,7 @@
 //! worktree, and returns what the program printed:
 //!
 //! - each program is spawned by its absolute path (never through a shell, never looked up in
-//!   `PATH`), with fixed options that ignore every configuration file (owner decision (c)7);
+//!   `PATH`), with fixed options that ignore every configuration file;
 //! - the file's content is fed on stdin, so the program never opens a path of the worktree;
 //! - the working directory is a fresh empty temporary folder, the environment is cleared but
 //!   for `HOME` (another empty folder); `PATH` is not set;
@@ -930,7 +930,7 @@ mod tests {
         let a = r.check_files(&p, "rustfmt", &paths(&["a.rs", "a.rs"]));
         assert!(a.contains("not run: this call's time is used up"), "{a}");
 
-        // Piece H review: a call given up starts no file.
+        // A call given up starts no file.
         let marker = b.0.join("ran");
         let touch = b.script("bin/touch", &format!("/usr/bin/touch {}", marker.display()));
         let r = b.runner(SafeTools {

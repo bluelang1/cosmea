@@ -1,4 +1,4 @@
-# The release build (stages M5k1 and M5k2): `cosmea`
+# The release build: `cosmea`
 # for four platforms and the packed wrappers (Claude Code plugin, Codex plugin, Gemini CLI
 # extension, skill), with checksums, kept as workflow artifacts. Nothing is published here, by any
 # path.

@@ -1,4 +1,4 @@
-//! The runner's side of the per-worker MCP server (plan decision 4).
+//! The runner's side of the per-worker MCP server.
 //!
 //! Each worker gets a one-time key bound, in the runner only, to one task (team, number, lease
 //! epoch). `cosmea worker-mcp` (started by the agent program, see `crate::worker_mcp`) sends

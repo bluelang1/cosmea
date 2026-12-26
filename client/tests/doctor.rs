@@ -1,4 +1,4 @@
-//! Stage M5d: `cosmea doctor` and `cosmea status` as security properties: nothing secret is
+//! `cosmea doctor` and `cosmea status` as security properties: nothing secret is
 //! printed, nothing changes on disk or on the server, only the configured server is asked, and a
 //! product is started only when it is safe, with fixed arguments and a small environment.
 //!

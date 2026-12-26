@@ -28,7 +28,7 @@ fn fnv(s: &str) -> u64 {
     h
 }
 
-/// `<key>`: 16 hex digits (also in the names of the service's unit and log, stage M5e).
+/// `<key>`: 16 hex digits (also in the names of the service's unit and log).
 pub(crate) fn key(server: &str) -> String {
     format!("{:016x}", fnv(server))
 }
@@ -296,7 +296,7 @@ pub fn status_json(mut v: serde_json::Value) -> String {
     v.to_string()
 }
 
-/// Stage M5b: the line of `cosmea runner status` while the server refuses the running runner
+/// The line of `cosmea runner status` while the server refuses the running runner
 /// as too old (None: it does not). The version is the runner's, not this program's: they
 /// differ when cosmea was updated and the runner not restarted yet. Pure.
 pub fn too_old_line(v: &serde_json::Value) -> Option<String> {
@@ -311,7 +311,7 @@ pub fn too_old_line(v: &serde_json::Value) -> Option<String> {
     })
 }
 
-/// Stage M5d: the first line of `cosmea status`: this program's version and, while a runner
+/// The first line of `cosmea status`: this program's version and, while a runner
 /// runs (`v` is its status answer), whether the server accepts the runner's version. Pure.
 pub fn version_line(v: Option<&Value>) -> String {
     let ours = crate::api::VERSION;
@@ -394,7 +394,7 @@ fn print_status(v: &Value) {
     println!("following:  {} (cursor {})", c("mode"), c("cursor"));
     println!("teams:      {}", c("teams"));
     println!("would take: {}", c("wouldTake"));
-    // Stage M4j C-W1: other accounts' tasks, the plan kind and why not.
+    // Other accounts' tasks, the plan kind and why not.
     let acc = &v["accepts"];
     let w = |k: &str| clean(acc[k].as_str().unwrap_or("not read"));
     println!(
@@ -446,7 +446,7 @@ fn print_status(v: &Value) {
     if let Some(t) = v.get("totals").filter(|t| t.is_object()) {
         println!("since start: {}", totals_line(t));
     }
-    // Stage M3h: the hand-back at start and the cleanup of finished work.
+    // The hand-back at start and the cleanup of finished work.
     let list = |k: &str| -> String {
         let v: Vec<String> = v[k]
             .as_array()
@@ -487,7 +487,7 @@ fn print_status(v: &Value) {
             t["ageSecs"].as_u64().unwrap_or(0) / 3600
         );
     }
-    // Stage M4l C-R4: held results, the last review, capped landings.
+    // Held results, the last review, capped landings.
     for l in relay_lines(v) {
         println!("{l}");
     }
@@ -518,14 +518,14 @@ fn print_worker(w: &serde_json::Map<String, Value>) {
         f("task"),
         f("since")
     );
-    // Stage M3k: a `none` workspace has no branch and no shell.
+    // A `none` workspace has no branch and no shell.
     if w.get("workspace").and_then(|x| x.as_str()) == Some("none") {
         println!(
             "            workspace none: empty private directory {} (no repository, no shell)",
             f("worktree")
         );
     } else if w.get("workspace").and_then(|x| x.as_str()) == Some("bundle") {
-        // Stage M4k C-W4: another account's code task.
+        // Another account's code task.
         println!("            workspace: bundle (write-only)");
         println!(
             "            branch {}, worktree {} (removed when the run ends)",
@@ -564,7 +564,7 @@ fn print_worker(w: &serde_json::Map<String, Value>) {
     if let Some(u) = w.get("usage").filter(|u| u.is_object()) {
         println!("            used so far: {}", usage_line(u));
     }
-    // Stage M3j: checkpoints and continuation.
+    // Checkpoints and continuation.
     if let Some(n) = w.get("continuedFrom").and_then(|x| x.as_i64()) {
         println!("            continued from attempt {n}'s checkpoint");
     }
@@ -580,7 +580,7 @@ fn print_worker(w: &serde_json::Map<String, Value>) {
             }
         );
     }
-    // Stage M3m: a worker waiting for an approval.
+    // A worker waiting for an approval.
     if let Some(a) = w.get("approval").filter(|a| a.is_object()) {
         println!(
             "            waiting for approval request {} ({} risk, {}) since {} (at most {} s; the worker stays started)",
@@ -591,7 +591,7 @@ fn print_worker(w: &serde_json::Map<String, Value>) {
             a["waitSecs"].as_u64().unwrap_or(0)
         );
     }
-    // Stage M3l: a worker waiting for an answer.
+    // A worker waiting for an answer.
     if let Some(q) = w.get("question").filter(|q| q.is_object()) {
         println!(
             "            waiting for the answer to question {} since {} (at most {} s; the worker stays started)",
@@ -602,7 +602,7 @@ fn print_worker(w: &serde_json::Map<String, Value>) {
     }
 }
 
-/// Tokens by kind, cost and tasks of a `totals` object (stage M2e).
+/// Tokens by kind, cost and tasks of a `totals` object.
 fn totals_line(t: &Value) -> String {
     let n = |v: &Value| v.as_u64().unwrap_or(0);
     let k = &t["tokens"];
@@ -624,7 +624,7 @@ fn totals_line(t: &Value) -> String {
     )
 }
 
-/// A task's usage so far (stage M2e).
+/// A task's usage so far.
 fn usage_line(u: &Value) -> String {
     let n = |v: &Value| v.as_u64().unwrap_or(0);
     let k = &u["tokens"];
@@ -698,7 +698,7 @@ mod version_line_tests {
     }
 }
 
-/// Stage M4l C-R4: the bundle relay's lines of `cosmea runner status` from the status answer
+/// The bundle relay's lines of `cosmea runner status` from the status answer
 /// `v`: results held for a person, the last review's verdict and tokens (the issuer's own
 /// model; shown here, never charged to the task's budget), and every task whose landing or
 /// landing record this process gave up on. No lines while the relay has done nothing. Text
@@ -903,7 +903,7 @@ mod status_json_tests {
                 "wouldTake"
             ]
         );
-        // Stage M5b added a key only: `clientVersion`; no line for it while it is `ok`.
+        // `clientVersion` is a key only; no line for it while it is `ok`.
         assert_eq!(
             v["clientVersion"],
             json!({ "state": "ok", "version": crate::api::VERSION, "minimum": null, "since": null })
@@ -922,7 +922,7 @@ mod status_json_tests {
             "refused:    since 2026-11-25T10:00:00.000Z: this server needs cosmea 9.1.0 or newer (this is cosmea 0.0.9): update cosmea, then run the command again; no work is taken"
         );
         assert!(!old("https://evil.invalid/x").contains("evil"));
-        // Stage M3h added keys only: `handedBack`, `droppedAtStart`, `cleanup`.
+        // The hand-back and cleanup keys: `handedBack`, `droppedAtStart`, `cleanup`.
         assert_eq!(
             keys(&v["cleanup"]),
             [
@@ -934,7 +934,7 @@ mod status_json_tests {
                 "worktreesRemoved"
             ]
         );
-        // Stage M2e added keys only: `totals` here and on every worker, `usage` on a worker.
+        // The usage keys: `totals` here and on every worker, `usage` on a worker.
         assert_eq!(
             keys(&v["totals"]),
             [

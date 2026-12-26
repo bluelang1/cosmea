@@ -19,7 +19,7 @@ here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 root=$(dirname -- "$(dirname -- "$here")")
 
 # Every place that repeats the version: a file and the kind of its version line (`kind` below).
-# A stage that adds a wrapper adds its lines here. The Gemini CLI extension has both version lines
+# A change that adds a wrapper adds its lines here. The Gemini CLI extension has both version lines
 # in one file.
 each_place() {
     "$1" plugins/claude/.claude-plugin/plugin.json manifest

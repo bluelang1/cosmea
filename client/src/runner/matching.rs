@@ -5,7 +5,7 @@
 //! 1. the task is `open`;
 //! 2. it waits on no dependency;
 //! 3. **[`OWN_TASKS_ONLY`]**: it was issued by this runner's own account, unless the runner
-//!    accepts other accounts' tasks (stage M4j C-W1, [`Foreign`] from `[accept]`, the plan
+//!    accepts other accounts' tasks ([`Foreign`] from `[accept]`, the plan
 //!    kind and the platform). The default accepts none. A task with no issuer is never
 //!    another account's to take. Another account's task is then checked by
 //!    [`decide_foreign`] after the type and product: its scope is `any`; `secrets` never;
@@ -15,12 +15,12 @@
 //! 4. its type is one this runner takes;
 //! 5. its product (when it names one) is offered here and not at a usage limit; a task without
 //!    a product takes any offered product;
-//! 6. its workspace (stage M3i): `local` (or none given): its repository is on this computer (a
+//! 6. its workspace: `local` (or none given): its repository is on this computer (a
 //!    task that names no repository is not taken). `git`: its repository is **exactly** the URL
 //!    of a `[[remote]]` entry of the settings after the runner's own check of the value
 //!    ([`super::remote::check_git_remote`]), its base ref (if any) is well formed, and git here
-//!    is new enough; a local checkout of the same repository is never used for it. `none`
-//!    (stage M3k): taken unless the settings turn it off (`none_workspace = false`); it names
+//!    is new enough; a local checkout of the same repository is never used for it. `none`:
+//!    taken unless the settings turn it off (`none_workspace = false`); it names
 //!    no repository (one that does is refused) and is worked in an empty private directory
 //!    with no shell. Anything else: not taken.
 
@@ -34,8 +34,8 @@ use super::settings::Repo;
 /// The safety rule's name, as it appears in reasons.
 pub const OWN_TASKS_ONLY: &str = "own-tasks-only";
 
-/// Stage M4j C-W1: whether the runner can execute a `bundle` (write-only) job. Flipped to
-/// true by step C-W4 (`job.rs` runs the job: `prepare_bundle`, `finish_bundle`). While false,
+/// Whether the runner can execute a `bundle` (write-only) job
+/// (`job.rs` runs the job: `prepare_bundle`, `finish_bundle`). While false,
 /// another account's `code` task is skipped ("write-only jobs are not built yet") and presence
 /// declares neither `writeOnly` nor the class `code`.
 pub const BUNDLE_JOBS_BUILT: bool = true;
@@ -54,23 +54,23 @@ pub struct TaskView {
     pub repository: Option<String>,
     /// The issuing account's uid.
     pub issuer: Option<String>,
-    /// Stage M3i: `local`, `git`, `none` or anything the board sent (None: absent, `local`).
+    /// `local`, `git`, `none` or anything the board sent (None: absent, `local`).
     pub workspace: Option<String>,
     pub base_ref: Option<String>,
-    /// Stage M4a: `own` or `any` (None: absent, `own`).
+    /// `own` or `any` (None: absent, `own`).
     pub scope: Option<String>,
-    /// Stage M4a: `read`, `code` or `secrets` (None: absent, `code`).
+    /// `read`, `code` or `secrets` (None: absent, `code`).
     pub capability: Option<String>,
-    /// Stage M4j S-W1: a `bundle` task's base is stored (false when absent).
+    /// A `bundle` task's base is stored (false when absent).
     pub base_ready: bool,
-    /// Stage M4j S-W2: another account's task is of the same company (None: not said).
+    /// Another account's task is of the same company (None: not said).
     pub same_company: Option<bool>,
-    /// Stage M4l C-R3 part A: the task's `needsReview` (None: not said). Another account's
+    /// The task's `needsReview` (None: not said). Another account's
     /// bundle task without review is refused at the claim (`review_required`).
     pub needs_review: Option<bool>,
 }
 
-/// Stage M4l C-R3 part A: why another account's bundle task without review is skipped (the
+/// Why another account's bundle task without review is skipped (the
 /// server refuses its claim with `review_required`).
 pub const NO_REVIEW_SKIP: &str =
     "a bundle task without review (the server refuses other accounts' claims until its issuer sets review)";
@@ -114,11 +114,11 @@ pub struct Serves {
     /// Products at a usage limit now.
     pub limited: BTreeSet<String>,
     pub repositories: Vec<Repo>,
-    /// Stage M3i: the remotes `git` tasks may name, and whether git here serves them at all
+    /// The remotes `git` tasks may name, and whether git here serves them at all
     /// (new enough: [`super::remote::MIN_GIT`]).
     pub remotes: Vec<super::remote::RemoteEntry>,
     pub git_ok: bool,
-    /// Stage M3k: tasks whose workspace is `none` are taken (`none_workspace`).
+    /// Tasks whose workspace is `none` are taken (`none_workspace`).
     pub none_ok: bool,
 }
 
@@ -135,7 +135,7 @@ pub enum Skip {
     NoProductAvailable,
     NoRepositoryNamed,
     RepositoryNotHere(String),
-    /// Stage M3i: a `git` task whose repository fails the runner's own check.
+    /// A `git` task whose repository fails the runner's own check.
     RemoteRefused(String),
     /// A `git` task whose remote is not in the settings' allowlist (exact URL).
     RemoteNotAllowed(String),
@@ -144,15 +144,15 @@ pub enum Skip {
     BadBaseRef(String),
     /// git on this computer is older than [`super::remote::MIN_GIT`].
     GitTooOld,
-    /// A workspace kind this runner does not know, or `none` turned off (stage M3k).
+    /// A workspace kind this runner does not know, or `none` turned off.
     WorkspaceNotServed(String),
-    /// Stage M3k: a `none` task that names a repository (the board refuses that; checked
+    /// A `none` task that names a repository (the board refuses that; checked
     /// again here).
     NoneWithRepository,
-    /// Stage M4j C-W1: another account's task, and this runner takes none now for a reason
+    /// Another account's task, and this runner takes none now for a reason
     /// other than its settings (plan kind, platform, server): the reason.
     ForeignRefused(String),
-    /// Stage M4j C-W1: another account's task that this runner's rules do not take: why.
+    /// Another account's task that this runner's rules do not take: why.
     Foreign(String),
 }
 
@@ -220,16 +220,16 @@ pub struct Take {
     pub product: String,
     pub repository: String,
     pub path: PathBuf,
-    /// The repository's permission entry from the settings (stage M2c).
+    /// The repository's permission entry from the settings.
     pub policy: super::profile::Policy,
-    /// Stage M3i: a `git` workspace (the allowlist entry and the checked base ref); None: a
+    /// A `git` workspace (the allowlist entry and the checked base ref); None: a
     /// worktree of the local checkout at `path`. With a remote, `path` is empty until the run
     /// sets it to the mirror.
     pub remote: Option<GitTake>,
-    /// Stage M3k: the task's workspace kind (`none`: no repository, `path` and `repository`
+    /// The task's workspace kind (`none`: no repository, `path` and `repository`
     /// are empty, `policy` is the empty one: no shell).
     pub workspace: Workspace,
-    /// Stage M4j C-W1: another account issued it (never a `[[remote]]`, never an approval).
+    /// Another account issued it (never a `[[remote]]`, never an approval).
     pub foreign: bool,
 }
 
@@ -238,12 +238,12 @@ pub struct Take {
 pub enum Workspace {
     /// A worktree of a repository checkout on this computer (`local` or absent).
     Local,
-    /// A worktree of the runner's mirror of an allowlisted remote (stage M3i).
+    /// A worktree of the runner's mirror of an allowlisted remote.
     Git,
-    /// Stage M3k: an empty private directory; no repository, no shell, the result is text.
+    /// An empty private directory; no repository, no shell, the result is text.
     None,
-    /// Stage M4j C-W1: another account's code task in write-only mode: its base comes as a
-    /// bundle from the board, the result goes back as one. Run by step C-W4; never taken
+    /// Another account's code task in write-only mode: its base comes as a
+    /// bundle from the board, the result goes back as one. Never taken
     /// while [`BUNDLE_JOBS_BUILT`] is false.
     Bundle,
 }
@@ -335,7 +335,7 @@ pub fn decide(task: &TaskView, s: &Serves) -> Decision {
     decide_with(task, s, &Foreign::default(), BUNDLE_JOBS_BUILT)
 }
 
-/// Whether `task` is one this runner would take with `foreign` accepted (stage M4j C-W1);
+/// Whether `task` is one this runner would take with `foreign` accepted;
 /// `bundle_jobs_built` is [`BUNDLE_JOBS_BUILT`] (a parameter so tests try both values).
 pub fn decide_with(
     task: &TaskView,
@@ -409,7 +409,7 @@ pub fn decide_with(
     })
 }
 
-/// Stage M4j C-W1: what this runner takes from other accounts now. The default takes nothing.
+/// What this runner takes from other accounts now. The default takes nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Foreign {
     /// Another account's `read` task with workspace `none`.
@@ -434,7 +434,7 @@ impl Foreign {
     }
 }
 
-/// Stage M4j C-W1: what is taken from other accounts, from `[accept]`, the plan kind (None:
+/// What is taken from other accounts, from `[accept]`, the plan kind (None:
 /// not read), whether the server knows the company fields
 /// ([`super::presence::SERVER_HAS_COMPANY_FIELDS`]), [`BUNDLE_JOBS_BUILT`] and the platform.
 /// Pure.
@@ -475,7 +475,7 @@ pub fn foreign_policy(
     if a.code && !bundle_jobs_built {
         notes.push("class code: write-only jobs are not built yet".to_string());
     } else if a.code && a.container {
-        // Stage M4k C-W4 review item 3: neither taken nor declared (a claim would only be
+        // Neither taken nor declared (a claim would only be
         // released again).
         notes.push(CONTAINER_NO_CODE.to_string());
     }
@@ -506,11 +506,11 @@ pub fn foreign_policy(
 /// `same_company = true` takes no other account's task.
 pub const SAME_COMPANY_PERSONAL: &str = "consumer plan: same_company = true has no effect: this setting is not available with a personal subscription, so other accounts' tasks are refused (a sign-in kind that cannot be read counts as a personal subscription)";
 
-/// Stage M4k C-W4 review item 3: why a container runner takes no other account's code task.
+/// Why a container runner takes no other account's code task.
 pub const CONTAINER_NO_CODE: &str =
     "class code: write-only jobs do not run in a container ([isolation] mode = \"container\")";
 
-/// Stage M4j C-W1: another account's task, after its type and product matched: its scope,
+/// Another account's task, after its type and product matched: its scope,
 /// class, workspace and (company-only) the board's `sameCompany` mark. The result is never
 /// pushed to a `[[remote]]` (`remote` is None) and the issuer is marked as another account.
 pub fn decide_foreign(
@@ -570,7 +570,7 @@ pub fn decide_foreign(
     }
 }
 
-/// Stage M3k: a `none` task: no repository, no path, the empty permission entry (no commands,
+/// A `none` task: no repository, no path, the empty permission entry (no commands,
 /// no network, nothing more readable): the profile has no shell.
 fn decide_none(task: &TaskView, product: String) -> Decision {
     if task.repository.is_some() || task.base_ref.is_some() {
@@ -684,8 +684,8 @@ mod tests {
                 test_path: None,
             }],
             git_ok: true,
-            // Stage M3k: off here, so the M3i table's `none` stays refused; the M3k test
-            // turns it on.
+            // Off here, so `none` stays refused in the workspace table; the test of
+            // `none` tasks turns it on.
             none_ok: false,
         }
     }
@@ -896,7 +896,7 @@ mod tests {
         }
     }
 
-    /// Stage M4l C-R3 part A: another account's bundle task whose view says it has no review
+    /// Another account's bundle task whose view says it has no review
     /// is skipped with a fixed reason (the server would refuse the claim with
     /// `review_required`); with review, or not said, it is taken.
     #[test]
@@ -1043,7 +1043,7 @@ mod tests {
         assert!(TaskView::from_json("x", &serde_json::json!({})).is_none());
     }
 
-    // ── Stage M4j C-W1: other accounts' tasks ──────────────
+    // ── Other accounts' tasks ──────────────
 
     use super::super::plan::PlanKind;
     use super::super::settings::Accept;
@@ -1119,7 +1119,7 @@ mod tests {
         );
     }
 
-    /// Stage M4k C-W4 review item 3: a container runner neither takes nor declares other
+    /// A container runner neither takes nor declares other
     /// accounts' code tasks (it would claim and release them in a loop); `read` stays.
     #[test]
     fn a_container_runner_takes_and_declares_no_foreign_code_task() {

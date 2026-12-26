@@ -1,4 +1,4 @@
-//! `cosmea mcp` (stage M5a), the stdio bridge to the board server's `/mcp`. Most tests run it
+//! `cosmea mcp`, the stdio bridge to the board server's `/mcp`. Most tests run it
 //! in-process against a tiny HTTP server on loopback that counts and records its requests; the
 //! ones that need the board's own rules run a real Barycenter with PostgreSQL (gated like
 //! `tests/login.rs`).
@@ -1539,7 +1539,7 @@ async fn program_in(env: &[(String, String)], args: &[&str], input: &str) -> (bo
     (done.status.success(), shown.concat())
 }
 
-/// Stage M5c: the environment the runner really gives a worker, on a computer that is signed in
+/// The environment the runner really gives a worker, on a computer that is signed in
 /// where the worker's HOME and XDG_CONFIG_HOME point.
 #[cfg(unix)]
 #[tokio::test]

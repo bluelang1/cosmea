@@ -1,4 +1,4 @@
-//! `cosmea mcp` (stage M5a): the board over stdio. A bridge from newline-delimited JSON-RPC on
+//! `cosmea mcp`: the board over stdio. A bridge from newline-delimited JSON-RPC on
 //! stdin/stdout to the board server's `POST /mcp`, for an agent product's plugin.
 //!
 //! - **What is sent is what was checked:** every decision is made on the parsed message, and the

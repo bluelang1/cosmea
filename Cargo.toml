@@ -1,5 +1,5 @@
 # Cosmea workspace: the board store library (imported from BBARIT Terminal), the Barycenter
-# board server (from stage M1b) and the `cosmea` client (from stage M1c part 3). One Cargo.lock.
+# board server and the `cosmea` client. One Cargo.lock.
 [workspace]
 resolver = "2"
 members = ["store", "server", "client"]

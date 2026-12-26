@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-# Cosmea worker image (stage M4h step 3, stage M4h3 design notes, not in this repository):
+# Cosmea worker image:
 # Claude Code pinned to an exact version, a static Linux `cosmea` (musl) for `worker-mcp` /
 # `worker-hook`, and socat for the per-worker gate (one image for both: the gate runs it
 # `--entrypoint socat`).
@@ -62,7 +62,7 @@ FROM claude-${TARGETARCH} AS claude
 
 # --- 3. The worker image.
 FROM debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747
-# socat: the gate. ca-certificates: TLS to the model API (through the proxy, M4i). bash is in
+# socat: the gate. ca-certificates: TLS to the model API (through the proxy). bash is in
 # the base (Claude Code's shell tool needs bash or zsh). Exact versions: a moved package fails
 # the build instead of changing the image silently.
 RUN apt-get update \

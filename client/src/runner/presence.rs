@@ -422,7 +422,7 @@ mod tests {
             for built in [false, true] {
                 let f = foreign_policy(&s.accept, plan, false, built, false);
                 assert_eq!(f, Foreign::default());
-                // Review item 7: the same with the company fields on the server (the value
+                // The same with the company fields on the server (the value
                 // now in use).
                 assert_eq!(
                     foreign_policy(&s.accept, plan, true, built, false),
