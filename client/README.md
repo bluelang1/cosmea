@@ -22,7 +22,7 @@ The Cosmea client, one program for macOS and Linux:
 | `cosmea logout [--server URL] [--local]` | Removes this computer on the server (`DELETE /v1/me/runners/{uid}`; its token stops working at once), then deletes the local entry and, when it is there, the token in the secure store. When the server no longer accepts the token, only these local parts go. `--local` deletes only them and leaves the computer listed on the server. If the secure store does not delete the token, the command says so and fails |
 | `cosmea runner run [--server URL] [--config FILE] [-v]` | Watches the board for this computer and logs `would take <team>#<n>: <reason>` for every task it would take. With `workers = true` in the settings it also claims the first such task and has one Claude Code worker do it in a git worktree, then submits it for review; without it, it starts nothing. Foreground; stops on Ctrl-C, SIGTERM or `cosmea runner stop` (a running worker is stopped and its task released). `-v` also logs why other tasks are not taken. macOS and Linux only |
 | `cosmea runner status [--server URL]` | What the running runner does: stream or polling, cursor, teams, tasks it would take, last presence report, and the worker (state, task, since when, branch, worktree) |
-| `cosmea runner status --task TEAM#N [--server URL] [--config FILE] [--json]` | Where a task's work is on this computer, for reviewing it: the repository the task names, that repository's `path` from the settings' `[[repositories]]`, and the branch and commit of the task's result when it has them. Reads the settings file and the task (`GET /v1/teams/{team}/tasks/{n}`); needs no running runner, sends nothing else and prints nothing else of the settings or the sign-in. Says so when the task names no repository or the settings do not name it. `--json`: one object with `task`, `repository`, `path`, `available` (the path holds `.git` now), `branch` and `commit` (null when unknown) |
+| `cosmea runner status --task TEAM#N [--server URL] [--config FILE] [--json]` | Where a task's work is on this computer, for reviewing it: the repository the task names, that repository's `path` from the settings' `[[repositories]]`, and the branch and commit of the task's result when it has them. A branch or commit that is not a plain name is not returned: the text says `not shown`. Reads the settings file and the task (`GET /v1/teams/{team}/tasks/{n}`); needs no running runner, sends nothing else and prints nothing else of the settings or the sign-in. Says so when the task names no repository or the settings do not name it. `--json`: one object with `task`, `repository`, `path`, `available` (the path holds `.git` now), `branch` and `commit` (null when unknown), and `withheld` (`["branch"]`, `["commit"]` or both) only when one was not returned |
 | `cosmea runner stop [--server URL]` | Asks the running runner to stop (clean shutdown) |
 | `cosmea status [--server URL] [--config FILE] [--json]` | This program's version, then what `cosmea runner status` prints. macOS and Linux only |
 | `cosmea doctor [--server URL] [--config FILE] [--json]` | Looks at this computer's setup and says what to fix; changes nothing. macOS and Linux only; see "Checking the setup" below |
@@ -183,7 +183,17 @@ right, as on any other computer's task).
 - **Tools offered (19):** `whoami`, `board_post`, `board_read`, `task_add`, `task_list`,
   `task_show`, `task_approve`, `task_reject`, `task_supervise`, `task_force_release`,
   `question_list`, `question_answer`, `approval_list`, `approval_decide`, `task_edit`,
-  `task_cancel`, `task_reopen`, `task_retry`, `changes_since`.
+  `task_cancel`, `task_reopen`, `task_retry`, `changes_since` (19 of the server), and
+  `task_checkout` (20 in all).
+- **`task_checkout`, answered by the bridge itself and never sent:** with `team` and `seq`, as
+  `task_show` takes them, it gives what `cosmea runner status --task <team>#<n> --json` prints: the
+  task's repository, its folder on this computer (from the runner settings), whether that folder
+  is a git checkout now, and the result's branch and commit when known. A branch or commit that
+  is not a plain name is not returned. It reads the task with
+  one GET and the runner settings file, needs no running runner, and returns nothing else of the
+  settings (no other repository, no policy) and nothing of the sign-in. Its errors are the
+  command's texts; settings that cannot be read are not quoted. It is listed after the server's
+  tools, once; a server tool of the same name would be dropped.
 - **Tools refused (10), before anything is sent:** `task_claim`, `task_claim_next`,
   `task_submit`, `task_done`, `task_fail`, `task_release`, `task_block`, `task_unblock`,
   `attempt_report`, `lease_tick`. The bridge and `cosmea runner run` are the same computer to the

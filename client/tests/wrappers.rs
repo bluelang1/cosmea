@@ -14,8 +14,9 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-// The skill may name the tools the bridge offers (ALLOW) and never one it refuses (REFUSE).
-use cosmea::mcp::{ALLOW, REFUSE};
+// The skill may name the tools the bridge offers (ALLOW, and LOCAL: answered by the bridge
+// itself) and never one it refuses (REFUSE).
+use cosmea::mcp::{ALLOW, LOCAL, REFUSE};
 use serde_json::{json, Value};
 
 /// Words with `_` in the skill that are not tools: a decider value and four refusal codes.
@@ -287,6 +288,9 @@ fn tool_problems(file: &str, text: &str) -> Vec<String> {
                 "is a holder-side tool: the bridge refuses it"
             } else if !like_a_tool(word) || NOT_TOOLS.contains(&word) {
                 continue;
+            } else if LOCAL.contains(&word) {
+                // Answered by the bridge itself: not a tool of the server.
+                continue;
             } else if !ALLOW.contains(&word) {
                 "is neither a lead-side tool nor in NOT_TOOLS"
             } else if !server.contains(word) {
@@ -466,6 +470,12 @@ fn the_skill_names_only_lead_side_tools_that_exist() {
 
     let named = |w: &str| files.iter().any(|(_, text)| words(text).any(|x| x == w));
     assert!(ALLOW.iter().any(|t| named(t)), "the skill names no tool");
+    for t in LOCAL {
+        assert!(
+            named(t),
+            "the skill does not name `{t}`, which the bridge answers itself"
+        );
+    }
     for word in NOT_TOOLS {
         assert!(
             named(word),
@@ -489,6 +499,14 @@ fn every_server_tool_is_on_exactly_one_side() {
     }
     for name in ALLOW.iter().chain(REFUSE) {
         assert!(server.contains(name), "the server has no tool `{name}`");
+    }
+    // A local tool is no server tool and on neither side: the bridge answers it itself, so a
+    // server tool of the same name could never be reached through it.
+    for name in LOCAL {
+        assert!(
+            !server.contains(name) && !ALLOW.contains(name) && !REFUSE.contains(name),
+            "`{name}` is answered by the bridge (LOCAL in client/src/mcp.rs): rename one of them"
+        );
     }
 }
 

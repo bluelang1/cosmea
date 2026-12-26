@@ -56,6 +56,7 @@ updating are the person's steps.
 | Posting and finding tasks | `task_add`, `task_list`, `task_show` |
 | Changing tasks | `task_edit`, `task_cancel`, `task_retry`, `task_reopen`, `task_force_release` |
 | Judging results | `task_supervise`, `task_approve`, `task_reject` |
+| Where a task's repository is on this computer, and its result's branch and commit (answered on this computer) | `task_checkout` |
 | Workers' questions | `question_list`, `question_answer` |
 | Workers' approval requests | `approval_list`, `approval_decide` |
 | What changed | `changes_since` |

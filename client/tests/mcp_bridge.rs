@@ -473,9 +473,263 @@ async fn tools_list_offers_only_the_allowed_tools() {
     let (a, _) = send(d.options(), &[request(1, "tools/list", json!({}))]).await;
     assert_eq!(
         a[0]["result"],
-        json!({ "tools": [{ "name": "whoami" }, { "name": "board_read", "description": "d" }],
+        json!({ "tools": [{ "name": "whoami" }, { "name": "board_read", "description": "d" },
+                          mcp::checkout_tool()],
                 "ttlMs": 5, "nextCursor": "c" })
     );
+}
+
+// ── task_checkout: answered here ───────────────────────────────────────────
+
+const OTHER_PATH: &str = "/srv/OTHERREPOPATH";
+
+/// Runner settings in `d` with two repositories: `example-repo` (a git checkout in `d`) and one
+/// no answer may show. Returns the first one's folder.
+fn runner_settings(d: &Dir) -> PathBuf {
+    let repo = d.0.join("work").join("example-repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    let text = format!(
+        "teams = [\"{TEAM}\"]\nproducts = [\"claude\"]\ntypes = [\"implement\"]\n\n\
+         [[repositories]]\nname = \"OTHERREPONAME\"\npath = \"{OTHER_PATH}\"\n\n\
+         [[repositories]]\nname = \"example-repo\"\npath = \"{}\"\n",
+        repo.display()
+    );
+    std::fs::write(d.0.join("runner.toml"), text).unwrap();
+    repo
+}
+
+/// A server whose task GET answers `task` (or `status` with an error), and `good` otherwise.
+fn task_board(status: u16, task: Value) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+    move |m: &Value| match (m.is_null(), status) {
+        (true, 200) => reply(200, json!({ "task": task }).to_string()),
+        (true, s) => reply(
+            s,
+            json!({ "error": "not found", "message": "no task" }).to_string(),
+        ),
+        (false, _) => good(m),
+    }
+}
+
+#[test]
+fn task_checkout_names_a_task_as_the_server_tools_do() {
+    let server = barycenter::mcp::tools()
+        .into_iter()
+        .find(|t| t.name == "task_show")
+        .unwrap()
+        .schema();
+    let local = &mcp::checkout_tool()["inputSchema"];
+    for k in ["team", "seq"] {
+        assert_eq!(local["properties"][k], server["properties"][k], "{k}");
+    }
+    assert_eq!(local["required"], json!(["team", "seq"]));
+    assert_eq!(local["additionalProperties"], false);
+    let d = mcp::CHECKOUT_DESCRIPTION;
+    for said in [
+        "reads this computer's runner settings",
+        "returns one folder path from them and nothing else",
+        "nothing is sent anywhere beyond reading the task from the board",
+    ] {
+        assert!(d.contains(said), "{d}");
+    }
+}
+
+#[tokio::test]
+async fn task_checkout_is_listed_once_in_both_eras_and_wins_over_a_server_tool() {
+    let f = fake(|m: &Value| {
+        let tools = json!([{ "name": "task_checkout", "description": "SERVERS-OWN" }, { "name": "whoami" }]);
+        reply(
+            200,
+            json!({ "jsonrpc": "2.0", "id": m["id"], "result": { "tools": tools } }).to_string(),
+        )
+    })
+    .await;
+    let d = Dir::signed_in(&f.origin, MARKER);
+    let list = request(1, "tools/list", json!({}));
+    let paged = request(9, "tools/list", json!({ "cursor": "c" }));
+    let (a, _) = send(d.options(), &[list.clone(), modern(list), paged]).await;
+    assert_eq!(a.len(), 3);
+    for x in &a {
+        // A later page (id 9: it has a cursor) does not list it again.
+        let want = match x["id"].as_i64() {
+            Some(9) => json!([{ "name": "whoami" }]),
+            _ => json!([{ "name": "whoami" }, mcp::checkout_tool()]),
+        };
+        assert_eq!(x["result"]["tools"], want, "{x}");
+    }
+
+    // Without the server's list, as before: none.
+    let d = Dir::new();
+    let (a, _) = send(d.options(), &[request(1, "tools/list", json!({}))]).await;
+    assert_eq!(a[0]["result"], json!({ "tools": [] }));
+}
+
+#[tokio::test]
+async fn task_checkout_gives_the_folder_branch_and_commit_and_nothing_else() {
+    let f = fake(task_board(
+        200,
+        json!({ "seq": 3, "repository": "example-repo", "workspace": "local",
+                "result": { "branch": "agent/x\u{1b}[2J", "commit": "0123abcd", "summary": "s" } }),
+    ))
+    .await;
+    let d = Dir::signed_in(&f.origin, MARKER);
+    let repo = runner_settings(&d);
+    let m = call(1, "task_checkout", json!({ "team": TEAM, "seq": 3 }));
+    let (lines, err) = run(
+        d.options(),
+        format!("{m}\n{}\n", modern(m.clone())).as_bytes(),
+    )
+    .await;
+    assert_eq!(err, "");
+    // A branch with a control character is not plain: withheld, nothing of it shown.
+    let want = json!({ "task": format!("{TEAM}#3"), "repository": "example-repo",
+        "path": repo.to_string_lossy(), "available": true,
+        "branch": null, "commit": "0123abcd", "withheld": ["branch"] });
+    for l in &lines {
+        let a: Value = serde_json::from_str(l).unwrap();
+        assert_ne!(a["result"]["isError"], true, "{a}");
+        assert_eq!(a["result"]["structuredContent"], want);
+        let text: Value =
+            serde_json::from_str(a["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(text, want);
+        for never in [
+            "OTHERREPO",
+            "implement",
+            "claude",
+            "teams",
+            "MARKERTOKEN",
+            "\\u001b",
+            "[2J",
+        ] {
+            assert!(!l.contains(never), "{never}: {l}");
+        }
+    }
+    // One GET of the task per call, with the sign-in; nothing else was sent.
+    let seen = f.seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    for s in seen.iter() {
+        assert!(
+            s.head
+                .starts_with(&format!("get /v1/teams/{TEAM}/tasks/3 ")),
+            "{}",
+            s.head
+        );
+        assert_eq!(
+            s.header("authorization"),
+            Some(format!("bearer {}", MARKER.to_lowercase()).as_str())
+        );
+        assert!(!s.raw.contains("OTHERREPO") && !s.raw.contains("example-repo"));
+    }
+}
+
+#[tokio::test]
+async fn task_checkout_withholds_a_branch_git_would_read_as_an_option() {
+    let call3 = call(1, "task_checkout", json!({ "team": TEAM, "seq": 3 }));
+    let answer = |branch: &str| {
+        json!({ "seq": 3, "repository": "example-repo",
+                "result": { "branch": branch, "commit": "0123abcd" } })
+    };
+    // A plain branch: given, and no `withheld` key.
+    let f = fake(task_board(200, answer("agent/core-3-0a1b2c3d"))).await;
+    let d = Dir::signed_in(&f.origin, MARKER);
+    runner_settings(&d);
+    let (a, _) = send(d.options(), std::slice::from_ref(&call3)).await;
+    let got = &a[0]["result"]["structuredContent"];
+    assert_eq!(got["branch"], "agent/core-3-0a1b2c3d", "{got}");
+    assert!(got.get("withheld").is_none(), "{got}");
+
+    // One git would read as an option: null, said in `withheld`, and never shown.
+    let f = fake(task_board(200, answer("--output=/tmp/x"))).await;
+    let d = Dir::signed_in(&f.origin, MARKER);
+    runner_settings(&d);
+    let (a, err) = send(d.options(), std::slice::from_ref(&call3)).await;
+    assert_eq!(err, "");
+    let r = &a[0]["result"];
+    assert_ne!(r["isError"], true, "{r}");
+    let got = &r["structuredContent"];
+    assert_eq!(got["branch"], Value::Null, "{got}");
+    assert_eq!(got["commit"], "0123abcd", "{got}");
+    assert_eq!(got["withheld"], json!(["branch"]), "{got}");
+    assert!(!a[0].to_string().contains("--output"), "{}", a[0]);
+}
+
+#[tokio::test]
+async fn task_checkout_errors_are_the_commands_texts() {
+    let call3 = call(1, "task_checkout", json!({ "team": TEAM, "seq": 3 }));
+    let cases = [
+        (
+            200,
+            json!({ "workspace": "none" }),
+            "names no repository (workspace none)",
+        ),
+        (
+            200,
+            json!({ "title": "t" }),
+            "names no repository: no local checkout belongs to it",
+        ),
+        (
+            200,
+            json!({ "repository": "elsewhere" }),
+            "names the repository \"elsewhere\", which is not in this computer's runner settings",
+        ),
+        (404, json!({}), "is not on http://127.0.0.1:"),
+    ];
+    for (status, task, said) in cases {
+        let f = fake(task_board(status, task)).await;
+        let d = Dir::signed_in(&f.origin, MARKER);
+        runner_settings(&d);
+        let (a, err) = send(d.options(), std::slice::from_ref(&call3)).await;
+        let text = refusal(&a[0]);
+        assert!(text.contains(said), "{said}: {text}");
+        assert!(
+            !text.contains("OTHERREPO") && !text.contains("example-repo/"),
+            "{text}"
+        );
+        assert_eq!((err.as_str(), f.count()), ("", 1));
+    }
+
+    // Arguments that are not one task, and no settings file: nothing is sent.
+    let f = fake(task_board(200, json!({ "repository": "example-repo" }))).await;
+    let d = Dir::signed_in(&f.origin, MARKER);
+    let (a, _) = send(d.options(), std::slice::from_ref(&call3)).await;
+    let text = refusal(&a[0]);
+    assert!(text.starts_with("no runner settings at "), "{text}");
+    runner_settings(&d);
+    let bad = [
+        call(2, "task_checkout", json!({ "team": TEAM })),
+        call(3, "task_checkout", json!({ "team": "a/b", "seq": 1 })),
+        call(
+            4,
+            "task_checkout",
+            json!({ "team": TEAM, "seq": 1, "path": "/" }),
+        ),
+        request(5, "tools/call", json!({ "name": "task_checkout" })),
+    ];
+    let (a, _) = send(d.options(), &bad).await;
+    for x in &a {
+        assert_eq!(refusal(x), mcp::CHECKOUT_ARGUMENTS);
+    }
+    assert_eq!(f.count(), 0);
+
+    // Settings that cannot be read are not quoted.
+    std::fs::write(
+        d.0.join("runner.toml"),
+        "teams = [\"x\"]\nSETTINGSLINE = = 1\n",
+    )
+    .unwrap();
+    let (a, _) = send(d.options(), std::slice::from_ref(&call3)).await;
+    let text = refusal(&a[0]);
+    assert!(
+        text.contains("cannot be used") && !text.contains("SETTINGSLINE"),
+        "{text}"
+    );
+
+    // Inside a worker, as every tool: refused without reading anything.
+    runner_settings(&d);
+    let mut opts = d.options();
+    opts.in_worker = true;
+    let (a, _) = send(opts, &[call3]).await;
+    assert_eq!(refusal(&a[0]), mcp::NOT_SIGNED_IN);
+    assert_eq!(f.count(), 0);
 }
 
 // ── One origin, one token ──────────────────────────────────────────────────
@@ -1060,7 +1314,12 @@ async fn a_plugin_of_another_version_gets_no_tool_call_through() {
     ];
     let (a, _) = send(options("latest"), &start).await;
     assert_eq!(a[0]["result"]["serverInfo"]["name"], "fake");
-    assert_eq!(a[1]["result"]["tools"].as_array().unwrap().len(), 2);
+    // The server's two offered tools and the local one.
+    assert_eq!(a[1]["result"]["tools"].as_array().unwrap().len(), 3);
+    // The local tool is refused as every other.
+    let local = [call(1, "task_checkout", json!({ "team": TEAM, "seq": 1 }))];
+    let (a, _) = send(options("latest"), &local).await;
+    assert!(refusal(&a[0]).contains("latest"), "{a:?}");
     let (a, _) = send(options(&format!("{major}.{minor}.999")), &m[..1]).await;
     assert!(a[0]["result"]["isError"].is_null(), "{a:?}");
     assert_eq!(f.count(), 3);
@@ -1632,7 +1891,12 @@ async fn board_text_passes_through_byte_for_byte() {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ALLOW.iter().copied().collect());
+        let offered: BTreeSet<&str> = ALLOW.iter().chain(mcp::LOCAL).copied().collect();
+        assert_eq!(names, offered);
+        assert_eq!(
+            a["result"]["tools"].as_array().unwrap().len(),
+            offered.len()
+        );
     }
     c.end().await;
 }

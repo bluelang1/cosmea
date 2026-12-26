@@ -25,7 +25,8 @@ program. Everything under `cosmea/` keeps these rules:
   Claude Code runs what follows as a command when it loads the skill.
 - (e) It never asks for, reads, prints or passes a secret, and says to keep secrets off the board.
 - (f) No instruction to change the permissions or settings of the agent product.
-- (g) It names only the lead-side tools, never a holder-side tool, the holder's lease number, or the
+- (g) It names only the lead-side tools (those the bridge offers, `task_checkout` included: the
+  bridge answers that one itself), never a holder-side tool, the holder's lease number, or the
   options of the setup command.
 
 Two more, so that the check below can work: plain ASCII only (no hidden characters), and a line
