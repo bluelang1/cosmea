@@ -34,6 +34,14 @@ commands, settings, the API and the database schema may change between versions.
 - **Runner tokens cannot manage credentials.** When browser sign-in is configured, a runner's
   token can no longer add runners, rotate or revoke other runners, or use admin routes; it gets
   403 `person_required` before anything is read or written.
+- **More git files in the tamper check.** Before it commits a worker's files, the runner also
+  checks that the worktree still points at the same repository and branch, and that the
+  repository's `info/attributes` file is as it was; a change is refused like a changed git
+  configuration. In a repository that stores its references in the reftable format, a branch
+  switch is not noticed by this check.
+- **Scanner runs that did not finish properly hold the result.** Returned work now waits for a
+  person when OSV-Scanner writes no report, when gitleaks or OSV-Scanner signals findings its
+  report does not show, when GuardDog reports errors, or when a changed file cannot be read.
 
 ### Fixed
 

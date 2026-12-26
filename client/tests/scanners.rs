@@ -357,6 +357,119 @@ fn a_crash_no_report_or_too_much_output_holds() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// OSV-Scanner ending as if it had finished, but with no report file, holds.
+#[test]
+fn osv_ending_without_a_report_holds() {
+    let base = scratch("osv-no-report");
+    let t = tree(&base);
+    let bin = base.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for body in ["exit 0", "exit 1"] {
+        let osv = standin(&bin, "osv-scanner", body);
+        let s = settings(
+            &base,
+            ScannerSettings {
+                osv_scanner: Some(osv),
+                osv_db: Some(base.join("osv-db")),
+                ..Default::default()
+            },
+        );
+        let r = run_scans(&s, &t, &changed(&["Cargo.lock"]), soon());
+        assert!(
+            reasons(&r).contains(&(Tool::OsvScanner, scanners::FAILED, true)),
+            "{body}: {r:?}"
+        );
+        assert!(r.held(), "{body}");
+        assert!(!r.ran.contains(&Tool::OsvScanner), "{body}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// gitleaks and OSV-Scanner exit 1 when they found something: a report with no finding then
+/// holds; the same report with exit 0 is clean.
+#[test]
+fn an_exit_that_says_findings_with_none_in_the_report_holds() {
+    let base = scratch("exit-one");
+    let t = tree(&base);
+    let bin = base.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let run = |gitleaks: &str, osv: &str| {
+        let s = settings(
+            &base,
+            ScannerSettings {
+                gitleaks: Some(standin(&bin, "gitleaks", gitleaks)),
+                osv_scanner: Some(standin(&bin, "osv-scanner", osv)),
+                osv_db: Some(base.join("osv-db")),
+                ..Default::default()
+            },
+        );
+        run_scans(&s, &t, &changed(&["Cargo.lock"]), soon())
+    };
+    let r = run(
+        "echo '[]' > \"$out\"\nexit 1",
+        "echo '{\"results\":[]}' > \"$out\"\nexit 0",
+    );
+    assert_eq!(reasons(&r)[0], (Tool::Gitleaks, scanners::FAILED, true));
+    assert_eq!(r.ran, vec![Tool::Cosmea, Tool::OsvScanner]);
+    assert!(r.held());
+    for report in [
+        "{\"results\":[]}",
+        "{}",
+        "{\"results\":[{\"source\":{\"path\":\"Cargo.lock\"},\"packages\":[]}]}",
+    ] {
+        let r = run(
+            GITLEAKS_EMPTY,
+            &format!("echo '{report}' > \"$out\"\nexit 1"),
+        );
+        assert!(
+            reasons(&r).contains(&(Tool::OsvScanner, scanners::FAILED, true)),
+            "{report}: {r:?}"
+        );
+        assert_eq!(r.ran, vec![Tool::Cosmea, Tool::Gitleaks], "{report}");
+        assert!(r.held(), "{report}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A GuardDog report that lists errors holds, whatever its results say; an empty list or
+/// object of errors is clean.
+#[test]
+fn guarddog_reporting_errors_holds() {
+    let base = scratch("gd-errors");
+    let t = tree(&base);
+    let bin = base.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for (errors, clean) in [
+        ("{\"rules-all\":\"failed to run\"}", false),
+        ("[\"failed to run\"]", false),
+        ("{}", true),
+        ("[]", true),
+        ("null", true),
+    ] {
+        let gd = standin(
+            &bin,
+            "guarddog",
+            &format!("echo '{{\"issues\":0,\"errors\":{errors},\"results\":{{}}}}'"),
+        );
+        let s = settings(
+            &base,
+            ScannerSettings {
+                guarddog: Some(gd),
+                ..Default::default()
+            },
+        );
+        let r = run_scans(&s, &t, &changed(&["package.json"]), soon());
+        assert_eq!(
+            reasons(&r).contains(&(Tool::GuardDog, scanners::INCOMPLETE, true)),
+            !clean,
+            "{errors}: {r:?}"
+        );
+        assert_eq!(r.ran.contains(&Tool::GuardDog), clean, "{errors}");
+        assert_eq!(r.held(), !clean, "{errors}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 #[test]
 fn dependency_scanners_run_only_when_dependencies_changed() {
     let base = scratch("deps");
@@ -993,6 +1106,39 @@ fn a_scanner_silencer_in_a_changed_file_is_a_finding_without_any_tool() {
     // Unchanged: nothing.
     let r = run_scans(&s, &t, &changed(&["src/a.rs"]), soon());
     assert!(!r.held(), "{r:?}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A changed file the silencer check cannot read holds; a deleted file (its folder gone, or a
+/// plain file now) and a link do not. The other files are still checked.
+#[test]
+fn a_changed_file_the_silencer_check_cannot_read_holds() {
+    let base = scratch("silencer-unread");
+    let t = tree(&base);
+    let s = settings(&base, ScannerSettings::default());
+    std::fs::write(t.join("was-a-folder"), "x\n").unwrap();
+    std::os::unix::fs::symlink("a.rs", t.join("src/link.rs")).unwrap();
+    let r = run_scans(
+        &s,
+        &t,
+        &changed(&["gone/x.py", "was-a-folder/x.py", "src/link.rs"]),
+        soon(),
+    );
+    assert!(!r.held(), "{r:?}");
+    assert_eq!(r.ran, vec![Tool::Cosmea]);
+    let shut = t.join("src/shut.py");
+    std::fs::write(&shut, "f()  # nosemgrep\n").unwrap();
+    std::fs::write(t.join("src/n.js"), "f(); // nosemgrep\n").unwrap();
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Root reads it anyway: nothing to check then.
+    if std::fs::File::open(&shut).is_err() {
+        let r = run_scans(&s, &t, &changed(&["src/shut.py", "src/n.js"]), soon());
+        assert!(r.held(), "{r:?}");
+        assert_eq!(reasons(&r)[0], (Tool::Cosmea, scanners::FAILED, true));
+        assert!(!r.ran.contains(&Tool::Cosmea), "{r:?}");
+        assert_eq!(r.findings.len(), 1, "{r:?}");
+        assert_eq!(r.findings[0].path, "src/n.js");
+    }
     let _ = std::fs::remove_dir_all(&base);
 }
 

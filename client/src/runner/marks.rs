@@ -14,9 +14,9 @@
 //!
 //! Marks are one layer, not the boundary: a change to an ordinary source file that the existing
 //! build already compiles and runs is not marked.
-
-// Nothing calls this module yet: the checks in the container and the landing will.
-#![allow(dead_code)]
+//!
+//! Called by the relay (what may land or run on its own) and by the scanners (which changed
+//! files are dependency files).
 
 use std::fmt::Write as _;
 
@@ -28,7 +28,6 @@ const TYPE_MASK: u32 = 0o170000;
 const TYPE_FILE: u32 = 0o100000;
 const TYPE_LINK: u32 = 0o120000;
 const TYPE_GITLINK: u32 = 0o160000;
-const TYPE_TREE: u32 = 0o040000;
 
 /// One changed entry of returned work: its path and the git modes on each side. An added file
 /// has no old mode, a removed one no new mode.
