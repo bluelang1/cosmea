@@ -1,5 +1,5 @@
-//! Stage M4l step C-W5: the issuer's runner relays its own account's write-only (`bundle`)
-//! tasks (stage M4l C-W5 design notes, not in this repository).
+//! The issuer's runner relays its own account's write-only (`bundle`)
+//! tasks.
 //!
 //! - **Export:** for an open `bundle` task of this runner's account with `baseReady = false`
 //!   whose repository names a `[[remote]]` with `bundle = true`: the base is fetched into the
@@ -86,31 +86,31 @@ pub struct Relay {
     pub result_max: u64,
     pub log: Log,
     pub status: SharedStatus,
-    /// Stage M4l C-R4: the product that reviews returned work (the runner's own; None: no
+    /// The product that reviews returned work (the runner's own; None: no
     /// review can run, every result is held).
     pub product: Option<std::sync::Arc<dyn super::worker::Product>>,
-    /// Stage M4l C-R4: this program (`cosmea`), started as `cosmea review-mcp`.
+    /// This program (`cosmea`), started as `cosmea review-mcp`.
     pub program: Vec<String>,
-    /// Stage M4l C-R4: `[review]`.
+    /// `[review]`.
     pub review: super::settings::ReviewSettings,
-    /// Stage M4l C-R4: the runner's hook and worker socket for the review worker (None: no
+    /// The runner's hook and worker socket for the review worker (None: no
     /// review can run, every result is held).
     pub hook: Option<super::review::HookCtx>,
-    /// Stage M4l C-R2: how check containers start (None: no relayed remote names a `check`;
+    /// How check containers start (None: no relayed remote names a `check`;
     /// checks are then refused). Its user and group ids are read at the relay's start.
     pub checks: Option<super::isolation::CheckSpec>,
-    /// Stage M4l C-R5: this runner's uid (`/v1/me`): the check writes' idempotency keys, and
+    /// This runner's uid (`/v1/me`): the check writes' idempotency keys, and
     /// which `running` checks this runner claimed.
     pub runner_uid: String,
     /// Piece G: `[scanners]` (each relayed remote's `scans` turns them on or off).
     pub scanners: super::settings::ScannerSettings,
 }
 
-/// Stage M4l C-R4: most failed posts of one result's landing record (refused by the server or
+/// Most failed posts of one result's landing record (refused by the server or
 /// not answered) before the relay stops posting it in this process.
 pub const RECORD_MAX: u32 = 10;
 
-/// Stage M4l C-R4: what one more failed post of a landing record means.
+/// What one more failed post of a landing record means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordTry {
     /// Under [`RECORD_MAX`]: post it again later.
@@ -121,7 +121,7 @@ pub enum RecordTry {
     AlreadyGaveUp,
 }
 
-/// Stage M4l C-R4: failed posts of landing records per result in this process.
+/// Failed posts of landing records per result in this process.
 #[derive(Debug, Default)]
 pub struct RecordTries {
     failed: HashMap<String, u32>,
@@ -150,20 +150,20 @@ impl RecordTries {
     }
 }
 
-/// Stage M4l C-R4: the status of a landing record the relay gave up posting.
+/// The status of a landing record the relay gave up posting.
 pub const RECORD_FAILED_HERE: &str = "landing record not accepted";
 
-/// Stage M4l C-R4: the one note on a landing record the relay gave up posting (fixed text).
+/// The one note on a landing record the relay gave up posting (fixed text).
 pub fn record_failed_note(id: &str) -> String {
     format!(
         "The issuer's runner could not record the landing of result artifact {id} after {RECORD_MAX} tries; it tries again only after that runner restarts. The task cannot be approved until the record is there."
     )
 }
 
-/// Stage M4l C-R4: the held result's ref in the mirror (never a branch, never pushed).
+/// The held result's ref in the mirror (never a branch, never pushed).
 pub const HELD_PREFIX: &str = "refs/cosmea/held/";
 
-/// Stage M4l C-R4: the states of a handled result (`Handled::state`).
+/// The states of a handled result (`Handled::state`).
 pub mod st {
     /// Checked, reviewed and clean: its branch is being made (moment only).
     pub const CLEAN: &str = "clean";
@@ -191,7 +191,7 @@ pub struct Export {
     /// The synthetic commit sent in its place (one commit, the base's tree, no history).
     #[serde(default)]
     pub synthetic: Option<String>,
-    /// Stage M4l C-R4: the note that the task changed during the export was posted.
+    /// The note that the task changed during the export was posted.
     #[serde(default)]
     pub changed_noted: bool,
 }
@@ -208,7 +208,7 @@ pub struct Handled {
     pub reason: Option<String>,
     /// Unix seconds.
     pub at: u64,
-    /// Stage M4l C-R4: one of [`st`] (None: handled before C-R4, final).
+    /// One of [`st`] (None: final).
     #[serde(default)]
     pub state: Option<String>,
     /// The artifact's SHA-256 as the server listed it (the landing record names it).
@@ -235,7 +235,7 @@ pub struct Handled {
     /// Whether a person confirmed it (its landing note says so).
     #[serde(default)]
     pub confirmed: bool,
-    /// Stage M4l C-R4 review: every mark by kind ([`Self::marks`] keeps at most
+    /// Every mark by kind ([`Self::marks`] keeps at most
     /// `RECORD_MAX_LIST`; empty in entries saved before this field: counted from the list).
     #[serde(default)]
     pub mark_kinds: BTreeMap<String, usize>,
@@ -375,7 +375,7 @@ impl Handled {
     }
 }
 
-/// Stage M4l C-R4: the held note's counts (marks by kind, paths outside, the verdict). Pure.
+/// The held note's counts (marks by kind, paths outside, the verdict). Pure.
 pub fn held_counts(h: &Handled) -> String {
     let by = h.kinds();
     let marks = if by.is_empty() {
@@ -396,7 +396,7 @@ pub fn held_counts(h: &Handled) -> String {
     )
 }
 
-/// Stage M4l C-R4: the note on a held result (fixed text; no findings, no file contents).
+/// The note on a held result (fixed text; no findings, no file contents).
 pub fn held_note(id: &str, h: &Handled) -> String {
     format!(
         "The issuer's runner held result artifact {id}: it waits for a person of this account to confirm on the task page — {}. Nothing from it is on a branch yet and nothing was run.",
@@ -404,12 +404,12 @@ pub fn held_note(id: &str, h: &Handled) -> String {
     )
 }
 
-/// The server's caps on a landing record (S-R2): marks and paths outside, findings.
+/// The server's caps on a landing record: marks and paths outside, findings.
 const RECORD_MAX_LIST: usize = 500;
 const RECORD_MAX_PATH: usize = 1024;
 const RECORD_MAX_FINDINGS: usize = 50;
 
-/// Stage M4l C-R4: the landing record body of result `id` in state `wire` (`landed`, `held`
+/// The landing record body of result `id` in state `wire` (`landed`, `held`
 /// or `refused`). `plain`: paths and findings replaced by fixed text (a second try after the
 /// server's text rules refused one). Pure.
 pub fn record_body(id: &str, sha: &str, wire: &str, h: &Handled, plain: bool) -> Value {
@@ -462,7 +462,7 @@ pub fn record_body(id: &str, sha: &str, wire: &str, h: &Handled, plain: bool) ->
     v
 }
 
-/// Stage M4l C-R4: the note on a result landed after a person confirmed it.
+/// The note on a result landed after a person confirmed it.
 pub fn confirmed_note(id: &str, branch: &str, tip: &str, number: usize) -> String {
     let newest = if number > 1 {
         format!(" This is result {number} landed for this task and the newest; earlier branches are left as they were.")
@@ -474,7 +474,7 @@ pub fn confirmed_note(id: &str, branch: &str, tip: &str, number: usize) -> Strin
     )
 }
 
-/// Stage M4l C-R4 (item 7): the note when the task's base ref or repository changed between
+/// The note when the task's base ref or repository changed between
 /// the export's read and its upload (the stored base stays; the server cannot replace it).
 pub fn base_changed_note(from: &str) -> String {
     format!(
@@ -493,7 +493,7 @@ pub struct State {
     pub handled: BTreeMap<String, Handled>,
 }
 
-/// Stage M4l C-R4: how many results are held for a person (the status count). Pure.
+/// How many results are held for a person (the status count). Pure.
 pub fn held_count(s: &State) -> usize {
     s.handled
         .values()
@@ -600,7 +600,7 @@ pub fn landed_note(
         format!("{place}{newest}\n{}", verdict.note())
     } else {
         // The marks come first. Local landing runs and pushes nothing, so a marked result is
-        // still put on a branch; the later review step (C-R4) holds such results instead.
+        // still put on a branch; the later review step holds such results instead.
         format!(
             "{}Still landed locally, as nothing runs or is pushed here: look at the marks above before using this branch. {place}{newest}",
             verdict.note()
@@ -1548,7 +1548,7 @@ fn make_branch(
     }
 }
 
-/// Stage M4l C-R4: a checked result, held in the mirror until the decision.
+/// A checked result, held in the mirror until the decision.
 #[derive(Debug)]
 pub struct Checked {
     /// The grafted tip, at `refs/cosmea/held/<artifact id>` in the mirror.
@@ -1566,12 +1566,12 @@ pub struct Checked {
     pub scan_dir: Option<PathBuf>,
 }
 
-/// Stage M4l C-R4: the held ref of result `id`.
+/// The held ref of result `id`.
 pub fn held_ref(id: &str) -> String {
     format!("{HELD_PREFIX}{id}")
 }
 
-/// Stage M4l C-R4: check the result bundle `file` exactly as [`land_blocking`] does (the base,
+/// Check the result bundle `file` exactly as [`land_blocking`] does (the base,
 /// the check repository borrowing the mirror's objects, `check_result`, marks, the graft), then
 /// keep the grafted tip in the mirror as `refs/cosmea/held/<id>` (never a branch) and, when
 /// `review_max` is given and the diff fits in it, prepare the review's folder (and, when
@@ -1802,7 +1802,7 @@ pub fn check_blocking(
     r
 }
 
-/// Stage M4l C-R4: git's output in `dir`, read up to `cap` + 1 bytes: Ok(None) when it is
+/// Git's output in `dir`, read up to `cap` + 1 bytes: Ok(None) when it is
 /// longer than `cap` (git is stopped), Err when git fails or passes `deadline`. Never more
 /// than `cap` + 1 bytes are held.
 pub fn rgit_capped(
@@ -1889,7 +1889,7 @@ fn prepare_tree(repo: &Path, tip: &str, dir: &Path, deadline: Instant) -> Result
     Ok(())
 }
 
-/// Stage M4l C-R2: what [`checkpoint_tree_blocking`] found.
+/// What [`checkpoint_tree_blocking`] found.
 #[derive(Debug)]
 pub enum Checkpoint {
     /// Its plain files are in `<folder>/tree` (`folder` is a new `run-<hex>` in the relay's
@@ -1900,7 +1900,7 @@ pub enum Checkpoint {
     NotRun(marks::Verdict),
 }
 
-/// Stage M4l C-R2: check the checkpoint bundle `file` exactly as a result is checked
+/// Check the checkpoint bundle `file` exactly as a result is checked
 /// ([`check_blocking`]: the task's exported base, a check repository borrowing the mirror's
 /// objects, `bundle::check_result`, marks and allowed paths against that base), then, when it
 /// has no mark and nothing outside the allowed paths, write its files into a throwaway folder
@@ -1995,7 +1995,7 @@ pub fn checkpoint_tree_blocking(
     r
 }
 
-/// Stage M4l C-R4: land the held result `id` (blocking, the mirror's lock held): its branch at
+/// Land the held result `id` (blocking, the mirror's lock held): its branch at
 /// the held tip ([`make_branch`]), then the held ref removed. Ok((branch, tip, reused)).
 pub fn land_held_blocking(
     mirror: &Path,
@@ -2040,7 +2040,7 @@ pub fn land_held_blocking(
     .map_err(|_| LandFail::Local("the mirror is in use".into()))?
 }
 
-/// Stage M4l C-R4 review: undo a landing the server refused by its rule (blocking, the mirror's
+/// Undo a landing the server refused by its rule (blocking, the mirror's
 /// lock held): the held ref of result `id` back at `tip`, then the branch `branch` (a name under
 /// `refs/heads/`) removed while it is still at `tip`.
 pub fn unland_blocking(
@@ -2073,10 +2073,10 @@ pub fn unland_blocking(
     .map_err(|_| "the mirror is in use".to_string())?
 }
 
-/// Stage M4l C-R4: the reason when a held result's ref is no longer in the mirror.
+/// The reason when a held result's ref is no longer in the mirror.
 pub const HELD_GONE: &str = "the held result is no longer on the issuer's computer";
 
-/// Stage M4l C-R4: remove the held ref of result `id` (blocking; missing is fine).
+/// Remove the held ref of result `id` (blocking; missing is fine).
 pub fn drop_held_blocking(mirror: &Path, id: &str, lock_wait: Duration) -> Result<(), String> {
     let _iso = IsolatedGit::on();
     let held = held_ref(id);
@@ -2210,28 +2210,28 @@ struct Worker {
     shutdown: watch::Receiver<bool>,
     /// Results whose landing failed [`LAND_LOCAL_MAX`] times for a local reason (until restart).
     gave_up: HashSet<String>,
-    /// Stage M4l C-R4: the listed SHA-256 of results being landed (the record names it).
+    /// The listed SHA-256 of results being landed (the record names it).
     shas: HashMap<String, String>,
-    /// Stage M4l C-R4: failed posts of landing records (given up at [`RECORD_MAX`], until
+    /// Failed posts of landing records (given up at [`RECORD_MAX`], until
     /// restart).
     record_tries: RecordTries,
-    /// Stage M4l C-R2: the check running now (one container at a time per runner); it stays
+    /// The check running now (one container at a time per runner); it stays
     /// unfinished until its container is confirmed gone or removal gives up. True at its end:
     /// its folder was kept.
     check_job: Option<tokio::task::JoinHandle<bool>>,
-    /// Stage M4l C-R5: the task of the check running now and its wake ([`super::checks::Job`]).
+    /// The task of the check running now and its wake ([`super::checks::Job`]).
     check_wake: Option<((String, i64), Arc<tokio::sync::Notify>)>,
-    /// Stage M4l C-R5: checks whose claim this process sent and got no answer for (every send:
+    /// Checks whose claim this process sent and got no answer for (every send:
     /// no answer, a 5xx or `in_progress`), by (team, task, check) (check ids are per team). A
     /// `running` check claimed by this runner's uid is claimed again only when it is here: not
     /// one another process with the same token claimed, nor one claimed before a restart (the
     /// server expires those). Taken out once a claim gets an answer.
     checks_unanswered: HashSet<(String, i64, i64)>,
-    /// Stage M4l C-R5: chosen once at relay start, part of every claim key
+    /// Chosen once at relay start, part of every claim key
     /// ([`super::checks::claim_key`]): another process with the same token claims under another
     /// key, so the server never replays this process's claim answer to it.
     claim_salt: String,
-    /// Stage M4l C-R2: check containers and throwaway folders an earlier run (or a check whose
+    /// Check containers and throwaway folders an earlier run (or a check whose
     /// container was not confirmed gone) may have left are still to be cleared
     /// ([`Worker::clear_leftovers`]).
     leftovers_due: bool,
@@ -2339,7 +2339,7 @@ pub async fn run(
     w.count_held();
     w.start_checks().await;
     w.serve(rx, shutdown).await;
-    // Stage M4l C-R2: a running check saw the stop too: its container is stopped and removed
+    // A running check saw the stop too: its container is stopped and removed
     // before the relay ends (bounded).
     if let Some(j) = w.check_job.take() {
         let _ = tokio::time::timeout(Duration::from_secs(60), j).await;
@@ -2347,7 +2347,7 @@ pub async fn run(
 }
 
 impl Worker {
-    /// Stage M4l C-R2: the check spec gets this user's ids, then check containers and
+    /// The check spec gets this user's ids, then check containers and
     /// throwaway folders an earlier run left are cleared (in every isolation mode).
     async fn start_checks(&mut self) {
         if let Some(spec) = self.r.checks.clone() {
@@ -2383,7 +2383,7 @@ impl Worker {
         }
     }
 
-    /// Stage M4l C-R2: leftover check containers are reaped FIRST; only when that worked are
+    /// Leftover check containers are reaped FIRST; only when that worked are
     /// the throwaway folders (`run-*`) removed, so that no folder is removed while a container
     /// may still write into it. When reaping fails (docker unreachable, or checks off here
     /// while folders are left) the folders are kept until a later sweep (one log line). Never
@@ -2442,7 +2442,7 @@ impl Worker {
         let mut next_sweep = tokio::time::Instant::now();
         loop {
             if tokio::time::Instant::now() >= next_sweep {
-                // Stage M5b: while the server refuses this client the relay does nothing: its
+                // While the server refuses this client the relay does nothing: its
                 // steps would only use up their tries ([`TRIES`], [`RECORD_MAX`]) and give up
                 // until a restart. What came in meanwhile is kept in `retry`.
                 next_sweep = if w.r.api.too_old().is_some() {
@@ -2483,7 +2483,7 @@ impl Worker {
                 if *shutdown.borrow() {
                     return;
                 }
-                // Stage M4l C-R5: a row of the task whose check runs now (a `check.done`
+                // A row of the task whose check runs now (a `check.done`
                 // among them) makes that check read its state at once.
                 if let Some((_, wake)) = w
                     .check_wake
@@ -2550,7 +2550,7 @@ impl Worker {
         self.set_status_tokens(team, seq, step, result, None)
     }
 
-    /// [`Self::set_status`] with the step's tokens (stage M4l C-R4: the review's usage).
+    /// [`Self::set_status`] with the step's tokens (the review's usage).
     fn set_status_tokens(
         &self,
         team: &str,
@@ -2621,10 +2621,10 @@ impl Worker {
     }
 
     async fn sweep(&mut self) {
-        // Stage M4l C-R4: held results and unfinished records, also of tasks no longer listed
+        // Held results and unfinished records, also of tasks no longer listed
         // (a cancelled task's held copy is removed here).
         self.follow_pending(None).await;
-        // Stage M4l C-R2: a finished check job that kept its folder makes the leftovers due
+        // A finished check job that kept its folder makes the leftovers due
         // again; they (and any left at the start) are cleared once no check job runs.
         self.take_finished_check_job().await;
         self.clear_leftovers().await;
@@ -2634,8 +2634,8 @@ impl Worker {
     }
 
     /// Every open, in-review and worked-on task of `team` (at start, every [`RESWEEP`], and
-    /// when the runner has read the change head: `(team, 0)` on the channel). Stage M4l C-R2:
-    /// the worked-on ones (`claimed`, `blocked`) are listed so that a check requested while this
+    /// when the runner has read the change head: `(team, 0)` on the channel).
+    /// The worked-on ones (`claimed`, `blocked`) are listed so that a check requested while this
     /// runner was down is found (its change row came before the head this runner read). Still
     /// one list per team; the board cannot filter it by issuer or by open checks, so
     /// [`Self::view`] reads the checks (one request) of each worked-on task this account issued
@@ -2718,7 +2718,7 @@ impl Worker {
             );
             return;
         };
-        // Stage M4l C-R4: this task's held results and unfinished landing records.
+        // This task's held results and unfinished landing records.
         self.follow_pending(Some((team, seq))).await;
         let state = t["state"].as_str().unwrap_or("");
         if state == "open" && !t["baseReady"].as_bool().unwrap_or(false) {
@@ -2736,13 +2736,13 @@ impl Worker {
         if let Some(id) = submitted_result(t) {
             self.land_submitted(team, seq, t, &entry, &id).await;
         }
-        // Stage M4l C-R2: checks of the attempt working on it.
+        // Checks of the attempt working on it.
         if matches!(state, "claimed" | "blocked") {
             self.look_at_checks(team, seq, t, &entry).await;
         }
     }
 
-    /// Stage M4l C-R2: the task's `requested` checks: refused at once when its remote names no
+    /// The task's `requested` checks: refused at once when its remote names no
     /// `check`; left unclaimed when it names one but checks are off on this runner
     /// ([`super::checks::way_of`]); otherwise claimed, prepared and run (one at a time: a
     /// later one waits for [`RETRY`]).
@@ -2755,7 +2755,7 @@ impl Worker {
             Ok(r) => return self.again(team, seq, "reading the checks", explain(&r)),
             Err(e) => return self.again(team, seq, "reading the checks", e),
         };
-        // Stage M4l C-R5: a check of this task no longer `running` (or gone) is no longer
+        // A check of this task no longer `running` (or gone) is no longer
         // taken over; one still `requested` is claimed as any other.
         let running: HashSet<i64> = checks
             .iter()
@@ -2765,7 +2765,7 @@ impl Worker {
         self.checks_unanswered
             .retain(|(tm, s, id)| tm != team || *s != seq || running.contains(id));
         for c in checks {
-            // Stage M4l C-R5: also a `running` check this runner claimed whose claim this
+            // Also a `running` check this runner claimed whose claim this
             // process sent and got no answer for (`checks_unanswered`): the keyed claim sent
             // again gets its first answer back and the check runs.
             let ours = c["state"] == "running"
@@ -2850,7 +2850,7 @@ impl Worker {
     }
 
     /// Claim check `id`: false (one log line) when another runner has it or it is over.
-    /// Stage M4l C-R5: keyed ([`super::checks::check_key`]) and sent again on no answer, so a
+    /// Keyed ([`super::checks::check_key`]) and sent again on no answer, so a
     /// lost answer is answered again instead of refused as already running. When every send
     /// got no answer, the check is noted in `checks_unanswered` and claimed again on a later
     /// pass even though the board shows it `running`.
@@ -3561,7 +3561,7 @@ impl Worker {
     }
 
     /// Land one submitted result: download, read the task again (still in review naming it),
-    /// check, hold it in the mirror, review, then land it or leave it held (stage M4l C-R4).
+    /// check, hold it in the mirror, review, then land it or leave it held.
     async fn land_one(
         &mut self,
         team: &str,
@@ -3839,7 +3839,7 @@ impl Worker {
             .cloned()
     }
 
-    /// Stage M4l C-R4: after the checks: the review, the decision (the server's rule), then the
+    /// After the checks: the review, the decision (the server's rule), then the
     /// branch for a clean result, or the held note and record.
     async fn after_check(
         &mut self,
@@ -4006,7 +4006,7 @@ impl Worker {
         ScanRecord::of(&rep)
     }
 
-    /// Stage M4l C-R4: the review of a checked result (doubt with a fixed finding when it is
+    /// The review of a checked result (doubt with a fixed finding when it is
     /// off, the diff is over the cap, or no reviewer can start). `scans`: the outside
     /// scanners' report lines (piece G), given to the reviewer as data.
     #[allow(clippy::too_many_arguments)]
@@ -4080,7 +4080,7 @@ impl Worker {
         .await
     }
 
-    /// Stage M4l C-R4: land the held result `id` (clean, or confirmed by a person): its branch,
+    /// Land the held result `id` (clean, or confirmed by a person): its branch,
     /// the note, then the `landed` record.
     async fn land_held(&mut self, team: &str, seq: i64, id: &str) {
         let key = Self::key(team, seq);
@@ -4182,7 +4182,7 @@ impl Worker {
         }
     }
 
-    /// Stage M4l C-R4: the held copy of result `id` goes (a person rejected it, or the task's
+    /// The held copy of result `id` goes (a person rejected it, or the task's
     /// review ended); nothing is landed.
     async fn drop_held(&mut self, team: &str, seq: i64, id: &str, why: &str) {
         let key = Self::key(team, seq);
@@ -4214,7 +4214,7 @@ impl Worker {
         ));
     }
 
-    /// Stage M4l C-R4 review: the landed result `id` (handled entry `h`) back to its held ref.
+    /// The landed result `id` (handled entry `h`) back to its held ref.
     async fn unland(
         &mut self,
         h: &Handled,
@@ -4240,7 +4240,7 @@ impl Worker {
             .unwrap_or_else(|_| Err("the step did not finish".into()))
     }
 
-    /// Stage M4l C-R4 review: result `id` reviewed clean, but the server's landing record says
+    /// Result `id` reviewed clean, but the server's landing record says
     /// `server` (`held`: a review before this one held it, and this runner lost its state). It
     /// stays held for a person: its held ref is kept, no branch is made, no `landed` record.
     async fn hold_clean(&mut self, team: &str, seq: i64, id: &str, server: &str) {
@@ -4255,7 +4255,7 @@ impl Worker {
         self.say_held(team, seq, id).await;
     }
 
-    /// Stage M4l C-R4: every pending handled result (of one task, or all).
+    /// Every pending handled result (of one task, or all).
     async fn follow_pending(&mut self, only: Option<(&str, i64)>) {
         let todo: Vec<(String, String, i64)> = self
             .state
@@ -4275,7 +4275,7 @@ impl Worker {
         }
     }
 
-    /// Stage M4l C-R4: read the server's landing record of result `id` and act on it once:
+    /// Read the server's landing record of result `id` and act on it once:
     /// confirmed → land; rejected or superseded → drop the held copy; missing or behind → post
     /// this runner's record (`post`).
     async fn follow(&mut self, team: &str, seq: i64, id: &str, post: bool) {
@@ -4343,7 +4343,7 @@ impl Worker {
         }
     }
 
-    /// Stage M4l C-R4: post this runner's landing record of result `id` (from its handled
+    /// Post this runner's landing record of result `id` (from its handled
     /// entry). On a conflict (`follow`) the current record is read once and acted on; a
     /// `landing_rule` answer to `landed` posts `held` instead (once).
     async fn post_record(&mut self, team: &str, seq: i64, id: &str, follow: bool) {
@@ -4466,7 +4466,7 @@ impl Worker {
         }
     }
 
-    /// Stage M4l C-R4: count one failed post of result `id`'s landing record. At
+    /// Count one failed post of result `id`'s landing record. At
     /// [`RECORD_MAX`] the relay stops posting it in this process: status
     /// [`RECORD_FAILED_HERE`], one fixed note, an error line. True: given up.
     async fn record_failed(&mut self, team: &str, seq: i64, id: &str) -> bool {
@@ -4483,7 +4483,7 @@ impl Worker {
         true
     }
 
-    /// Stage M4l C-R4 (item 7): read the task again after its base was stored; if its base ref
+    /// Read the task again after its base was stored; if its base ref
     /// or repository changed since the export read it, say so once (the server keeps the base).
     async fn base_unchanged(&mut self, team: &str, seq: i64, t: &Value) {
         let key = Self::key(team, seq);
@@ -4799,7 +4799,7 @@ mod tests {
         assert_eq!(old.scans, None);
     }
 
-    /// Stage M4l C-R4: a landing record the server keeps refusing is posted at most
+    /// A landing record the server keeps refusing is posted at most
     /// [`RECORD_MAX`] times per process; the give-up (status, one note) happens exactly once,
     /// and other results keep their own count.
     #[test]
@@ -4827,7 +4827,7 @@ mod tests {
         assert_eq!(RECORD_FAILED_HERE, "landing record not accepted");
     }
 
-    /// Stage M4l C-R4: the diff for the review is read up to its cap + 1 bytes only: over the
+    /// The diff for the review is read up to its cap + 1 bytes only: over the
     /// cap it is None (not reviewed), at the cap it is whole, a failing git is an error.
     #[test]
     fn the_review_diff_is_read_up_to_its_cap_only() {
