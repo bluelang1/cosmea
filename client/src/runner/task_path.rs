@@ -167,9 +167,23 @@ pub async fn lookup(
     repos: &[Repo],
     settings: &Path,
 ) -> Result<TaskPath, String> {
+    parse_task(task_ref)?;
+    let api = crate::api::Api::new(server)?;
+    lookup_with(&api, token, task_ref, repos, settings).await
+}
+
+/// [`lookup`] with a client already made: `cosmea mcp`'s `task_checkout` reads the task with
+/// the bridge's own client, so the command and the tool give the same answers and errors.
+pub async fn lookup_with(
+    api: &crate::api::Api,
+    token: &crate::Token,
+    task_ref: &str,
+    repos: &[Repo],
+    settings: &Path,
+) -> Result<TaskPath, String> {
     let (team, seq) = parse_task(task_ref)?;
     let shown = format!("{team}#{seq}");
-    let api = crate::api::Api::new(server)?;
+    let server = api.server.as_str();
     let r = api
         .get_authed(&format!("/v1/teams/{team}/tasks/{seq}"), token)
         .await?;

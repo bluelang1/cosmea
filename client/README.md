@@ -183,7 +183,16 @@ right, as on any other computer's task).
 - **Tools offered (19):** `whoami`, `board_post`, `board_read`, `task_add`, `task_list`,
   `task_show`, `task_approve`, `task_reject`, `task_supervise`, `task_force_release`,
   `question_list`, `question_answer`, `approval_list`, `approval_decide`, `task_edit`,
-  `task_cancel`, `task_reopen`, `task_retry`, `changes_since`.
+  `task_cancel`, `task_reopen`, `task_retry`, `changes_since` (19 of the server), and
+  `task_checkout` (20 in all).
+- **`task_checkout`, answered by the bridge itself and never sent:** with `team` and `seq`, as
+  `task_show` takes them, it gives what `cosmea runner status --task <team>#<n> --json` prints: the
+  task's repository, its folder on this computer (from the runner settings), whether that folder
+  is a git checkout now, and the result's branch and commit when known. It reads the task with
+  one GET and the runner settings file, needs no running runner, and returns nothing else of the
+  settings (no other repository, no policy) and nothing of the sign-in. Its errors are the
+  command's texts; settings that cannot be read are not quoted. It is listed after the server's
+  tools, once; a server tool of the same name would be dropped.
 - **Tools refused (10), before anything is sent:** `task_claim`, `task_claim_next`,
   `task_submit`, `task_done`, `task_fail`, `task_release`, `task_block`, `task_unblock`,
   `attempt_report`, `lease_tick`. The bridge and `cosmea runner run` are the same computer to the
