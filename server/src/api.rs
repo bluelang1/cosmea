@@ -3,6 +3,11 @@
 //! runner, and its state changes need the CSRF token); every state change runs in one
 //! transaction that first reads the database clock and ends with its audit row.
 //!
+//! When browser sign-in is configured, adding a runner, rotating or revoking a runner other
+//! than the caller's own, and every admin route are kept for a person's session: a token gets
+//! 403 `person_required` before anything is read or written. Without sign-in the token is the
+//! account's only credential and keeps them.
+//!
 //! Times are RFC 3339 with six fractional digits in UTC; field names are camelCase as in
 //! `/version`. A response that carries a new token is sent with `Cache-Control: no-store`.
 
@@ -32,6 +37,10 @@ pub const PAGE_DEFAULT: i64 = 50;
 pub const PAGE_MAX: i64 = 200;
 /// Longest suspension reason.
 pub const REASON_MAX: usize = 500;
+/// The refusal of a token that tries to add a runner while sign-in is configured.
+const NEW_RUNNER_NEEDS_PERSON: &str = "a runner's token cannot add a computer: run `cosmea login` on the new computer, or add it on the account page in a browser (/account/computers)";
+/// The refusal of a token that tries to rotate or revoke a runner other than its own.
+const OTHER_RUNNER_NEEDS_PERSON: &str = "a runner's token manages only its own runner: manage the account's other computers on the account page in a browser (/account/computers)";
 
 /// An API failure. The bodies never carry SQL, connection details or which part of a token
 /// check failed.
@@ -40,6 +49,9 @@ pub enum ApiError {
     Unauthorized,
     Suspended(DateTime<Utc>),
     Forbidden(&'static str),
+    /// A runner's token on a route kept for a person's browser session: 403
+    /// `{"error":"person_required","message":…}`, as the board answers it.
+    PersonRequired(&'static str),
     NotFound(&'static str),
     Invalid(String),
     Conflict(String),
@@ -95,6 +107,10 @@ impl IntoResponse for ApiError {
                 json!({ "error": "account suspended", "suspendedUntil": rfc3339_us(&until) }),
             ),
             ApiError::Forbidden(why) => (StatusCode::FORBIDDEN, json!({ "error": why })),
+            ApiError::PersonRequired(m) => (
+                StatusCode::FORBIDDEN,
+                json!({ "error": "person_required", "message": m }),
+            ),
             ApiError::NotFound(what) => (
                 StatusCode::NOT_FOUND,
                 json!({ "error": format!("{what} not found") }),
@@ -311,6 +327,7 @@ async fn create_runner(
     p: Caller,
     req: Result<Json<NewRunner>, JsonRejection>,
 ) -> Result<Response, ApiError> {
+    p.require_person(NEW_RUNNER_NEEDS_PERSON)?;
     let req = body(req)?;
     let (mut tx, ctx) = begin(&st, &p).await?;
     let (runner, token) = accounts::create_runner(
@@ -338,6 +355,7 @@ async fn rotate_token(
     Path(uid): Path<String>,
 ) -> Result<Response, ApiError> {
     let uid = parse_uid(&uid)?;
+    p.require_person_or_runner(uid, OTHER_RUNNER_NEEDS_PERSON)?;
     let (mut tx, ctx) = begin(&st, &p).await?;
     let (runner, token) =
         accounts::rotate_token(&st.db, &mut tx, &ctx, p.actor(), p.account.uid, uid)
@@ -353,6 +371,7 @@ async fn revoke_runner(
     Path(uid): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let uid = parse_uid(&uid)?;
+    p.require_person_or_runner(uid, OTHER_RUNNER_NEEDS_PERSON)?;
     let (mut tx, ctx) = begin(&st, &p).await?;
     let runner = accounts::revoke_runner(&st.db, &mut tx, &ctx, p.actor(), p.account.uid, uid)
         .await

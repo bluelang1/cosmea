@@ -1990,6 +1990,7 @@ async fn cookie_requests_that_change_state_need_csrf_and_bearer_requests_do_not(
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
     assert_eq!(r.json()["runner"]["current"], false);
     let token = r.json()["token"].as_str().unwrap().to_string();
+    let desk = r.json()["runner"]["uid"].as_str().unwrap().to_string();
     let audit = audit_actions(&t.db).await;
     assert_eq!(audit.last().unwrap().0, "runner.create");
     // The new token works as a bearer; bearer requests ignore the cookie and need no CSRF.
@@ -1997,20 +1998,21 @@ async fn cookie_requests_that_change_state_need_csrf_and_bearer_requests_do_not(
     let r = send(&t.app, "GET", "/v1/me", std::slice::from_ref(&bearer), None).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.json()["runner"]["name"], "desk");
+    // A state change a token may make with sign-in on: rotating its own runner's token.
     let r = send(
         &t.app,
         "POST",
-        "/v1/me/runners",
+        &format!("/v1/me/runners/{desk}/token"),
         &[
             bearer.clone(),
             ("cookie", session.clone()),
             ("origin", "https://evil.example".into()),
-            json_ct.clone(),
         ],
-        Some(json!({ "name": "other" }).to_string()),
+        None,
     )
     .await;
-    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.json()["runner"]["current"], true, "{}", r.body);
     // A bad bearer with a good cookie is still a bad bearer.
     let r = send(
         &t.app,

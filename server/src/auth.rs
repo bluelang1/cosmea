@@ -12,6 +12,10 @@
 //! - 401 with one fixed body when the header is missing or malformed, or the token is unknown,
 //!   revoked or expired, or its runner or account is revoked: the caller is not told which.
 //! - 403 "account suspended" (with `suspendedUntil`) while `suspended_until` is in the future.
+//! - 403 `person_required` when browser sign-in is configured and a runner's token (directly
+//!   or through MCP) calls a route kept for a person: adding a runner, rotating or revoking a
+//!   runner other than its own, and every admin route ([`Caller::require_person`]). Without
+//!   sign-in no session can exist and the token keeps those routes.
 //! - `last_used_at` (token) and `last_seen_at` (runner, account) are written at most once a
 //!   minute per token ([`TOUCH_EVERY_SECS`]), not on every request.
 
@@ -199,7 +203,21 @@ pub struct Caller {
     /// The request came through the MCP endpoint (a lead agent's tool call), not straight
     /// from a runner or a script (stage M3c: what counts as lead activity).
     pub via_mcp: bool,
+    /// Browser sign-in is configured (`SignIn` on the router), so a person's session can
+    /// exist: the routes kept for a person refuse a token ([`Caller::require_person`]).
+    pub sessions_possible: bool,
 }
+
+/// Whether a route kept for a person refuses a caller: a runner's `token` while a person's
+/// session can exist, and a token on any tool call. A tool call is never a person, and the
+/// router it runs on carries no sign-in, so `sessions_possible` alone would let one through
+/// if a route kept for a person were ever added there.
+fn needs_person(token: bool, sessions_possible: bool, via_mcp: bool) -> bool {
+    token && (sessions_possible || via_mcp)
+}
+
+/// The refusal of a token on an admin route.
+pub const ADMIN_NEEDS_PERSON: &str = "admin actions are taken only by a person signed in on the web (/admin/accounts), never through a runner's token";
 
 impl Caller {
     pub fn actor(&self) -> Actor {
@@ -209,12 +227,34 @@ impl Caller {
         }
     }
 
-    /// 403 unless the account is an admin.
+    /// 403 unless the account is an admin, then 403 `person_required` for a token while
+    /// sessions can exist.
     pub fn require_admin(&self) -> Result<(), ApiError> {
         if self.account.is_admin() {
-            Ok(())
+            self.require_person(ADMIN_NEEDS_PERSON)
         } else {
             Err(ApiError::Forbidden("admin only"))
+        }
+    }
+
+    /// 403 `person_required` (message `what`) for a runner's token while a person's session
+    /// can exist, and for every tool call ([`needs_person`]). Without sign-in a token used
+    /// directly is the account's only credential and passes.
+    pub fn require_person(&self, what: &'static str) -> Result<(), ApiError> {
+        if needs_person(self.runner.is_some(), self.sessions_possible, self.via_mcp) {
+            Err(ApiError::PersonRequired(what))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// [`Caller::require_person`], except that a runner's token may act on its own runner.
+    /// Decided from the token alone, before any lookup: a refusal says nothing about `uid`.
+    pub fn require_person_or_runner(&self, uid: Uuid, what: &'static str) -> Result<(), ApiError> {
+        if self.runner_uid() == Some(uid) {
+            Ok(())
+        } else {
+            self.require_person(what)
         }
     }
 
@@ -231,6 +271,7 @@ impl From<Principal> for Caller {
             token_prefix: Some(p.token_prefix),
             request_id: p.request_id,
             via_mcp: false,
+            sessions_possible: false,
         }
     }
 }
@@ -243,17 +284,20 @@ impl FromRequestParts<AppState> for Caller {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, st: &AppState) -> Result<Self, ApiError> {
+        // Sessions exist only when sign-in is configured (`SignIn` on the router).
+        let signin = parts.extensions.get::<Arc<SignIn>>().cloned();
         if parts.headers.contains_key(AUTHORIZATION) {
             let via_mcp = parts.extensions.get::<Resolved>().is_some();
+            let sessions_possible = signin.is_some();
             return Principal::from_request_parts(parts, st)
                 .await
                 .map(|p| Caller {
                     via_mcp,
+                    sessions_possible,
                     ..Caller::from(p)
                 });
         }
-        // Sessions exist only when sign-in is configured (`SignIn` on the router).
-        let Some(si) = parts.extensions.get::<Arc<SignIn>>().cloned() else {
+        let Some(si) = signin else {
             return Err(ApiError::Unauthorized);
         };
         let Some(secret) = si.cookies.get(&parts.headers, SESSION) else {
@@ -285,6 +329,25 @@ impl FromRequestParts<AppState> for Caller {
             token_prefix: None,
             request_id: request_id(parts),
             via_mcp: false,
+            sessions_possible: true,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_person;
+
+    #[test]
+    fn a_route_kept_for_a_person_refuses_a_token_when_sessions_exist_and_on_every_tool_call() {
+        // (token, sessions possible, through MCP)
+        assert!(needs_person(true, true, false));
+        assert!(needs_person(true, true, true));
+        // A tool call is never a person, even on a router that carries no sign-in.
+        assert!(needs_person(true, false, true));
+        // Without sign-in a token used directly is the account's only credential.
+        assert!(!needs_person(true, false, false));
+        // A session is a person.
+        assert!(!needs_person(false, true, false));
     }
 }
