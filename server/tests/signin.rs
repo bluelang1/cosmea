@@ -1,8 +1,8 @@
-//! Browser sign-in against a fake identity provider (stage M1c part 2). The fake is a local
-//! axum server on loopback acting as GitHub (token endpoint, `/user`, `/user/emails`) and as
-//! an OpenID Connect issuer with its own P-256 signing key made at run time. Gated like the
-//! other PostgreSQL tests: they run only when `BBARIT_TEST_PG_URL` points at a throwaway
-//! server; every test migrates a fresh schema of its own.
+//! Browser sign-in against a fake identity provider. The fake is a local axum server on
+//! loopback acting as GitHub (token endpoint, `/user`, `/user/emails`) and as an OpenID
+//! Connect issuer with its own P-256 signing key made at run time. Gated like the other
+//! PostgreSQL tests: they run only when `BBARIT_TEST_PG_URL` points at a throwaway server;
+//! every test migrates a fresh schema of its own.
 
 mod support;
 
@@ -820,7 +820,7 @@ async fn make_local_account(db: &Db, email: &str, nickname: &str) -> (Uuid, Stri
     (a.uid, tok.expose().to_string())
 }
 
-/// Stage M4j (S-W2): `accounts.email_verified` of the account holding `email`.
+/// `accounts.email_verified` of the account holding `email`.
 async fn email_verified(db: &Db, email: &str) -> bool {
     sqlx::query_scalar(&db.s("SELECT email_verified FROM @@.accounts WHERE email = $1"))
         .bind(email)
@@ -1538,7 +1538,7 @@ async fn a_local_cli_account_is_linked_and_other_providers_are_not() {
     assert_eq!(r.status, StatusCode::CONFLICT);
 }
 
-/// Stage M4j (S-W2): the same-company rule reads `accounts.email_verified`. Only a provider
+/// The same-company rule reads `accounts.email_verified`. Only a provider
 /// sign-in sets it, from whether the provider reported the stored address as verified; the
 /// operator's CLI (`account create`, `account link`) never does.
 #[tokio::test]
@@ -1642,8 +1642,8 @@ async fn only_a_provider_sign_in_marks_the_stored_email_verified() {
     assert!(!email_verified(&t.db, "typed@example.com").await);
 }
 
-/// Stage M4j (S-W2, review fix): a provider the operator does not trust for emails (no
-/// `trust_email_for`) puts nobody in a company, at sign-up or at a later sign-in.
+/// A provider the operator does not trust for emails (no `trust_email_for`) puts
+/// nobody in a company, at sign-up or at a later sign-in.
 #[tokio::test]
 async fn an_untrusted_provider_never_marks_the_email_verified() {
     let Some(url) = pg_url() else { return };
@@ -1688,7 +1688,7 @@ async fn an_email_change_at_the_provider_is_applied_when_free() {
     .await;
     let m = me(&t, &r.cookie("cosmea_session").unwrap()).await;
     assert_eq!(m.json()["account"]["email"], "old@example.com");
-    // Stage M4j (S-W2): the provider no longer reports the stored address: not verified.
+    // The provider no longer reports the stored address: not verified.
     assert!(!email_verified(&t.db, "old@example.com").await);
     // A free, verified, admitted address replaces it (audited without addresses).
     let r = github_signin(
@@ -1973,7 +1973,7 @@ async fn cookie_requests_that_change_state_need_csrf_and_bearer_requests_do_not(
         let r = send(&t.app, "POST", "/v1/me/runners", &h, body.clone()).await;
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{bad:?}");
     }
-    // Token and origin: a runner and its token, the way a person gets one before part 3.
+    // Token and origin: a runner and its token, the way a person gets one.
     let r = send(
         &t.app,
         "POST",
@@ -2298,7 +2298,7 @@ async fn a_hosted_domain_provider_needs_the_hd_claim() {
     assert_eq!(r.location(), "/auth/signup");
 }
 
-// ── Review follow-ups ────────────────────────────────────────────────
+// ── Origins, email trust, ID tokens, CSRF, limits ────────────────────
 
 /// A form POST as a browser sends it under a strict referrer policy: `Origin: null` with
 /// `Sec-Fetch-Site: same-origin`.

@@ -230,7 +230,7 @@ pub fn with_middleware(
         .layer(SetRequestIdLayer::new(id.clone(), MakeRequestUuid))
         .layer(
             TraceLayer::new_for_http()
-                // Path only: query strings may carry tokens in later stages.
+                // Path only: query strings may carry secrets (a sign-in's `code` and `state`).
                 .make_span_with(|req: &Request| {
                     let rid = req
                         .headers()

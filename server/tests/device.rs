@@ -1,6 +1,6 @@
-//! Device login (RFC 8628) against a real PostgreSQL (stage M1c part 3). Gated like the other
-//! Barycenter PostgreSQL tests (`BBARIT_TEST_PG_URL`, `BBARIT_TEST_PG_REQUIRED=1`); every test
-//! migrates a fresh schema of its own.
+//! Device login (RFC 8628) against a real PostgreSQL. Gated like the other Barycenter
+//! PostgreSQL tests (`BBARIT_TEST_PG_URL`, `BBARIT_TEST_PG_REQUIRED=1`); every test migrates a
+//! fresh schema of its own.
 
 mod support;
 

@@ -1,6 +1,6 @@
-//! The change stream (stage M1f): one `change_log` row per board change, written in the
-//! transaction of the write, so a runner can wait for work without polling the board and
-//! without spending model tokens. Decisions: stage M1f design notes (not in this repository).
+//! The change stream: one `change_log` row per board change, written in the transaction of
+//! the write, so a runner can wait for work without polling the board and without spending
+//! model tokens.
 //!
 //! - **What a row holds:** ids, seqs, kinds, state, type and the acting account. Never post or
 //!   task text: a client reads the details through the normal API.
@@ -766,7 +766,7 @@ const DETAIL_ACCOUNTS: [(&str, Option<&str>); 3] = [
     ("decidedBy", None),
 ];
 
-/// Piece O: null, in every task change, the actor and the accounts in the detail that worked on
+/// Null, in every task change, the actor and the accounts in the detail that worked on
 /// that task and are suspended or revoked now, unless `viewer` may see them
 /// ([`crate::worker_view`]). Read for every page and every streamed row: a stored row or the
 /// hub's copy never carries the answer. `slots` bounds how many callers read at once.
@@ -1175,8 +1175,8 @@ pub fn expired_of(team: &str, v: &Value) -> Vec<NewChange> {
         .unwrap_or_default()
 }
 
-/// A lease the server ended on the holder's behalf (stage M3a: `runner_gone`, `not_held`):
-/// a `task.expired` row with that reason, the task open again.
+/// A lease the server ended on the holder's behalf (`runner_gone`, `not_held`): a
+/// `task.expired` row with that reason, the task open again.
 pub fn ended(team: &str, seq: i64, reason: &str) -> NewChange {
     NewChange {
         team: team.to_string(),
@@ -1188,8 +1188,8 @@ pub fn ended(team: &str, seq: i64, reason: &str) -> NewChange {
     }
 }
 
-/// Tasks a transaction discarded (stage M3b, the answer's `discarded`: `{team, seq, reason,
-/// failures}`): one `task.discarded` row each, state `discarded`.
+/// Tasks a transaction discarded (the answer's `discarded`: `{team, seq, reason, failures}`):
+/// one `task.discarded` row each, state `discarded`.
 pub fn discarded_of(v: &Value) -> Vec<NewChange> {
     v.get("discarded")
         .and_then(Value::as_array)
@@ -1210,7 +1210,7 @@ pub fn discarded_of(v: &Value) -> Vec<NewChange> {
         .unwrap_or_default()
 }
 
-/// Stage M3c: the first decision on a task through the orphan fallback (the answer's
+/// The first decision on a task through the orphan fallback (the answer's
 /// `orphanFallback`: `{issuer, decision}`): one `task.orphan_fallback` row.
 pub fn orphan_of(team: &str, seq: i64, v: &Value) -> Option<NewChange> {
     let o = v.get("orphanFallback").filter(|o| o.is_object())?;
@@ -1227,7 +1227,7 @@ pub fn orphan_of(team: &str, seq: i64, v: &Value) -> Option<NewChange> {
     })
 }
 
-/// Stage M3c: a supervision answer (`supervise`: take, renew or release; `supervisor`: the
+/// A supervision answer (`supervise`: take, renew or release; `supervisor`: the
 /// lease acted on, `{account, name, epoch, until}`): `task.supervised` for a take or a renew,
 /// `task.supervision_released` for a release (`lifted` when an admin lifted another's lease).
 /// Ids and names only.
@@ -1261,7 +1261,7 @@ pub fn supervision_of(team: &str, seq: i64, v: &Value) -> Option<NewChange> {
     })
 }
 
-/// Stage M3c: a lease the server ended on the way (`supervisionEnded`: `{supervisor, name,
+/// A lease the server ended on the way (`supervisionEnded`: `{supervisor, name,
 /// epoch, reason}`; reasons `decided`, `decider_changed`, `holder_claimed`, `not_eligible`,
 /// `preempted`): one `task.supervision_released` row.
 pub fn supervision_ended_of(team: &str, seq: i64, v: &Value) -> Option<NewChange> {

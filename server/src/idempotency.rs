@@ -1,6 +1,4 @@
-//! Stage M3e: the `Idempotency-Key` header on board writes. Decisions:
-//! stage M3e design notes (the specification is the stage M1d design notes,
-//! "Idempotency-Key"; neither is in this repository).
+//! The `Idempotency-Key` header on board writes.
 //!
 //! - A key is 1–128 visible ASCII characters, per account. The first request with it runs and
 //!   its answer (status and the exact body bytes) is kept **in the same transaction as the
@@ -201,7 +199,7 @@ pub fn keeps(e: &BoardError) -> bool {
     e.is_refusal() && !from_a_race(e) && !temporary(e)
 }
 
-/// Stage M4a: refusals that end by themselves (the runner's pool frees up, the hold-limit
+/// Refusals that end by themselves (the runner's pool frees up, the hold-limit
 /// cooldown passes): a retry with the same key should run again, not replay them.
 pub fn temporary(e: &BoardError) -> bool {
     matches!(

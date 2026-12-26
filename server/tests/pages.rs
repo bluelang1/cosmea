@@ -1,4 +1,4 @@
-//! The account pages (stage M1c part 3) against a real PostgreSQL: who may see what, escaping,
+//! The account pages against a real PostgreSQL: who may see what, escaping,
 //! tokens shown once, confirmation steps, admin actions with the last-admin guard, the
 //! stylesheet and the security headers. Gated like the other PostgreSQL tests.
 

@@ -1,6 +1,5 @@
-//! Runner presence (stage M2a): `PUT /v1/runner/presence` (a runner says what it serves and how
-//! its pool stands) and `GET /v1/runners` (every signed-in member sees the runners).
-//! Decisions: stage M2a design notes (not in this repository).
+//! Runner presence: `PUT /v1/runner/presence` (a runner says what it serves and how its pool
+//! stands) and `GET /v1/runners` (every signed-in member sees the runners).
 //!
 //! - Only a runner token reports, and only for its own runner (the path names no runner). A
 //!   browser session gets 403.
@@ -12,13 +11,13 @@
 //! - One transaction: the database clock, the old row (locked), the upsert, and an audit row
 //!   `runner.presence` **only** when what the runner serves (products, types, repositories)
 //!   changed or the runner reported for the first time. Heartbeats write no audit row.
-//! - Stage M4a: `accepts` (`{scope: own|any, classes: [read|code]}`) and `isolation`
-//!   (`none|container`) say whether the runner takes other accounts' tasks; a client that
-//!   sends neither is own-only with no isolation. `secrets` is never accepted (422). A change
-//!   of either writes the `runner.presence` audit row too. Stage M4j (S-W1): `accepts.writeOnly`
-//!   (needs `classes` with `code`) lets another account's `bundle` `code` task go to a runner
-//!   without a container; a change of it writes the audit row too. The server enforces them at every
-//!   claim (`board_meta::foreign_refusal`), and caps the runner's open attempts at `poolMax`.
+//! - `accepts` (`{scope: own|any, classes: [read|code]}`) and `isolation` (`none|container`)
+//!   say whether the runner takes other accounts' tasks; a client that sends neither is
+//!   own-only with no isolation. `secrets` is never accepted (422). A change of either writes
+//!   the `runner.presence` audit row too. `accepts.writeOnly` (needs `classes` with `code`)
+//!   lets another account's `bundle` `code` task go to a runner without a container; a change
+//!   of it writes the audit row too. The server enforces them at every claim
+//!   (`board_meta::foreign_refusal`), and caps the runner's open attempts at `poolMax`.
 //! - `online` is computed when read: the latest report is younger than
 //!   [`PRESENCE_STALE_SECS`] by the database clock. Nothing about tokens is read or shown.
 
@@ -75,7 +74,7 @@ pub struct Limited {
     pub for_secs: i64,
 }
 
-/// Stage M4a: whose tasks the runner accepts besides its own account's.
+/// Whose tasks the runner accepts besides its own account's.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Accepts {
@@ -85,26 +84,26 @@ pub struct Accepts {
     /// The capability classes it takes for other accounts (`read`, `code`; never `secrets`).
     #[serde(default)]
     pub classes: Vec<String>,
-    /// Stage M4b: the most tokens a day (UTC) this runner gives other accounts' tasks
-    /// (absent: no limit declared). Its own account's work is never limited by it.
+    /// The most tokens a day (UTC) this runner gives other accounts' tasks (absent: no limit
+    /// declared). Its own account's work is never limited by it.
     #[serde(default)]
     pub daily_max_tokens: Option<i64>,
-    /// Stage M4b: the same for the server-computed cost, in dollars.
+    /// The same for the server-computed cost, in dollars.
     #[serde(default)]
     pub daily_max_cost_usd: Option<f64>,
-    /// Stage M4j (S-W1): the runner takes other accounts' `code` tasks in write-only mode
-    /// (a `bundle` workspace, a closed tool list, the result returned as an artifact) without
-    /// a container. Needs `classes` to contain `code`.
+    /// The runner takes other accounts' `code` tasks in write-only mode (a `bundle` workspace,
+    /// a closed tool list, the result returned as an artifact) without a container. Needs
+    /// `classes` to contain `code`.
     #[serde(default)]
     pub write_only: bool,
-    /// Stage M4j (S-W2): the runner takes other accounts' tasks only from issuers of its own
-    /// company (the server decides who that is, `company.rs`). Needs `scope` `any`.
+    /// The runner takes other accounts' tasks only from issuers of its own company (the server
+    /// decides who that is, `company.rs`). Needs `scope` `any`.
     #[serde(default)]
     pub company_only: bool,
 }
 
-/// Stage M4j (S-W2): the sign-in kind a runner reports for its product (informational: shown
-/// in `GET /v1/runners`, never trusted for any decision).
+/// The sign-in kind a runner reports for its product (informational: shown in
+/// `GET /v1/runners`, never trusted for any decision).
 pub const PLAN_KINDS: [&str; 4] = ["api_key", "cloud", "company", "consumer"];
 
 /// The body of `PUT /v1/runner/presence`.
@@ -126,13 +125,13 @@ pub struct PresenceBody {
     #[serde(default)]
     pub limited: Vec<Limited>,
     pub client_version: String,
-    /// Stage M4a: absent from older clients (own-only).
+    /// Absent from older clients (own-only).
     #[serde(default)]
     pub accepts: Option<Accepts>,
-    /// Stage M4a: `none` (default) or `container`.
+    /// `none` (default) or `container`.
     #[serde(default)]
     pub isolation: Option<String>,
-    /// Stage M4j (S-W2): one of [`PLAN_KINDS`]; absent from older clients.
+    /// One of [`PLAN_KINDS`]; absent from older clients.
     #[serde(default)]
     pub plan_kind: Option<String>,
 }
@@ -151,19 +150,19 @@ pub struct Presence {
     pub memory_free: Option<i64>,
     pub limited: Vec<(String, i64)>,
     pub client_version: String,
-    /// Stage M4a: `own` or `any`.
+    /// `own` or `any`.
     pub accepts_scope: String,
-    /// Stage M4a: sorted, unique, a subset of [`meta::FOREIGN_CLASSES`].
+    /// Sorted, unique, a subset of [`meta::FOREIGN_CLASSES`].
     pub accepts_classes: Vec<String>,
-    /// Stage M4a: `none` or `container`.
+    /// `none` or `container`.
     pub isolation: String,
-    /// Stage M4j (S-W1): `accepts.writeOnly` (false when absent).
+    /// `accepts.writeOnly` (false when absent).
     pub accepts_write_only: bool,
-    /// Stage M4j (S-W2): `accepts.companyOnly` (false when absent).
+    /// `accepts.companyOnly` (false when absent).
     pub accepts_company_only: bool,
-    /// Stage M4j (S-W2): `planKind` (None when absent).
+    /// `planKind` (None when absent).
     pub plan_kind: Option<String>,
-    /// Stage M4b: the declared daily cap for other accounts' work (None: none declared).
+    /// The declared daily cap for other accounts' work (None: none declared).
     pub foreign_daily_max_tokens: Option<i64>,
     pub foreign_daily_max_cost_micros: Option<i64>,
 }
@@ -526,8 +525,8 @@ async fn list_runners(
     let ctx = Ctx::read(&mut c, caller.request_id.clone())
         .await
         .map_err(|e| BoardError::Store(db_err(db, e)))?;
-    // Piece O: the runners of a suspended (or revoked) account are listed only to that account
-    // and to an active admin, by the score pages' own condition, in the list's statement.
+    // The runners of a suspended (or revoked) account are listed only to that account and to
+    // an active admin, by the score pages' own condition, in the list's statement.
     let admin = crate::worker_view::is_active_admin(db, &mut c, caller.account.uid).await?;
     let rows = sqlx::query(&db.s(&format!(
         "SELECT r.uid, r.name, a.uid AS owner_uid, a.nickname, p.products, p.types, p.repositories,
@@ -605,10 +604,9 @@ async fn list_runners(
                     "writeOnly": r.try_get::<bool, _>("accepts_write_only")?,
                     "companyOnly": r.try_get::<bool, _>("accepts_company_only")?,
                 },
-                // Stage M4j (S-W2): the runner's own word, informational only.
+                // The runner's own word, informational only.
                 "planKind": r.try_get::<Option<String>, _>("plan_kind")?,
-                // Stage M4b: its counted failures (read-only; `foreign`: on other accounts'
-                // tasks).
+                // Its counted failures (read-only; `foreign`: on other accounts' tasks).
                 "failures": {
                     "counted": r.try_get::<i64, _>("failures")?,
                     "foreign": r.try_get::<i64, _>("foreign_failures")?,
@@ -720,7 +718,7 @@ mod tests {
         assert_eq!(p.accepts_classes, vec!["code", "read"]);
         assert_eq!(p.isolation, "container");
         assert!(!p.accepts_write_only);
-        // Stage M4j: write-only needs the code class.
+        // Write-only needs the code class.
         let p =
             with(json!({ "accepts": { "scope": "any", "classes": ["code"], "writeOnly": true } }))
                 .check()

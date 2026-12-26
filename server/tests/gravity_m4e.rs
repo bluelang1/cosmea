@@ -1,10 +1,9 @@
-//! Stage M4e against a real PostgreSQL: gravity scores from the ledger. Plain `setup` (the
-//! server's real defaults): alice issues tasks another account may run, bob's runner opts in
-//! through the real presence API, outcomes go through the real board API, scores are read
-//! through `GET /v1/gravity/scores[/{subject}]`. Rows written straight into `gravity_events`
-//! stand for what the server wrote at another time (decay, old schema); the API never takes
-//! them from a client. Skipped without `BBARIT_TEST_PG_URL` (a failure with
-//! `BBARIT_TEST_PG_REQUIRED=1`).
+//! Gravity scores from the ledger, against a real PostgreSQL. Plain `setup` (the server's
+//! real defaults): alice issues tasks another account may run, bob's runner opts in through
+//! the real presence API, outcomes go through the real board API, scores are read through
+//! `GET /v1/gravity/scores[/{subject}]`. Rows written straight into `gravity_events` stand for
+//! what the server wrote at another time (decay, old schema); the API never takes them from a
+//! client. Skipped without `BBARIT_TEST_PG_URL` (a failure with `BBARIT_TEST_PG_REQUIRED=1`).
 
 mod support;
 
@@ -133,8 +132,8 @@ struct Team {
 }
 
 async fn team(url: &str) -> Team {
-    // Stage M4f: these scenarios fail another account's tasks on purpose; the automatic pause
-    // would stop them, so it is off here (`[pause] failures = 0`).
+    // These scenarios fail another account's tasks on purpose; the automatic pause would stop
+    // them, so it is off here (`[pause] failures = 0`).
     let t = setup_with(url, "bc_m4e", "", |c| c.pause.failures = 0).await;
     let mut out = Vec::new();
     for (nick, host) in [
@@ -240,7 +239,7 @@ async fn another_accounts_approvals_raise_and_repeats_from_the_same_approver_hal
     .await;
     assert_eq!(r.status, 404, "{}", r.body);
     // The runner and the profile get the same events (read by bob: not listed yet, so only
-    // bob's own account sees them; stage M4g).
+    // bob's own account sees them).
     let rv = subject(app, tb, &format!("runner:{}", f.bob_runner)).await;
     same_score(&rv["scoreMicros"], &v["scoreMicros"]);
     assert_eq!(rv["account"]["nickname"], "bob");
@@ -702,7 +701,7 @@ async fn ten_scored_events_list_a_subject_and_five_tasks_end_probation() {
             assert_eq!(v["scoredTasks"], 5);
         }
     }
-    // Only listed subjects (stage M4g): carol at 10, not dave at 9.
+    // Only listed subjects: carol at 10, not dave at 9.
     let list = scores(app, ta, "?kind=account").await;
     let rows = list["scores"].as_array().unwrap();
     assert_eq!(rows.len(), 1, "{list}");
@@ -753,7 +752,7 @@ async fn approvals_count_per_ordered_pair_and_the_read_bound_says_truncated() {
     let a = account(&t.db, "ann", false).await;
     let b = account(&t.db, "ben", false).await;
     let (_, tok) = runner(&t.db, &a, "laptop").await;
-    // Below the minimum each is read by its own account (stage M4g).
+    // Below the minimum each is read by its own account.
     let (_, btok) = runner(&t.db, &b, "desktop").await;
     let now = db_now(&t.db).await;
     // ann approves ben and ben approves ann: two ordered pairs, both at full weight.
@@ -922,7 +921,7 @@ async fn events_written_before_v20_are_kept_and_scored() {
     mdb.pool.close().await;
     let db = std::sync::Arc::new(Db::connect_lazy(&cfg, barycenter::db::Mode::Serve));
     let app = app_for(&db, &cfg);
-    // Below the minimum: read by bob's own account (stage M4g).
+    // Below the minimum: read by bob's own account.
     let (_, tok) = runner(&db, &bob, "laptop").await;
     let v = subject(&app, &tok, &format!("account:{}", bob.uid)).await;
     assert_eq!(

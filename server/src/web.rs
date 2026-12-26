@@ -1,8 +1,8 @@
-//! Browser sign-in (stage M1c part 2): `/auth/*` and the sign-in page at `/`. Pages use the
-//! layout in [`crate::ui`] (everything escaped, a strict Content-Security-Policy with no script
-//! at all, `nosniff`, `Referrer-Policy: same-origin`, `no-store`, `frame-ancestors 'none'`);
-//! their text lives in [`crate::strings`]. The account pages are in [`crate::pages`], device
-//! login in [`crate::device`] (stage M1c part 3).
+//! Browser sign-in: `/auth/*` and the sign-in page at `/`. Pages use the layout in
+//! [`crate::ui`] (everything escaped, a strict Content-Security-Policy with no script at all,
+//! `nosniff`, `Referrer-Policy: same-origin`, `no-store`, `frame-ancestors 'none'`); their
+//! text lives in [`crate::strings`]. The account pages are in [`crate::pages`], device login
+//! in [`crate::device`].
 //!
 //! Flow: `/auth/{provider}/start` stores a pending login (hash of `state`, PKCE verifier,
 //! nonce for OpenID Connect, a same-origin `return_to`) for 10 minutes, puts `state` in a
@@ -10,7 +10,7 @@
 //! requires the cookie and the query's `state` to be equal (constant time), deletes the
 //! pending login (single use: deleted before anything else happens), exchanges the code with
 //! the verifier and then, in one transaction, applies the membership rule and the account
-//! linking rules (notes-m1c.md, part 2). A new person picks a nickname at `/auth/signup`.
+//! linking rules. A new person picks a nickname at `/auth/signup`.
 //!
 //! All of it is rate limited per client address ([`crate::ratelimit`]).
 
@@ -707,8 +707,8 @@ async fn finish(
                 a.email = email.clone();
             } else if a.email != email && !admits(&a.email, &si.membership) {
                 // The new address is held by another account and the stored one is no
-                // longer admitted: the stored one cannot carry this sign-in. Stage M4j
-                // (S-W2, review fix): nor does it stay verified for the same-company rule.
+                // longer admitted: the stored one cannot carry this sign-in, nor does it stay
+                // verified for the same-company rule.
                 accounts::set_email_verified(db, &mut tx, a.uid, false).await?;
                 let detail = json!({ "provider": provider, "reason": "not admitted" });
                 let target = format!("account:{}", a.uid);
@@ -802,9 +802,9 @@ async fn finish(
             }
         },
     };
-    // Stage M4j (S-W2): the stored email counts for the same-company rule only while the
-    // provider reports it verified (every address in `ident.emails` is verified) and the
-    // operator trusts this provider's emails (`trust_email_for`, any value; review fix).
+    // The stored email counts for the same-company rule only while the provider reports it
+    // verified (every address in `ident.emails` is verified) and the operator trusts this
+    // provider's emails (`trust_email_for`, any value).
     let verified = (trust.link || trust.admin) && ident.emails.contains(&account.email);
     accounts::set_email_verified(db, &mut tx, account.uid, verified).await?;
     let admin_ok = trust.admin && trusted(&account.email);
@@ -846,7 +846,7 @@ async fn signed_in(
         account: Some(account.uid),
         runner: None,
     };
-    // Promote only; never demote automatically (notes-m1c.md).
+    // Promote only; never demote automatically.
     if admin_ok && !account.is_admin() && si.membership.is_admin(&account.email) {
         account = accounts::promote(&st.db, tx, ctx, actor, account.uid).await?;
     }
@@ -1038,8 +1038,8 @@ async fn signup_submit(
     };
     let done = async {
         accounts::set_provider_issuer(&st.db, &mut tx, account.uid, &s.issuer).await?;
-        // Stage M4j (S-W2): a sign-up's address is one the provider reported verified; it
-        // counts only when the operator trusts this provider's emails (review fix).
+        // A sign-up's address is one the provider reported verified; it counts for the
+        // same-company rule only when the operator trusts this provider's emails.
         accounts::set_email_verified(&st.db, &mut tx, account.uid, trust.link || trust.admin)
             .await?;
         sqlx::query(&st.db.s("DELETE FROM @@.pending_signups WHERE id_hash = $1"))

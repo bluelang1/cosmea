@@ -1,6 +1,6 @@
-//! Stage M4g against a real PostgreSQL: the read-only score dashboard (`/scores`) and profiles
-//! (`/scores/{subject}`). Ledger rows are written straight into `gravity_events` (standing for
-//! what the server wrote; the API never takes them from a client), as in `gravity_m4e.rs`.
+//! The read-only score dashboard (`/scores`) and profiles (`/scores/{subject}`), against a
+//! real PostgreSQL. Ledger rows are written straight into `gravity_events` (standing for what
+//! the server wrote; the API never takes them from a client), as in `gravity_m4e.rs`.
 //! `[gravity] min_events` is 3 here so a listed subject needs only a few rows. Skipped without
 //! `BBARIT_TEST_PG_URL` (a failure with `BBARIT_TEST_PG_REQUIRED=1`).
 
@@ -441,7 +441,7 @@ async fn the_dashboard_lists_only_members_above_the_minimum_and_never_emails() {
         assert_eq!(r.status, 403, "{path}: {}", r.body);
     }
 
-    // Read-only: no other method on either path (405, as notes-m4g says).
+    // Read-only: no other method on either path (405).
     for path in ["/scores".to_string(), p.clone()] {
         for m in ["POST", "PUT", "DELETE", "PATCH"] {
             let r = send(&t.app, m, &path, &[("cookie", cookie.clone())], None).await;

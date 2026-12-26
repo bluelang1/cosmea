@@ -889,7 +889,7 @@ async fn a_plain_question_post_still_works_and_is_not_linked() {
     let tm = "plain";
     let n = add(app, ta, tm, json!({ "title": "one" })).await;
     claim(app, tb, tm, n).await;
-    // What the M2 client's ask_question sends today.
+    // What the client's ask_question sends today.
     let r = call(
         app,
         tb,

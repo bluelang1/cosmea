@@ -4,7 +4,7 @@
 //! These are plain text: the page code escapes them (and every value put into them) before
 //! they reach HTML. Nothing here is HTML.
 
-// ── Sign-in (part 2 messages) ────────────────────────────────────────
+// ── Sign-in messages ─────────────────────────────────────────────────
 
 pub const MSG_STATE: &str = "This sign-in link has expired, was already used, or was opened in another browser. Start again.";
 pub const MSG_UPSTREAM: &str =

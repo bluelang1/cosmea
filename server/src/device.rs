@@ -1,6 +1,5 @@
-//! Device login for the `cosmea` CLI (stage M1c part 3): the OAuth 2.0 Device Authorization
-//! Grant (RFC 8628) between a computer without a browser session and a person signed in on the
-//! web pages.
+//! Device login for the `cosmea` CLI: the OAuth 2.0 Device Authorization Grant (RFC 8628)
+//! between a computer without a browser session and a person signed in on the web pages.
 //!
 //! 1. The CLI calls `POST /auth/device/code` (`runner_name`, `client_name`, `client_version`; no
 //!    credentials) and gets a `device_code` (256 random bits; only its SHA-256 is stored), a

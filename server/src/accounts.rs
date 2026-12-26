@@ -808,7 +808,7 @@ pub async fn set_provider_issuer(
     Ok(())
 }
 
-/// Stage M4j (S-W2): record whether the account's stored email is verified
+/// Record whether the account's stored email is verified
 /// (`accounts.email_verified`, read by the same-company rule, `company.rs`). Called only at a
 /// provider sign-in, with whether the provider reported the stored address as verified in it;
 /// the operator's CLI (`account create`, `account link`) never sets it.
@@ -844,9 +844,9 @@ pub async fn lock_by_email(db: &Db, c: &mut PgConnection, email: &str) -> Result
 /// Give `uid` another sign-in (provider, its issuer and subject), for good, and end the
 /// account's browser sessions (they were made through the old sign-in). Writes `account.link`
 /// with the old and new provider names and the sessions ended (never an email).
-/// `(provider, subject)` already used by another account is a conflict. Stage M4j (S-W2,
-/// review fix): the email is no longer counted as verified until the new sign-in reports it
-/// (a sign-in through the web sets it right after linking).
+/// `(provider, subject)` already used by another account is a conflict. The email is
+/// no longer counted as verified until the new sign-in reports it (a sign-in through the web
+/// sets it right after linking).
 #[allow(clippy::too_many_arguments)]
 pub async fn link(
     db: &Db,
@@ -946,7 +946,7 @@ pub async fn change_email(
 }
 
 /// Make a member an admin because its email is in `admin_emails` (at sign-in). Writes
-/// `account.promote`. Demotion is never automatic (see notes-m1c.md).
+/// `account.promote`. Demotion is never automatic.
 pub async fn promote(
     db: &Db,
     c: &mut PgConnection,

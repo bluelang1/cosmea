@@ -1,5 +1,4 @@
-//! Stage M4e: gravity scores from the append-only ledger (`gravity_events`). Decisions and the
-//! exact formula: stage M4e design notes (not in this repository).
+//! Gravity scores from the append-only ledger (`gravity_events`).
 //!
 //! - [`score`] is a pure function over events (no I/O, no clock, no floats): the same events
 //!   in any order give the same result on any machine.
@@ -863,7 +862,7 @@ mod tests {
 
     #[test]
     fn the_worked_example_of_notes_m4e_holds_to_the_micro_point() {
-        // Stage M4e design notes (not in this repository), "Worked example".
+        // A worked example of the formula: approvals and rejections of one worker.
         let mut e3 = ev(3, 5, "work_approved", 1, Some(2));
         e3.task_uid = "t3".into();
         let evs = vec![

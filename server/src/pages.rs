@@ -1,11 +1,11 @@
-//! The account pages (stage M1c part 3), server-rendered HTML that works without JavaScript:
+//! The account pages, server-rendered HTML that works without JavaScript:
 //!
 //! - `/account`: who you are (nickname, own email, role, state with the suspension reason when
 //!   one was given, sign-in provider, member since), a placeholder for gravity, sign-out.
 //! - `/account/computers`: your runners; add one (its token is shown once, on the result page),
 //!   replace a token and remove a computer, each through a confirmation page.
 //! - `/account/sessions`: your browser sessions; sign out the others.
-//! - `/approvals` (stage M3g): the approval requests the signed-in person may decide, each with
+//! - `/approvals`: the approval requests the signed-in person may decide, each with
 //!   its exact action in a `<pre>` block (escaped: it is untrusted text from a worker's runner)
 //!   and Approve / Deny buttons (a form POST with the CSRF token, through the API's own job).
 //! - `/admin/accounts`: admins only; suspend, lift and revoke through confirmation pages, using
@@ -65,9 +65,9 @@ pub fn routes() -> Router<AppState> {
             "/admin/accounts/{uid}/{action}",
             get(admin_confirm).post(admin_act),
         )
-        // Step M4l: the task page with its returned work, and confirm / reject.
+        // The task page with its returned work, and confirm / reject.
         .merge(crate::landing_page::routes())
-        // Stage M4g: the read-only score dashboard and profiles.
+        // The read-only score dashboard and profiles.
         .merge(crate::dashboard::routes())
 }
 
@@ -1176,7 +1176,7 @@ async fn admin_act(
     }
 }
 
-// ── /approvals (stage M3g) ───────────────────────────────────────────
+// ── /approvals ───────────────────────────────────────────────────────
 
 /// The board caller of a signed-in browser (a person: no runner).
 pub(crate) fn person(me: &Signed, headers: &HeaderMap) -> crate::auth::Caller {

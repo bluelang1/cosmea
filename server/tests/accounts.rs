@@ -1,5 +1,5 @@
-//! Accounts, runners and tokens against a real PostgreSQL (stage M1c part 1). Gated like
-//! `pg.rs`: they run only when `BBARIT_TEST_PG_URL` points at a throwaway server, and
+//! Accounts, runners and tokens against a real PostgreSQL. Gated like `pg.rs`: they run only
+//! when `BBARIT_TEST_PG_URL` points at a throwaway server, and
 //! `BBARIT_TEST_PG_REQUIRED=1` turns a missing URL into a failure. Every test migrates a fresh
 //! schema of its own and leaves it in the throwaway server.
 

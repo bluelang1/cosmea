@@ -570,7 +570,7 @@ async fn a_version_14_database_migrates_to_15_with_no_keys() {
     }
 }
 
-// ── 6. Review follow-ups ─────────────────────────────────────────────────
+// ── 6. Refusals after a write ────────────────────────────────────────────
 
 /// What a team's rows look like (change rows, store task state and lease, open attempts,
 /// audit rows): a refused request must leave all of it as it found it.

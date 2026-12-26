@@ -1,5 +1,5 @@
-//! Browser sessions (stage M1c part 2): a random 256-bit id in a cookie, only its SHA-256 in
-//! the `sessions` table, an idle and an absolute end measured by the database clock.
+//! Browser sessions: a random 256-bit id in a cookie, only its SHA-256 in the `sessions`
+//! table, an idle and an absolute end measured by the database clock.
 //!
 //! - Cookies: `HttpOnly`, `SameSite=Lax`, `Path=/`; with an https `public_url` also `Secure`
 //!   and the `__Host-` name prefix (no `Domain`, so no subdomain can set or read them).
