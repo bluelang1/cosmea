@@ -1,4 +1,4 @@
-//! Step S-R1 (M4l) against a real PostgreSQL and a temporary artifact folder: the check round
+//! Against a real PostgreSQL and a temporary artifact folder: the check round
 //! trip. Alice (A) issues bundle tasks and runs their checks on her runners; Bob (B) works on
 //! them write-only and asks for checks; Carol (C) is a third member (a container runner).
 //! Plain `setup_with` (the server's real defaults, the automatic pause off so the lease
@@ -703,7 +703,7 @@ async fn an_open_check_expires_or_closes_with_its_attempt_and_counts_against_nob
     );
 }
 
-// ── 4. Review fixes: pair caps, the gate row, checkpoints, deadlines, output ──
+// ── 4. Pair caps, the gate row, checkpoints, deadlines, output ──
 
 #[tokio::test]
 async fn one_executor_cannot_loop_releases_to_queue_unbounded_checks() {

@@ -1,4 +1,4 @@
-//! Stage M4j step S-W2 against a real PostgreSQL: the same-company mark. A runner that declares
+//! Against a real PostgreSQL: the same-company mark. A runner that declares
 //! `accepts.companyOnly` gets other accounts' tasks only from issuers of its own company: the
 //! domain of both accounts' **verified** emails, lower-cased, exactly equal, and not a public
 //! mail domain. Bob (example.com, verified) runs company-only; Alice (example.com, verified)
@@ -588,7 +588,7 @@ async fn blocks_pause_and_write_only_rules_still_apply_with_company_only() {
     let Some(url) = pg_url() else { return };
     let f = fx(&url).await;
     let (app, db, ta, tb, td, tm) = (&f.t.app, &f.t.db, &f.ta, &f.tb, &f.td, "rules");
-    // S-W1: a same-company code task still needs a bundle workspace and a stored base.
+    // A same-company code task still needs a bundle workspace and a stored base.
     let git = add(
         app,
         ta,
@@ -607,7 +607,7 @@ async fn blocks_pause_and_write_only_rules_still_apply_with_company_only() {
     let o = bundle_task(app, td, tm).await;
     assert_not_same_company(&op(app, tb, tm, o, "claim", json!({})).await);
     base(app, ta, tm, n).await;
-    // M4f: the issuer's block still refuses a same-company runner (as "not offered").
+    // The issuer's block still refuses a same-company runner (as "not offered").
     let r = call(
         app,
         ta,
@@ -624,7 +624,7 @@ async fn blocks_pause_and_write_only_rules_still_apply_with_company_only() {
     let path = format!("/v1/me/blocks/{}", f.bob.uid);
     let r = call(app, ta, "DELETE", &path, None).await;
     assert!(r.status.is_success(), "{}", r.body);
-    // M4f: a paused runner takes nothing foreign, same company or not.
+    // A paused runner takes nothing foreign, same company or not.
     sqlx::query(&db.s(
         "INSERT INTO @@.failure_counts (kind, subject, counted, foreign_counted, paused_until, paused_at, pause_reason)
          VALUES ('runner', $1, 0, 0, clock_timestamp() + interval '1 hour', clock_timestamp(), 'test')",

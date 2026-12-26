@@ -1,4 +1,4 @@
-//! Step M4l, the landing page, against a real PostgreSQL and a temporary artifact folder: the
+//! The landing page, against a real PostgreSQL and a temporary artifact folder: the
 //! task page's "Returned work" section for the issuer's session (marks, findings, reason, check
 //! output, the Confirm and Reject forms), hostile text rendered inert, the forms going through
 //! the API's own job (CSRF, the checkbox, the revision, POST-redirect-GET), and what other

@@ -53,7 +53,7 @@ fn spec(dir: &Path) -> StartSpec {
     }
 }
 
-/// The next event that is not progress (stage M2e: every other line is one).
+/// The next event that is not progress (every other line is one).
 async fn next(w: &mut Worker) -> Event {
     loop {
         let e = tokio::time::timeout(Duration::from_secs(30), w.events.recv())

@@ -1,6 +1,5 @@
-//! The MCP endpoint (stage M1f): `POST /mcp`, the board as Model Context Protocol tools, so any
-//! agent product can use it. Decisions and what was left out: stage M1f design notes
-//! (not in this repository).
+//! The MCP endpoint: `POST /mcp`, the board as Model Context Protocol tools, so any
+//! agent product can use it.
 //!
 //! - **Transport:** Streamable HTTP, JSON responses only (no SSE responses, no `GET` stream,
 //!   no sessions: `GET` and `DELETE` answer 405). Dual-era: a request carrying the modern
@@ -933,7 +932,7 @@ fn facts(v: &Value) -> Value {
         }
         out.insert("task".into(), Value::Object(task));
     }
-    // Stage M3d: questions by id, task, state and times (their text is board data).
+    // Questions by id, task, state and times (their text is board data).
     let q_facts = |q: &Value| {
         json!({ "id": q.get("id"), "team": q.get("team"), "task": q.get("task"), "state": q.get("state"),
                 "askedAt": q.get("askedAt"), "timeoutAt": q.get("timeoutAt") })
@@ -947,7 +946,7 @@ fn facts(v: &Value) -> Value {
             Value::Array(list.iter().map(q_facts).collect()),
         );
     }
-    // Stage M3g: approval requests by id, task, state, risk and times (the summary is data).
+    // Approval requests by id, task, state, risk and times (the summary is data).
     let a_facts = |a: &Value| {
         let mut f = json!({ "id": a.get("id"), "team": a.get("team"), "task": a.get("task"),
                 "state": a.get("state"), "risk": a.get("risk"), "rule": a.get("rule"),
@@ -1036,7 +1035,7 @@ impl Envelope {
     }
 }
 
-/// (origin, computer, written-by) of M1e's `origin` object.
+/// (origin, computer, written-by) of the `origin` object.
 fn origin_of(o: &Value) -> Option<(String, Option<String>, String)> {
     let o = o.as_object()?;
     let nick = o

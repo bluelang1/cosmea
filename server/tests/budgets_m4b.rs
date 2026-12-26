@@ -1,4 +1,4 @@
-//! Stage M4b against a real PostgreSQL: budgets and prices on the server. The server prices
+//! Against a real PostgreSQL: budgets and prices on the server. The server prices
 //! reported tokens itself (the runner's own cost number is kept, never used for a limit), keeps
 //! a daily ledger per issuer account and per runner's foreign work (deltas of cumulative
 //! reports), refuses claims past an issuer's daily limit or a runner's declared foreign cap
@@ -625,7 +625,7 @@ async fn counted_failures_are_recorded_per_runner_and_per_account() {
         .await;
         assert_eq!(r.status, 200, "{}", r.body);
     }
-    // The task's own count is as before M4b (every counted failure).
+    // The task's own count is as before budgets (every counted failure).
     assert_eq!(show(app, ta, tm, n).await["failuresSinceReset"], 3);
     assert_eq!(failures(db, "runner", f.bob.1).await, (2, 2));
     assert_eq!(failures(db, "account", f.bob.0.uid).await, (2, 2));
@@ -743,7 +743,7 @@ async fn a_version_17_database_with_usage_migrates_to_18_and_counts_only_new_usa
     drop(guard);
 }
 
-// ── 8. Review fixes: a foreign over-report, cost clauses, overrides, usage.models ──
+// ── 8. A foreign over-report, cost clauses, overrides, usage.models ──
 
 #[tokio::test]
 async fn a_foreign_over_report_adds_at_most_the_task_budget_to_the_issuer() {

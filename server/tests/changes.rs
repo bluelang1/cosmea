@@ -1,4 +1,4 @@
-//! Stage M1f against a real PostgreSQL: the change stream (`GET /v1/stream`) and the paged
+//! Against a real PostgreSQL: the change stream (`GET /v1/stream`) and the paged
 //! read (`GET /v1/changes`). Skipped without `BBARIT_TEST_PG_URL` (a failure with
 //! `BBARIT_TEST_PG_REQUIRED=1`).
 

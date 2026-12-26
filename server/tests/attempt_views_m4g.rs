@@ -1,4 +1,4 @@
-//! Piece O (M4g follow-up) against a real PostgreSQL: the board names a suspended or revoked
+//! Against a real PostgreSQL: the board names a suspended or revoked
 //! worker only to that account, the task's issuer account and an active admin; `/v1/runners`
 //! lists a suspended account's runners only to that account and an active admin.
 //!

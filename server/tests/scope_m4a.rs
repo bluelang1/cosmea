@@ -1,4 +1,4 @@
-//! Stage M4a against a real PostgreSQL: trust scope and capability class, enforced by the
+//! Against a real PostgreSQL: trust scope and capability class, enforced by the
 //! server at every claim path (direct claim, claim-next typed and untyped, MCP), foreign
 //! attempts, the hold limit for them, and the per-runner pool cap. Two accounts in one team;
 //! plain `setup` (the server's real defaults, no test opt-in). Skipped without
@@ -385,7 +385,7 @@ async fn code_with_a_local_workspace_is_never_granted_even_with_isolation_contai
         .unwrap()
         .contains("workspace bundle"));
     assert!(next(app, tb, tm, json!({})).await.json()["task"].is_null());
-    // Stage M4j (S-W1): a container no longer opens another account's code task with a local
+    // A container no longer opens another account's code task with a local
     // workspace (only a bundle one goes, see writeonly_m4j.rs).
     assert!(present(
         app,
@@ -480,7 +480,7 @@ async fn scope_and_capability_change_only_by_issuer_or_decider_and_never_while_h
     let r = op(app, tb, tm, n, "edit", json!({ "capability": "secrets" })).await;
     assert_eq!(code(&r), (403, "forbidden".into()), "{}", r.body);
     assert_eq!(show(app, ta, tm, n).await["capability"], "read");
-    // Review fix: a named decider may only narrow, never widen.
+    // A named decider may only narrow, never widen.
     let decider = format!("lead:{}", bob_uid(&f.t.db).await);
     let m = add(
         app,
@@ -830,7 +830,7 @@ async fn a_version_16_database_migrates_to_17_with_the_safe_defaults() {
     .await
     .unwrap();
     assert_eq!((s.as_str(), c.len(), i.as_str()), ("own", 0, "none"));
-    // Review fix: an attempt made before v17 by another account than the issuer is foreign,
+    // An attempt made before v17 by another account than the issuer is foreign,
     // and the hold limit applies to it from its own claim time; alice's own attempt is not.
     let foreign: Vec<(i64, bool)> = sqlx::query_as(&mdb.s(
         "SELECT m.seq, x.is_foreign FROM @@.task_attempts x JOIN @@.task_meta m ON m.task_uid = x.task_uid ORDER BY m.seq",
@@ -838,7 +838,7 @@ async fn a_version_16_database_migrates_to_17_with_the_safe_defaults() {
     .fetch_all(&mdb.pool)
     .await
     .unwrap();
-    // Re-review fix: the no-issuer task's attempt is nobody's foreign work.
+    // The no-issuer task's attempt is nobody's foreign work.
     assert_eq!(foreign, vec![(1, true), (2, false), (3, false)]);
     let s = barycenter::sweeper::sweep_once(&db).await.unwrap();
     assert_eq!(s.hold_limited, 1, "{s:?}");
@@ -866,7 +866,7 @@ async fn a_version_16_database_migrates_to_17_with_the_safe_defaults() {
     }
 }
 
-// ── 8. Review fixes ──────────────────────────────────────────────────────
+// ── 8. More cases ──────────────────────────────────────────────────────
 
 #[tokio::test]
 async fn after_the_hold_limit_that_accounts_runners_wait_out_the_cooldown() {

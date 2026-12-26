@@ -1,4 +1,4 @@
-//! Stage M3c against a real PostgreSQL: the supervision lease of a task (take, renew,
+//! Against a real PostgreSQL: the supervision lease of a task (take, renew,
 //! release, the holder-only approve and reject, a stale `supervisorEpoch`, admins lifting a
 //! lease), the orphan fallback of an issuer-decided task whose issuer shows no lead activity,
 //! what counts as lead activity, and the decider's force-release. Skipped without
@@ -1055,7 +1055,7 @@ async fn a_version_11_database_migrates_to_12_with_nobody_silent_and_nothing_sup
     .unwrap();
 }
 
-// ── 6. Review fixes ──────────────────────────────────────────────────────
+// ── 6. More cases ──────────────────────────────────────────────────────
 
 /// The task's stored supervision row: (holder, lease end is in the future, epoch).
 async fn sup_row(db: &Db, team: &str, seq: i64) -> (Option<uuid::Uuid>, Option<bool>, i64) {

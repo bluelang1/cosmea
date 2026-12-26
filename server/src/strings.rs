@@ -71,7 +71,7 @@ pub const NAV_COMPUTERS: &str = "Computers";
 pub const NAV_SESSIONS: &str = "Sessions";
 pub const NAV_ADMIN: &str = "Admin";
 pub const NAV_APPROVALS: &str = "Approvals";
-// Stage M3g: the /approvals page.
+// The /approvals page.
 pub const T_APPROVALS: &str = "Approval requests";
 pub const APPROVALS_INTRO: &str = "A worker's runner refused an action its permission profile does not allow, and asks whether it may run it. Approving lets the worker run exactly the action shown below, once. Denying, or letting the request expire, tells the worker it may not; it carries on without it.";
 pub const APPROVALS_NONE: &str = "Nothing waits for your decision.";
@@ -260,7 +260,7 @@ pub const DEV_ACCOUNT_INACTIVE: &str =
     "This account is suspended or revoked, so it cannot approve a computer.";
 pub const UNKNOWN_ADDRESS: &str = "unknown";
 
-// ── Task page and returned work (step M4l) ───────────────────────────
+// ── Task page and returned work ───────────────────────────
 
 pub const T_TASK: &str = "Task";
 pub const LP_TEAM: &str = "Team";
@@ -340,7 +340,7 @@ pub const LP_KINDS: [(&str, &str); 12] = [
 ];
 pub const LP_KIND_UNKNOWN: &str = "A kind this page does not know: look at it closely.";
 
-// ── Stage M4g: the score dashboard (read-only) ───────────────────────
+// ── The score dashboard (read-only) ───────────────────────
 
 pub const NAV_SCORES: &str = "Scores";
 pub const T_SCORES: &str = "Scores";
@@ -418,7 +418,7 @@ mod tests {
         assert!(DEV_WARN.contains("Only approve if you started this login yourself."));
     }
 
-    /// Step M4l: every text of the task page exists (English is the only language this module
+    /// Every text of the task page exists (English is the only language this module
     /// has) and is plain text.
     #[test]
     fn landing_page_texts_exist_and_are_plain() {

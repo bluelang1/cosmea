@@ -1,4 +1,4 @@
-//! Stage M3d against a real PostgreSQL: a worker asks a question about its task (fenced, the
+//! Against a real PostgreSQL: a worker asks a question about its task (fenced, the
 //! task blocked with its lease kept), a decider or the supervision holder answers, the asking
 //! runner withdraws, a question closes when its attempt ends, the sweeper expires a question
 //! nobody answered (the task released, not counted as a failure), `waiting=me`, and the MCP
@@ -172,7 +172,7 @@ async fn overdue(db: &Db, id: i64) {
     .unwrap();
 }
 
-/// Age the open attempt's heartbeat and every runner's signs of life (as M3a's tests do).
+/// Age the open attempt's heartbeat and every runner's signs of life (as the fencing tests do).
 async fn age(db: &Db, team: &str, seq: i64, heartbeat_secs: i64, presence_secs: Option<i64>) {
     sqlx::query(&db.s(
         "UPDATE @@.task_attempts SET last_heartbeat_at = clock_timestamp() - make_interval(secs => $3)
@@ -543,7 +543,7 @@ async fn under_a_supervision_lease_only_the_holder_answers() {
     )
     .await;
     assert_eq!(r.status, 200, "{}", r.body);
-    // Answering is lead activity (as M3c defines it).
+    // Answering is lead activity (as supervision defines it).
     let fresh: bool = sqlx::query_scalar(&t.db.s(
         "SELECT last_lead_activity_at > clock_timestamp() - interval '1 minute' FROM @@.accounts WHERE uid = $1",
     ))
@@ -952,7 +952,7 @@ async fn a_version_12_database_migrates_to_13_with_no_questions() {
         .unwrap();
 }
 
-// ── 8. Review fixes ───────────────────────────────────────────────────────
+// ── 8. More cases ───────────────────────────────────────────────────────
 
 async fn setup_orphan(url: &str) -> T {
     setup_open_with(url, "bc_m3d", "", |cfg| {

@@ -1,4 +1,4 @@
-//! Stage M3a against a real PostgreSQL: worker writes bound to the runner that holds the open
+//! Against a real PostgreSQL: worker writes bound to the runner that holds the open
 //! attempt, the complete lease tick, and the sweeper (expiry without readers, rescue of a dead
 //! runner's task). Skipped without `BBARIT_TEST_PG_URL` (a failure with
 //! `BBARIT_TEST_PG_REQUIRED=1`).
@@ -175,7 +175,7 @@ fn presence() -> Value {
         "products": ["claude"], "types": ["implement"], "repositories": ["cosmea"],
         "poolMin": 0, "poolMax": 1, "workersIdle": 0, "workersBusy": 1,
         "limited": [], "clientVersion": "0.1.0",
-        // Stage M4a: these runners work on other accounts' tasks.
+        // These runners work on other accounts' tasks.
         "accepts": { "scope": "any", "classes": ["read"] },
     })
 }

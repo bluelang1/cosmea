@@ -154,7 +154,7 @@ async fn serve(cfg: Config) -> Result<(), String> {
     if let Some(w) = cfg.price_warning() {
         tracing::warn!("{w}");
     }
-    // Stage M4c: the artifact store is made here only (absent or empty `dir` and
+    // The artifact store is made here only (absent or empty `dir` and
     // `init_if_empty`); otherwise it must already hold its marker, or it stays unavailable.
     if let Some(a) = &cfg.artifacts {
         match barycenter::artifacts::init(a) {

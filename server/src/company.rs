@@ -1,4 +1,4 @@
-//! Stage M4j step S-W2: the "same company" rule (owner decision of 2026-11-28).
+//! The "same company" rule (owner decision of 2026-11-28).
 //!
 //! Two accounts are the same company when the domains after `@` of their **verified** emails
 //! are exactly equal: the full domain, lower-cased, nothing else. No sub-domain matching

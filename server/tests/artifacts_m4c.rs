@@ -1,4 +1,4 @@
-//! Stage M4c against a real PostgreSQL and a temporary folder: the artifact store and the
+//! Against a real PostgreSQL and a temporary folder: the artifact store and the
 //! `bundle` workspace. Three accounts: Alice (A, the issuer), Bob (B, the executor) and Carol
 //! (C, a member with no part in the task). Plain `setup` (the server's real defaults); scope
 //! and accepts are declared through the API. Skipped without `BBARIT_TEST_PG_URL` (a failure
@@ -131,7 +131,7 @@ async fn add(app: &Router, tok: &str, team: &str, body: Value) -> i64 {
 
 /// A bundle task anyone may run (code class), issued by `tok`.
 async fn bundle_task(app: &Router, tok: &str, team: &str, more: Value) -> i64 {
-    // S-R2: another account takes a bundle task only when it has review.
+    // Another account takes a bundle task only when it has review.
     let mut body = json!({ "title": "bundle work", "workspace": "bundle", "scope": "any", "capability": "code", "review": true });
     for (k, v) in more.as_object().unwrap() {
         body[k] = v.clone();
@@ -1086,7 +1086,7 @@ async fn a_version_18_database_migrates_to_19_and_takes_bundle_tasks() {
     drop(guard);
 }
 
-// ── 9. Review fixes: mid-stream rechecks, races, dropped uploads, an unavailable folder ──
+// ── 9. Mid-stream rechecks, races, dropped uploads, an unavailable folder ──
 
 /// A body fed chunk by chunk by the test.
 fn chan_body() -> (tokio::sync::mpsc::Sender<Bytes>, Body) {
@@ -1148,7 +1148,7 @@ async fn rights_lost_while_the_body_streams_end_the_upload_with_nothing_left() {
     let data = vec![5u8; 2000];
     // A checkpoint whose attempt is released mid-stream.
     let n = bundle_task(app, ta, tm, json!({})).await;
-    // Stage M4j (S-W1): another account's runner claims a bundle task only once its base is
+    // Another account's runner claims a bundle task only once its base is
     // stored, so each task here has one stored base (and its file) that stays.
     stored(app, ta, tm, n, "base", None, b"base n").await;
     let e = claim(app, tb, tm, n).await;

@@ -1,4 +1,4 @@
-//! Step S-R2 (M4l) against a real PostgreSQL and a temporary artifact folder: the neutral
+//! Against a real PostgreSQL and a temporary artifact folder: the neutral
 //! no-changes ending of another account's bundle attempt (part A), allowed paths, the landing
 //! record and the approve gate (part B). Alice (A) issues bundle tasks and lands their results
 //! on her runners; Bob (B) works on them write-only; Carol (C) is a third member (a container
@@ -638,7 +638,7 @@ async fn landed_needs_a_clean_record_otherwise_a_person_confirms() {
     let k = r.json()["landing"]["id"].as_i64().unwrap();
     let rev = r.json()["landing"]["revision"].as_i64().unwrap();
     assert_eq!(r.json()["landing"]["wasHeld"], true);
-    // Review fix: the issuer's second runner (other mark rules) cannot replace the held
+    // The issuer's second runner (other mark rules) cannot replace the held
     // record with a clean `landed`; a held update is accepted and keeps the held past.
     let clean = rec(&res, &s, "landed");
     let r = land(app, &f.ta2, tm, n, clean.clone()).await;
@@ -814,7 +814,7 @@ async fn reject_rework_and_the_cases_the_gate_leaves_alone() {
     assert_eq!(op(app, ta, tm, n, "approve", json!({})).await.status, 200);
 }
 
-// ── Review fixes ─────────────────────────────────────────────────────────
+// ── More cases─────────────────────────────────────────────────────────
 
 #[tokio::test]
 async fn foreign_bundle_work_finishes_only_through_review_and_landing() {

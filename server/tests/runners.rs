@@ -1,4 +1,4 @@
-//! Stage M2a against a real PostgreSQL: runner presence (`PUT /v1/runner/presence`,
+//! Against a real PostgreSQL: runner presence (`PUT /v1/runner/presence`,
 //! `GET /v1/runners`) and the product and repository a task names.
 //! Skipped without `BBARIT_TEST_PG_URL` (a failure with `BBARIT_TEST_PG_REQUIRED=1`).
 

@@ -39,46 +39,46 @@ pub struct Db {
     /// Board writes per account over all its runners and sessions
     /// (`board_account_writes_per_minute`).
     pub board_account_limiter: Limiter<u128>,
-    /// Stage M3e: the largest answer body an `Idempotency-Key` keeps (bytes); a larger answer
+    /// The largest answer body an `Idempotency-Key` keeps (bytes); a larger answer
     /// is not kept and a retry runs again.
     pub idempotency_answer_max: usize,
     /// Presence reports per runner (`runners::PRESENCE_PER_MINUTE`, `PRESENCE_BURST`).
     pub presence_limiter: Limiter<u128>,
     /// `max_teams_created_per_account` (0: nobody creates teams).
     pub max_teams_created_per_account: u32,
-    /// `min_client_version` (stage M5b, `http::with_middleware`).
+    /// `min_client_version` (`http::with_middleware`).
     pub min_client_version: Option<crate::client_version::ClientVersion>,
     /// `sweep_every_secs`, `rescue_after_secs` (`sweeper.rs`).
     pub sweep_every: Duration,
     pub rescue_after: Duration,
-    /// `supervise_lease_secs`, `orphan_after_secs` (stage M3c, `supervision.rs`).
+    /// `supervise_lease_secs`, `orphan_after_secs` (`supervision.rs`).
     pub supervise_lease: Duration,
     pub supervise_hold_max: Duration,
     pub orphan_after: Duration,
-    /// `foreign_hold_max_secs` (stage M4a, `sweeper.rs`).
+    /// `foreign_hold_max_secs` (`sweeper.rs`).
     pub foreign_hold_max: Duration,
-    /// `foreign_hold_cooldown_secs` (stage M4a review fix, `board_meta::pick`, `claim_gate`).
+    /// `foreign_hold_cooldown_secs` (`board_meta::pick`, `claim_gate`).
     pub foreign_hold_cooldown: Duration,
-    /// Stage M4b: the operator's price table and an issuer account's default daily limits
+    /// The operator's price table and an issuer account's default daily limits
     /// (`budget.rs`; None: no limit).
     pub prices: crate::budget::Prices,
     pub issuer_daily_max_tokens: Option<i64>,
     pub issuer_daily_max_cost_micros: Option<i64>,
     pub foreign_attempt_ledger_max_tokens: i64,
-    /// Stage M4e: gravity score settings (`gravity.rs`).
+    /// Gravity score settings (`gravity.rs`).
     pub gravity: crate::gravity::GravityConfig,
-    /// Stage M4f: the automatic pause (`blocks.rs`).
+    /// The automatic pause (`blocks.rs`).
     pub pause: crate::blocks::PauseConfig,
-    /// Stage M4f: the score-based priority rules and their score cache (`blocks.rs`).
+    /// The score-based priority rules and their score cache (`blocks.rs`).
     pub priority: crate::blocks::PriorityConfig,
-    /// Stage M4j (S-W2): the same-company rule with the operator's public mail domains.
+    /// The same-company rule with the operator's public mail domains.
     pub company: crate::company::CompanyRule,
     pub standings: crate::blocks::Standings,
-    /// Stage M4g: the score pages' computed scores, shared for a short while (single-flight).
+    /// The score pages' computed scores, shared for a short while (single-flight).
     pub scores_cache: crate::dashboard::ScoresCache,
-    /// Step S-R1: the check round trip (`[checks]`, `checks.rs`).
+    /// The check round trip (`[checks]`, `checks.rs`).
     pub checks: crate::checks::ChecksConfig,
-    /// Stage M4c: the artifact store (`[artifacts]`); None: off.
+    /// The artifact store (`[artifacts]`); None: off.
     pub artifacts: Option<crate::artifacts::Store>,
     /// The sweeper's loop runs once per process.
     pub sweeper_started: std::sync::atomic::AtomicBool,

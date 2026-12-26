@@ -1,4 +1,4 @@
-//! Stage M1f against a real PostgreSQL: the MCP endpoint (`POST /mcp`) with the real router.
+//! Against a real PostgreSQL: the MCP endpoint (`POST /mcp`) with the real router.
 //! Skipped without `BBARIT_TEST_PG_URL` (a failure with `BBARIT_TEST_PG_REQUIRED=1`).
 
 mod support;
@@ -250,7 +250,7 @@ async fn two_tokens_run_a_task_through_mcp_with_fencing_and_decider_refusals() {
     )
     .await;
     ok(app, tb, "lease_tick", json!({ "alive": [p[1].0.uid.to_string()], "tasks": [{ "team": "mesh", "seq": n, "leaseEpoch": epoch }] })).await;
-    // Stage M3a through MCP: another runner of the same account, with the current epoch, is
+    // Through MCP: another runner of the same account, with the current epoch, is
     // fenced on writes and reports; the task stays with the runner that claimed it.
     let (_, tb2) = runner(&t.db, &p[1].0, "spare").await;
     for (tool_name, args) in [
@@ -846,7 +846,7 @@ async fn protocol_shapes_and_header_rules_of_2026_07_28() {
     assert_eq!(rpc(app, ta, "tools/list", json!({})).await.status, 401);
 }
 
-// ── Stage M5m: annotations ─────────────────────────────────────────────────
+// ── Annotations ─────────────────────────────────────────────────
 
 /// A JSON-RPC request of revision 2026-07-28: per-request `_meta` and the mirrored header.
 async fn rpc_modern(app: &Router, tok: &str, method: &str) -> Res {

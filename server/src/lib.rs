@@ -1,6 +1,6 @@
-//! Barycenter, the Cosmea board server (stage M1c: accounts, runners, tokens, browser sign-in
+//! Barycenter, the Cosmea board server: accounts, runners, tokens, browser sign-in
 //! and sessions, device login for the CLI and the account pages). See
-//! `server/README.md` and the stage M1b and M1c design notes (not in this repository).
+//! `server/README.md`.
 
 pub mod accounts;
 pub mod api;

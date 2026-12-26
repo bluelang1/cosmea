@@ -1,6 +1,6 @@
-//! Step M4l, the landing page: a signed-in person sees a task and, when another account's
+//! The landing page: a signed-in person sees a task and, when another account's
 //! bundle work came back for it, the "Returned work" section with the landing record the
-//! issuer's runner posted (landing page design notes, not in this repository). A person of
+//! issuer's runner posted. A person of
 //! the task's issuer account confirms or rejects a `held` record here.
 //!
 //! - `GET /teams/{team}/tasks/{seq}`: the task (team, number, title, state) and the newest
