@@ -109,7 +109,7 @@ mod tests {
         s.parse().unwrap()
     }
 
-    // Comparing and refused texts: `tests/min_version_m5b.rs`.
+    // Comparing and refused texts: `tests/min_version.rs`.
 
     /// The number of parts stays as written; leading zeros go.
     #[test]
