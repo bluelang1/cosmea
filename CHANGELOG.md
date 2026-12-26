@@ -6,6 +6,18 @@ commands, settings, the API and the database schema may change between versions.
 
 ## Unreleased
 
+## 0.1.3 - 2026-12-26
+
+### Upgrading
+
+- **Server: run the migration.** The database schema is now v26. Stop the server, run
+  `barycenter migrate`, then start the new server; until the schema matches, `/ready` reports
+  503.
+- **Server and client together.** The runner-token rule and the approval rule below are in the
+  server: a 0.1.2 server does not have them, whatever the client's version.
+- **GuardDog.** A GuardDog report that lists errors now holds a dependency change for a person.
+  This was tested with stand-in programs only, not with a real GuardDog run.
+
 ### Added
 
 - **Where a task's repository is.** `cosmea mcp` has a `task_checkout` tool that tells a lead
