@@ -1508,7 +1508,10 @@ impl JobCtx {
             sum.cache_write,
             match cost {
                 Some(c) => format!("${c:.4}"),
-                None => "unknown (a model has no price)".into(),
+                None => format!(
+                    "unknown ({})",
+                    usage::no_price_text(&meter.prices.unpriced(&total))
+                ),
             },
             total.requests,
             meter.secs(),
@@ -1606,8 +1609,9 @@ async fn run_inner(
     let model = ctx.product.model();
     if let Err(m) = price_ready(&ctx.runner_budget(), &ctx.setup.prices, model.as_deref()) {
         ctx.log.error(format!(
-            "{team}#{seq} not started: {}: a cost limit is set but there is no price for model {m} (add [prices.\"<model>\"] to the runner settings)",
-            Reason::NoPrice.text()
+            "{team}#{seq} not started: {}: a cost limit is set but there is no price for model {m} ({})",
+            Reason::NoPrice.text(),
+            usage::add_price_hint(&m)
         ));
         return (
             Outcome::NotClaimed(Reason::NoPrice.text().into()),

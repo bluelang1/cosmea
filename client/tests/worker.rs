@@ -2953,7 +2953,10 @@ async fn a_silent_worker_is_stopped_and_its_partial_usage_is_reported_with_an_un
         (1, 1)
     );
     let log = run.stop().await;
-    assert!(log.contains("cost unknown (a model has no price)"), "{log}");
+    assert!(
+        log.contains("cost unknown (no price for claude-unpriced-9; add [prices.\"claude-unpriced-9\"] to the runner settings)"),
+        "{log}"
+    );
     remove_scratch(&sd);
 }
 
@@ -3060,7 +3063,7 @@ async fn a_cost_budget_without_a_price_for_the_model_never_starts_the_task() {
     .await;
     let seq = run.add_task("Unmetered", "x").await;
     run.wait_log(&format!(
-        "{TEAM}#{seq} not started: no price for the model: a cost limit is set but there is no price for model fake-model"
+        "{TEAM}#{seq} not started: no price for the model: a cost limit is set but there is no price for model fake-model (add [prices.\"fake-model\"] to the runner settings)"
     ))
     .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -3269,7 +3272,7 @@ async fn a_priced_alias_prices_the_main_loops_model_and_an_unpriced_subagent_sto
     run.released_with_note(
         seq,
         "no price for the model",
-        "The runner released this task: no price for the model. The worker used model claude-unpriced-2 while the task ran, and a cost budget is set but the runner has no price for it (price every model the product can use).",
+        "The runner released this task: no price for the model. The worker used model claude-unpriced-2 while the task ran, and a cost budget is set but the runner has no price for it (add [prices.\"claude-unpriced-2\"] to the runner settings; price every model the product can use).",
     )
     .await;
     for p in &pids {
