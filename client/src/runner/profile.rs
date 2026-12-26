@@ -1,4 +1,4 @@
-//! The permission profile (stage M2c, layer 1): what a worker may do without asking, computed
+//! The permission profile (layer 1): what a worker may do without asking, computed
 //! by a program from the runner's settings for the task's repository, the worktree and fixed
 //! built-in rules. **No task or post text goes in**: [`profile`] takes none, so nothing on the
 //! board can widen it.
@@ -243,7 +243,7 @@ pub struct Profile {
     pub worktree: PathBuf,
     /// The user's home (`~` in a path means it).
     pub home: Option<PathBuf>,
-    /// Shell commands at all (false when the repository lists none: M2b's behaviour).
+    /// Shell commands at all (false when the repository lists none).
     pub shell: bool,
     /// Allowed command prefixes.
     pub commands: Vec<Vec<String>>,
@@ -259,26 +259,26 @@ pub struct Profile {
     pub read_allow: Vec<PathBuf>,
     /// The never-approvable list (fixed).
     pub never: Vec<Rule>,
-    /// Stage M3k: the `none` workspace: there is no repository (an empty private directory;
+    /// The `none` workspace: there is no repository (an empty private directory;
     /// no checkpoint, the result is the submit text). Always together with `closed`.
     pub scratch: bool,
-    /// Stage M4j C-W3: the closed tool list: never a shell or any tool that runs or watches
+    /// The closed tool list: never a shell or any tool that runs or watches
     /// commands (by the settings and by the hook), only the file tools (`--tools`), no slash
     /// commands, no memory files, searches never name a parent or a brace set, and a refusal
     /// records no input. Set for `none` (with `scratch`) and for write-only (a repository).
     pub closed: bool,
-    /// Stage M4l C-R4: the issuer's security review: the closed tool list and read only
+    /// The issuer's security review: the closed tool list and read only
     /// (`Read`, `Glob`, `Grep` inside the worktree and the verdict tool; nothing edits,
     /// writes, runs or fetches). Always together with `closed`.
     pub read_only: bool,
-    /// Stage M4h step 2: the worker runs in a container, where it sees the worktree at
+    /// The worker runs in a container, where it sees the worktree at
     /// [`super::isolation::WORK`]: every path it names is translated to the host before any
     /// check ([`from_container`]); any other absolute path names a place in the container and
     /// is refused as outside the worktree.
     pub in_container: bool,
 }
 
-/// Stage M4h step 2: `raw` as a container worker names it, on the host: `/work` or `/work/…`
+/// `raw` as a container worker names it, on the host: `/work` or `/work/…`
 /// (whole path components: `/workx` is not it) becomes the worktree or a path in it. Its `.`
 /// and `..` parts are resolved first, in container terms (`/work/a/../b` is `/work/b`); None
 /// when the result is not under `/work` (`/work/../tree/x` climbs out: outside).
@@ -307,7 +307,7 @@ pub fn from_container(worktree: &Path, raw: &Path) -> Option<PathBuf> {
 }
 
 impl Profile {
-    /// Stage M4j C-W3: write-only: the closed tool list over a repository (another account's
+    /// Write-only: the closed tool list over a repository (another account's
     /// code task: files are read and edited, nothing from the repository is ever run).
     pub fn write_only(&self) -> bool {
         self.closed && !self.scratch
@@ -435,7 +435,7 @@ pub fn profile(policy: &Policy, fixed: &Fixed) -> Profile {
     for d in &fixed.deny_dirs {
         credentials.push(resolved(d));
     }
-    // Stage M3k: a `none` workspace has no checkout (an empty path would deny everything).
+    // A `none` workspace has no checkout (an empty path would deny everything).
     let mut deny_read: Vec<PathBuf> = Vec::new();
     if !fixed.checkout.as_os_str().is_empty() {
         deny_read.push(resolved(&fixed.checkout));
@@ -481,7 +481,7 @@ pub fn profile(policy: &Policy, fixed: &Fixed) -> Profile {
                 && (toolchain || !credentials.iter().any(|c| c.starts_with(p)))
                 && p != Path::new("/")
                 // Never the work directory, what holds it or what is inside it: it would
-                // re-open the other workers' worktrees and keys (stage M2d; the runner also
+                // re-open the other workers' worktrees and keys (the runner also
                 // refuses such settings at start).
                 && work_dir.as_ref().is_none_or(|w| !reads_into(p, w))
         })
@@ -504,7 +504,7 @@ pub fn profile(policy: &Policy, fixed: &Fixed) -> Profile {
     }
 }
 
-/// Stage M4j C-W3: the fixed rules over the empty permission entry (no commands, no network,
+/// The fixed rules over the empty permission entry (no commands, no network,
 /// nothing more readable) with the closed tool list.
 fn profile_closed(fixed: &Fixed) -> Profile {
     let mut p = profile(&Policy::default(), fixed);
@@ -516,7 +516,7 @@ fn profile_closed(fixed: &Fixed) -> Profile {
     p
 }
 
-/// Stage M3k: the profile of a `none` workspace: the fixed rules over the empty permission
+/// The profile of a `none` workspace: the fixed rules over the empty permission
 /// entry (no commands, no network, nothing more readable), marked as a scratch directory so
 /// no shell tool is ever offered. `fixed.worktree` is the empty private directory;
 /// `fixed.checkout` is empty (there is none).
@@ -526,18 +526,18 @@ pub fn profile_none(fixed: &Fixed) -> Profile {
     p
 }
 
-/// Stage M4j C-W3: the profile of a write-only job (another account's code task): the closed
+/// The profile of a write-only job (another account's code task): the closed
 /// tool list over a worktree that holds a repository. Reads and edits stay inside the
 /// worktree, its `.git` stays denied (read and write), credential places and names stay
 /// refused, and nothing is run: no shell tool exists. `fixed.worktree` is the task's worktree;
 /// `fixed.checkout` the per-task repository it belongs to (denied like a mirror).
 ///
-/// Not used by a job yet: step C-W4 (the bundle job in `job.rs`) starts workers with it.
+/// The bundle job in `job.rs` starts workers with it.
 pub fn profile_write_only(fixed: &Fixed) -> Profile {
     profile_closed(fixed)
 }
 
-/// Stage M4l C-R4: the profile of the issuer's security review worker: the closed tool list
+/// The profile of the issuer's security review worker: the closed tool list
 /// (write-only's rules: the worktree only, its `.git`, search patterns, credential places and
 /// names, refusals that record no input) and read only: [`REVIEW_TOOLS_ALLOWED`] and nothing
 /// else. `fixed.worktree` is the review's copy of the result's files; `fixed.checkout` the
@@ -548,7 +548,7 @@ pub fn profile_review(fixed: &Fixed) -> Profile {
     p
 }
 
-/// Stage M4l C-R4: the only tools a read-only (review) profile lets through: reading inside the
+/// The only tools a read-only (review) profile lets through: reading inside the
 /// worktree, loading a deferred tool's schema, and the verdict tool.
 pub const REVIEW_TOOLS_ALLOWED: [&str; 5] = [
     "Read",
@@ -558,7 +558,7 @@ pub const REVIEW_TOOLS_ALLOWED: [&str; 5] = [
     "mcp__cosmea__review_verdict",
 ];
 
-/// Stage M3k: whether a Glob or Grep call under the closed tool list (`none`, write-only)
+/// Whether a Glob or Grep call under the closed tool list (`none`, write-only)
 /// names `..` or `{` in a path or path pattern.
 fn closed_search_refused(tool: &str, input: &Value) -> bool {
     let keys: &[&str] = if tool == "Glob" {
@@ -574,7 +574,7 @@ fn closed_search_refused(tool: &str, input: &Value) -> bool {
     })
 }
 
-/// Stage M4j C-W3 review: whether a Glob (`pattern`, `path`) or Grep (`glob`, `path`) call
+/// Whether a Glob (`pattern`, `path`) or Grep (`glob`, `path`) call
 /// names `.git` by [`glob_names_git`].
 fn closed_search_names_git(tool: &str, input: &Value) -> bool {
     let keys: &[&str] = if tool == "Glob" {
@@ -590,7 +590,7 @@ fn closed_search_names_git(tool: &str, input: &Value) -> bool {
     })
 }
 
-/// Stage M3k: the agent program's tools that run or watch shell commands (refused outright
+/// The agent program's tools that run or watch shell commands (refused outright
 /// under the closed tool list, by the settings and by the hook).
 pub const SHELL_TOOLS: [&str; 4] = ["Bash", "BashOutput", "KillShell", "KillBash"];
 
@@ -701,7 +701,7 @@ const PRODUCTION: [&str; 19] = [
 const PAYMENT: [&str; 1] = ["stripe"];
 /// Programs that read a secure store, the D-Bus clients that can ask the Secret Service
 /// directly, and `cosmea` itself, which can use this computer's sign-in without showing it
-/// (stage M5c; the hook and the MCP server are started by the product, not by a shell call).
+/// (the hook and the MCP server are started by the product, not by a shell call).
 const CREDENTIAL_TOOLS: [&str; 13] = [
     "security",
     "pass",
@@ -1092,7 +1092,7 @@ pub fn check_path(p: &Profile, raw: &str) -> Result<PathBuf, Rule> {
     } else {
         PathBuf::from(raw)
     };
-    // Stage M4h step 2: in a container `/work` is the worktree; any other absolute path is a
+    // In a container `/work` is the worktree; any other absolute path is a
     // place in the container (never the worktree, even when it spells the host's path).
     let mut outside = false;
     let abs = if expanded.is_absolute() {
@@ -1120,7 +1120,7 @@ pub fn check_path(p: &Profile, raw: &str) -> Result<PathBuf, Rule> {
     if p.deny_write.iter().any(|d| r.starts_with(d)) {
         return Err(Rule::GitDir);
     }
-    // Stage M4j C-W3 review: under the closed tool list no `.git` at any depth, as typed or as
+    // Under the closed tool list no `.git` at any depth, as typed or as
     // resolved, read or written (a nested `.git` file or directory with a `core.fsmonitor`
     // would run when a later git call enters that folder). Not a valid name part: refused too.
     if p.closed {
@@ -1155,7 +1155,7 @@ fn fold_name(name: &str) -> String {
         .to_lowercase()
 }
 
-/// Stage M4j C-W3 review: a path component that a file system or git may take for `.git`:
+/// A path component that a file system or git may take for `.git`:
 /// folded ([`fold_name`]), trailing dots and spaces dropped (NTFS), `.git` or its short name
 /// `git~1`.
 fn dotgit_like(name: &str) -> bool {
@@ -1260,7 +1260,7 @@ fn glob_matches(toks: &[GlobTok], name: &str) -> bool {
     ok[0][0]
 }
 
-/// Stage M4j C-W3 review, the closed tool list's search rule: a Glob or Grep path or pattern
+/// The closed tool list's search rule: a Glob or Grep path or pattern
 /// is refused when one of its `/`-separated components, other than `*` or `**`, folded
 /// ([`fold_name`]), could match the name `.git` (or `git~1`) as a glob.
 fn glob_names_git(text: &str) -> bool {
@@ -1273,7 +1273,7 @@ fn glob_names_git(text: &str) -> bool {
     })
 }
 
-/// Stage M3i: what in a line of text looks like a secret, by pattern name (never the text):
+/// What in a line of text looks like a secret, by pattern name (never the text):
 /// a private-key block, a known access-token prefix followed by a token (the prefixes the
 /// settings and the server refuse in remotes), a cloud access key id, or a credential-like key
 /// (`password`, `token`, `api_key`, …, the words [`mask_secrets`] masks) assigned a value that
@@ -1340,7 +1340,7 @@ pub fn secret_pattern(line: &str) -> Option<&'static str> {
     None
 }
 
-/// Stage M3i: a file name that holds credentials by convention (the push scan): the names the
+/// A file name that holds credentials by convention (the push scan): the names the
 /// agent may never read ([`credential_name`]) and `.env` files (`.env.example`, `.env.sample`
 /// and `.env.template` excepted), `.npmrc`, `.pypirc`.
 pub fn secret_file_name(path: &str) -> Option<&'static str> {
@@ -1560,19 +1560,19 @@ pub fn decide(p: &Profile, tool: &str, input: &Value) -> Decision {
         }
     };
     let res = match tool {
-        // Stage M3k: no shell tool at all under the closed tool list (`none`, and write-only
-        // since C-W3), not even a refused line.
+        // No shell tool at all under the closed tool list (`none`, and write-only),
+        // not even a refused line.
         t if p.closed && SHELL_TOOLS.contains(&t) => Err(Rule::NoShell),
-        // Stage M4l C-R4: a review reads and reports; every other tool is refused.
+        // A review reads and reports; every other tool is refused.
         "WebFetch" | "WebSearch" if p.read_only => Err(Rule::OutsideService),
         t if p.read_only && !REVIEW_TOOLS_ALLOWED.contains(&t) => Err(Rule::ToolNotAllowed),
-        // Stage M3k: a search under the closed tool list never names a parent or a brace set
+        // A search under the closed tool list never names a parent or a brace set
         // (a brace can spell a parent: `{..,x}/**`): Glob's `pattern` and `path`, Grep's
         // `glob` and `path` (Grep's `pattern` is a regular expression over contents).
         "Glob" | "Grep" if p.closed && closed_search_refused(tool, input) => {
             Err(Rule::OutsideWorktree)
         }
-        // Stage M4j C-W3 review: nor anything a glob could resolve to `.git`.
+        // Nor anything a glob could resolve to `.git`.
         "Glob" | "Grep" if p.closed && closed_search_names_git(tool, input) => Err(Rule::GitDir),
         "Read" | "Edit" | "Write" | "MultiEdit" => path_ok("file_path", true),
         "NotebookEdit" | "NotebookRead" => path_ok("notebook_path", true),
@@ -1832,7 +1832,7 @@ mod tests {
         }
     }
 
-    /// Stage M4h step 2: `/work` maps to the worktree by whole components only; `..` parts are
+    /// `/work` maps to the worktree by whole components only; `..` parts are
     /// resolved in container terms first (climbing above `/work` is outside); a relative path
     /// or another absolute path is not translated.
     #[test]
@@ -1873,7 +1873,7 @@ mod tests {
         }
     }
 
-    /// Stage M4h step 2: a container profile reads `/work…` as the worktree (file tools, Glob,
+    /// A container profile reads `/work…` as the worktree (file tools, Glob,
     /// shell words and redirects), keeps `.git` and `..` escapes refused, refuses every other
     /// absolute path (the host's own worktree spelling too), and resolves relative paths in the
     /// worktree as before; the host profile is unchanged.
@@ -1978,7 +1978,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Stage M4l C-R4: the review profile reads inside its worktree only and reports; every
+    /// The review profile reads inside its worktree only and reports; every
     /// tool that edits, writes, runs or fetches is refused, paths outside (absolute, `..`, the
     /// home, a credential place), credential names, `.git` and searches over `/` too. The
     /// write-only profile is unchanged.
@@ -2064,12 +2064,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Stage M3k: a `none` workspace: the empty private directory is the only file scope, no
+    /// A `none` workspace: the empty private directory is the only file scope, no
     /// shell, no command, no network, nothing more readable; every tool that runs or watches
     /// commands is refused by the hook and denied by the generated settings; files outside the
     /// directory (the task directory's key and settings beside it too) are refused.
-    /// Stage M3k: Glob and Grep in a `none` workspace refuse `..` and `{` in their path
-    /// fields (Glob `pattern`/`path`, Grep `glob`/`path`); a local task keeps M2c's rule.
+    /// Glob and Grep in a `none` workspace refuse `..` and `{` in their path
+    /// fields (Glob `pattern`/`path`, Grep `glob`/`path`); a local task keeps its own rule.
     #[cfg(unix)]
     #[test]
     fn a_none_workspace_refuses_parent_and_brace_search_patterns() {
@@ -2124,7 +2124,7 @@ mod tests {
         ] {
             assert_eq!(decide(&p, tool, &input), Decision::Allow, "{tool} {input}");
         }
-        // Not in a local task's profile (M2c's rule unchanged there).
+        // Not in a local task's profile (its rule is unchanged there).
         let local = profile(&Policy::default(), &fixed(&base));
         assert_eq!(
             decide(
@@ -2237,7 +2237,7 @@ mod tests {
             serde_json::json!([])
         );
         assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], "*");
-        // A local task without commands keeps its M2b settings (only `Bash` denied).
+        // A local task without commands keeps its settings (only `Bash` denied).
         let mut plain = profile(&Policy::default(), &fixed(&base));
         plain.scratch = false;
         let pv = crate::runner::worker::claude::render_settings(&plain, &["hook".into()]);
@@ -2254,7 +2254,7 @@ mod tests {
         );
     }
 
-    /// Stage M4j C-W3: a write-only profile is the closed tool list over a repository: no
+    /// A write-only profile is the closed tool list over a repository: no
     /// shell (even with commands in a settings entry, which it never reads), files inside the
     /// worktree readable and writable, its `.git` refused, absolute paths outside it, `..` and
     /// brace sets in Glob and Grep, credential places and names, and a link inside the
@@ -2455,7 +2455,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Stage M4j C-W3 review: under the closed tool list a `.git` is refused at any depth, in
+    /// Under the closed tool list a `.git` is refused at any depth, in
     /// any spelling a file system or git folds to it, read or written, typed or reached
     /// through a link, as a directory or a file, and so are search globs that could match it;
     /// profiles that are not closed keep their rules (only the top `.git`).
@@ -2577,7 +2577,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Stage M3i: a `git` task's worktree belongs to a mirror under the runner's `cache/`; the
+    /// A `git` task's worktree belongs to a mirror under the runner's `cache/`; the
     /// mirror (the checkout of the profile) and the whole cache are neither readable nor
     /// writable: the agent can never change a mirror's configuration (`credential.helper`,
     /// `http.sslCAInfo`, hooks) or read other remotes' objects.
@@ -2988,7 +2988,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Stage M5c: the programs that reach a secure store, and `cosmea`, which can use the
+    /// The programs that reach a secure store, and `cosmea`, which can use the
     /// sign-in without showing it.
     #[cfg(unix)]
     #[test]
@@ -3039,7 +3039,7 @@ mod tests {
             let input = serde_json::json!({ "command": cmd });
             askable(&p, "Bash", &input, deny(&p, cmd), None).map(|a| a.risk)
         };
-        // The package's name and paths that end in it: the rules from before stage M5c.
+        // The package's name and paths that end in it: the rules from before `CREDENTIAL_TOOLS`.
         for cmd in ["cargo build -p cosmea", "file target/debug/cosmea"] {
             assert_eq!(deny(&p, cmd), Rule::CommandNotAllowed, "{cmd}");
             assert_eq!(ask(cmd), Ok("low"), "{cmd}");

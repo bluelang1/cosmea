@@ -1,8 +1,7 @@
-//! Stage M4h step 1: where a worker runs. [`Isolation::Host`] is today's launch (the product
+//! Where a worker runs. [`Isolation::Host`] is today's launch (the product
 //! as a child of the runner, Claude Code's own sandbox). [`Isolation::Container`] starts it as
 //! `docker run -i --rm … <image> claude -p …` so stream-json on stdin and stdout passes through
-//! the docker CLI unchanged (design: the container spike research notes Q5 and Q8, not in
-//! this repository).
+//! the docker CLI unchanged.
 //!
 //! ```text
 //! docker run -i --rm --init --name cosmea-w-<runner>-<task>-<rand> --log-driver none
@@ -20,7 +19,7 @@
 //! Never `--privileged`, never the docker socket, never the mirror or the user's checkout,
 //! never the host's home or its environment (`docker run` passes only the `-e` given).
 //!
-//! **Not built yet (step 2):** the tool server and the hook inside the container talk to the
+//! **Not built yet:** the tool server and the hook inside the container talk to the
 //! runner over `COSMEA_WORKER_SOCKET`, which nothing serves inside the container yet. Container
 //! mode starts and stops workers correctly, but their tool calls cannot reach the runner.
 
@@ -37,12 +36,12 @@ pub const HOME: &str = "/home/worker";
 pub const CLAUDE_CONFIG: &str = "/home/worker/.claude";
 /// The worker key file inside the container (the task's `hook.key`, read-only).
 pub const KEY_FILE: &str = "/cosmea/hook.key";
-/// Where the worker socket will be inside the container (step 2 serves it).
+/// Where the worker socket will be inside the container.
 pub const SOCKET: &str = "/run/cosmea/worker.sock";
-/// Stage M4h step 5: the worker's build cache inside the container (its own cache volume,
+/// The worker's build cache inside the container (its own cache volume,
 /// read-write; `XDG_CACHE_HOME` points here).
 pub const CACHE_DIR: &str = "/cache";
-/// The cosmea program inside the image (step 3 builds it in).
+/// The cosmea program inside the image.
 pub const COSMEA_IN_IMAGE: &str = "/usr/local/bin/cosmea";
 /// The agent program inside the image.
 pub const PROGRAM_IN_IMAGE: &str = "claude";
@@ -99,19 +98,19 @@ pub struct IsolationSettings {
     pub pids: u64,
     pub tmp_mb: u64,
     pub home_mb: u64,
-    /// Stage M4h step 5: `cache_mb`, the size of each worker's build cache volume
+    /// `cache_mb`, the size of each worker's build cache volume
     /// ([`CACHE_DIR`]; a tmpfs, so its pages count against `memory_mb`).
     pub cache_mb: u64,
     /// `allow_unreleased_image` (tests and development only, default false): take work with
     /// an `image` not in [`RELEASED_WORKER_IMAGES`].
     pub allow_unreleased_image: bool,
-    /// Stage M4h step 2: `transport` (how the gate reaches the runner's per-worker listener).
+    /// `transport` (how the gate reaches the runner's per-worker listener).
     pub transport: TransportKind,
-    /// Stage M4h step 2: `gate_image`, pinned like `image`; None: `image` (it holds socat).
+    /// `gate_image`, pinned like `image`; None: `image` (it holds socat).
     pub gate_image: Option<String>,
 }
 
-/// Stage M4h step 2: `[isolation] transport`: how the gate container reaches the runner's
+/// `[isolation] transport`: how the gate container reaches the runner's
 /// per-worker listener. `tcp`: a listener on 127.0.0.1 (random port) that the gate reaches as
 /// `host.docker.internal` (Docker Desktop on macOS cannot pass a host unix socket into a
 /// container). `unix`: a 0600 socket in a fresh 0700 directory of the runner's state directory,
@@ -202,7 +201,7 @@ pub struct ContainerSpec {
     pub pids: u64,
     pub tmp_mb: u64,
     pub home_mb: u64,
-    /// Stage M4h step 5: each worker's build cache volume (MiB; a tmpfs: counts against
+    /// Each worker's build cache volume (MiB; a tmpfs: counts against
     /// `memory_mb`).
     pub cache_mb: u64,
     /// Longest one docker CLI call may take (a stop adds [`STOP_SECS`]); then it is killed.
@@ -210,21 +209,21 @@ pub struct ContainerSpec {
     /// Tests and development only: take tasks although `image` is not a released worker image
     /// ([`RELEASED_WORKER_IMAGES`]).
     pub allow_unreleased_image: bool,
-    /// Stage M4h step 2: how each worker's gate reaches the runner.
+    /// How each worker's gate reaches the runner.
     pub transport: TransportKind,
-    /// Stage M4h step 2: the gate container's image (pinned; holds socat).
+    /// The gate container's image (pinned; holds socat).
     pub gate_image: String,
-    /// Stage M4h step 2: the clean CLI configuration and the daemon resolved at start; None:
+    /// The clean CLI configuration and the daemon resolved at start; None:
     /// the CLI with the runner's own environment (check containers, whose calls stay as they
     /// are, and tests).
     pub clean_cli: Option<Box<CleanCli>>,
-    /// Stage M4i phase 2: the model API key and where the egress proxy sends it (loaded once
+    /// The model API key and where the egress proxy sends it (loaded once
     /// at start). A worker starts only with it: None (check containers, tests of the plain
     /// arguments) refuses a worker's transport.
     pub egress: Option<Box<EgressSpec>>,
 }
 
-/// Stage M4i phase 2: what every worker's egress proxy is made from. The key never goes into
+/// What every worker's egress proxy is made from. The key never goes into
 /// a container (its argv, environment or files); each worker gets its own dummy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EgressSpec {
@@ -233,12 +232,11 @@ pub struct EgressSpec {
     pub key: super::egress::Secret,
 }
 
-/// Stage M4h step 2: the worker images a container-mode runner takes work with (`image`, the
-/// whole pinned reference). Empty until the owner releases the image stage M4h step 3 builds
+/// The worker images a container-mode runner takes work with (`image`, the
+/// whole pinned reference). Empty until the owner releases the image built
 /// (`client/worker-image/Dockerfile`: Claude Code pinned, a static Linux `cosmea`, socat; no
-/// init, the runner passes `--init`) and fills it in (stage M4h3 design notes, "Release
-/// steps", not in this repository); until then only `allow_unreleased_image = true` (tests
-/// and development) takes work.
+/// init, the runner passes `--init`) and fills it in; until then only
+/// `allow_unreleased_image = true` (tests and development) takes work.
 pub const RELEASED_WORKER_IMAGES: &[&str] = &[];
 
 /// Whether a container-mode runner with `spec` takes work: a released image, or the
@@ -282,16 +280,16 @@ pub struct Launch {
     pub env: Vec<(String, String)>,
     /// The product's argv inside the container (program first; in-container paths only).
     pub argv: Vec<String>,
-    /// Stage M4h step 2: the worker's run volume (its gate's socket), mounted at [`RUN_DIR`].
+    /// The worker's run volume (its gate's socket), mounted at [`RUN_DIR`].
     /// None: nothing there (the version check).
     pub run_volume: Option<String>,
-    /// Stage M4i phase 2: start the in-container forwarder ([`egress_forwarder`]) before the
+    /// Start the in-container forwarder ([`egress_forwarder`]) before the
     /// product (`--entrypoint /bin/sh`, a fixed script; the product's argv follows unchanged).
     pub egress: bool,
-    /// Stage M4i fix round: `--env-file` (the worker's dummy, [`egress_env_file_text`]): the
+    /// `--env-file` (the worker's dummy, [`egress_env_file_text`]): the
     /// secret variables go by a private file, never by argv.
     pub env_file: Option<PathBuf>,
-    /// Stage M4h step 5: the worker's own build cache volume ([`cache_volume_name`]), mounted
+    /// The worker's own build cache volume ([`cache_volume_name`]), mounted
     /// read-write at [`CACHE_DIR`] with `XDG_CACHE_HOME` pointing there. None: no cache (the
     /// version check).
     pub cache_volume: Option<String>,
@@ -456,7 +454,7 @@ pub fn docker_args(spec: &ContainerSpec, l: &Launch) -> Vec<String> {
         ]);
     }
     if let Some(v) = &l.cache_volume {
-        // Stage M4h step 5: this worker's own cache (read-write; nothing else mounts it).
+        // This worker's own cache (read-write; nothing else mounts it).
         push(&[
             "--mount",
             &format!("type=volume,source={v},target={CACHE_DIR}"),
@@ -481,7 +479,7 @@ pub fn docker_args(spec: &ContainerSpec, l: &Launch) -> Vec<String> {
     a
 }
 
-/// Stage M4i phase 2: the worker's model API socket in its run volume (the egress gate
+/// The worker's model API socket in its run volume (the egress gate
 /// listens there and forwards to the runner's per-worker egress listener).
 pub const EGRESS_SOCKET: &str = "/run/cosmea/egress.sock";
 /// The egress listener's socket name in the per-worker directory (`unix` transport).
@@ -491,7 +489,7 @@ pub const EGRESS_PORT: u16 = 8787;
 /// How long the forwarder waits for [`EGRESS_SOCKET`] (tries of 50 ms).
 pub const EGRESS_WAIT_TRIES: u32 = 100;
 
-/// Stage M4i phase 2: the fixed script the worker container starts with (`/bin/sh -c`, the
+/// The fixed script the worker container starts with (`/bin/sh -c`, the
 /// product's argv as `"$@"`): wait for [`EGRESS_SOCKET`], start socat on
 /// `127.0.0.1:`[`EGRESS_PORT`] forwarding to it (no stdin; it never reads the product's), then
 /// `exec` the product. Nothing in it comes from a task or the settings.
@@ -503,9 +501,9 @@ exec \"$@\""
     )
 }
 
-/// Stage M4i phase 2: the variable that sends the product's model calls through the
-/// forwarder. The worker's dummy is not here: it goes by [`egress_env_file_text`] (fix round:
-/// never in docker's argv, where any local user could read it with `ps`).
+/// The variable that sends the product's model calls through the
+/// forwarder. The worker's dummy is not here: it goes by [`egress_env_file_text`] (never
+/// in docker's argv, where any local user could read it with `ps`).
 pub fn egress_env() -> Vec<(String, String)> {
     vec![(
         "ANTHROPIC_BASE_URL".to_string(),
@@ -513,7 +511,7 @@ pub fn egress_env() -> Vec<(String, String)> {
     )]
 }
 
-/// Stage M4i fix round: the env file's name in the worker's private env directory (0700,
+/// The env file's name in the worker's private env directory (0700,
 /// made by the runner, never mounted anywhere, removed at the teardown).
 pub const EGRESS_ENV_FILE: &str = "egress.env";
 
@@ -523,10 +521,10 @@ pub fn egress_env_file_text(dummy: &str) -> String {
     format!("ANTHROPIC_AUTH_TOKEN={dummy}\n")
 }
 
-/// Stage M4h step 2: where the worker's socket lives inside the worker and gate containers
+/// Where the worker's socket lives inside the worker and gate containers
 /// (the run volume's mount point; [`SOCKET`] is in it).
 pub const RUN_DIR: &str = "/run/cosmea";
-/// Stage M4h step 2 (`unix` transport): where the per-worker directory is mounted in the gate.
+/// (`unix` transport): where the per-worker directory is mounted in the gate.
 pub const UP_DIR: &str = "/up";
 /// The socket's file name in the per-worker directory.
 pub const UP_SOCKET: &str = "worker.sock";
@@ -558,14 +556,14 @@ pub struct GateLaunch {
     /// `cosmea.task` label value (sanitized).
     pub task: String,
     pub upstream: Upstream,
-    /// Stage M4i phase 2: the worker's egress gate (None: none, as in stage M4h step 2).
+    /// The worker's egress gate (None: none).
     pub egress: Option<EgressGate>,
-    /// Stage M4h step 5: the worker's build cache volume ([`cache_volume_name`]): created
+    /// The worker's build cache volume ([`cache_volume_name`]): created
     /// with the run volume, removed after it. None: none.
     pub cache: Option<String>,
 }
 
-/// Stage M4i phase 2: a second gate on the same run volume, relaying [`EGRESS_SOCKET`] to the
+/// A second gate on the same run volume, relaying [`EGRESS_SOCKET`] to the
 /// runner's per-worker egress listener (`cosmea.role=egress-gate`; same flags as the gate).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EgressGate {
@@ -632,7 +630,7 @@ pub fn cache_volume_name(runner_id: &str, id: &str) -> String {
     format!("cosmea-c-{}-{}", sanitize(runner_id, 16), sanitize(id, 32))
 }
 
-/// Stage M4h step 5: `docker volume create` for the worker's cache volume (pure; tested): a
+/// `docker volume create` for the worker's cache volume (pure; tested): a
 /// tmpfs of `cache_mb` (its pages count against the worker's `memory_mb`), owned by the
 /// runner's ids, mode 0700, no device files or set-id programs, labelled for the reaper like
 /// the run volume (plus `cosmea.role=cache`). None when `g` has no cache.
@@ -681,7 +679,7 @@ pub fn gate_args(spec: &ContainerSpec, g: &GateLaunch, add_host: bool) -> Vec<St
     )
 }
 
-/// Stage M4i phase 2: the egress gate's `docker run -d` arguments (pure; snapshot-tested):
+/// The egress gate's `docker run -d` arguments (pure; snapshot-tested):
 /// [`gate_args`] with its own name, role, socket ([`EGRESS_SOCKET`]) and upstream. None when
 /// `g` has no egress gate.
 pub fn egress_gate_args(
@@ -787,7 +785,7 @@ fn relay_args(spec: &ContainerSpec, g: &GateLaunch, r: Relay, add_host: bool) ->
     a
 }
 
-/// Stage M4l C-R2: the limits of one check container (`[checks]`).
+/// The limits of one check container (`[checks]`).
 pub const CHECK_RUN_SECS: std::ops::RangeInclusive<u64> = 10..=3600;
 /// The most a check's `/work` folder may hold (MB).
 pub const CHECK_WORK_MB: std::ops::RangeInclusive<u64> = 64..=1_048_576;
@@ -795,7 +793,7 @@ pub const CHECK_WORK_MB: std::ops::RangeInclusive<u64> = 64..=1_048_576;
 pub const CHECK_ARGV_MAX: usize = 64;
 pub const CHECK_ARG_MAX_BYTES: usize = 4096;
 
-/// Stage M4l C-R2: `[checks]`, checked. `cpus`, `memory_mb` (memory and memory+swap: no
+/// `[checks]`, checked. `cpus`, `memory_mb` (memory and memory+swap: no
 /// swap), `pids` and `tmpfs_mb` (each of the container's `/tmp` and home) use the
 /// `[isolation]` ranges ([`CPUS`], [`MEMORY_MB`], [`PIDS`], [`TMPFS_MB`]); `run_secs` is the
 /// longest one check may run ([`CHECK_RUN_SECS`]); `work_mb` the most its `/work` folder may
@@ -825,7 +823,7 @@ impl Default for CheckLimits {
     }
 }
 
-/// Stage M4l C-R2: a `[[remote]]` entry's `check` and `check_image`, checked: the command
+/// A `[[remote]]` entry's `check` and `check_image`, checked: the command
 /// runs as `argv` (never through a shell) inside `image` (pinned by digest).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckCommand {
@@ -935,7 +933,7 @@ fn check_object_name(kind: char, runner_id: &str, task: &str, suffix: &str) -> S
     )
 }
 
-/// The fixed first program of every check container (piece D fix round): the image's
+/// The fixed first program of every check container: the image's
 /// `/bin/sh` unpacks the checkpoint's archive from stdin into [`WORK`] with the image's `tar`,
 /// then replaces itself with the check's command, whose words come after it as separate
 /// arguments (`"$@"`; never put into this string), with stdin from `/dev/null`: the archive is
@@ -945,9 +943,9 @@ fn check_object_name(kind: char, runner_id: &str, task: &str, suffix: &str) -> S
 /// task or this computer is in it.
 pub const CHECK_PRELUDE: &str = "tar -x -f - -C /work || exit 126; exec \"$@\" </dev/null";
 
-/// Stage M4l C-R2: the `docker run` arguments of one check (pure; snapshot-tested). As
+/// The `docker run` arguments of one check (pure; snapshot-tested). As
 /// [`docker_args`] (`--rm --init --pull never`, no network, read-only root, no capability,
-/// the runner's label so [`reap`] removes a leftover), no mount at all (piece D fix round):
+/// the runner's label so [`reap`] removes a leftover), no mount at all:
 /// [`WORK`] is a tmpfs of `[checks] work_mb` (exec, nosuid, nodev, the check's user, mode
 /// 0700) that [`CHECK_PRELUDE`] fills from stdin (`-i` carries the archive only), and a fixed
 /// environment (`HOME` on the tmpfs, `CI=1`; nothing from the runner's). The image needs
@@ -1030,7 +1028,7 @@ pub fn docker_cli_env(parent: impl IntoIterator<Item = (String, String)>) -> Vec
     out
 }
 
-/// Stage M4h step 2: how the worker side's docker calls (the worker, its gate and run volume,
+/// How the worker side's docker calls (the worker, its gate and run volume,
 /// the version check, the reaper) run the CLI. `~/.docker/config.json` `proxies` makes the CLI
 /// add proxy variables to every container it starts (the `-e` allowlist cannot stop that), so
 /// these calls get a configuration of their own; the daemon they would have found through the
@@ -1069,7 +1067,7 @@ pub fn spec_cli_env(
 /// The clean configuration file's whole text.
 pub const CLEAN_CONFIG: &str = "{}";
 
-/// Stage M4h step 2: make `dir` the clean CLI configuration: removed if it exists (the CLI
+/// Make `dir` the clean CLI configuration: removed if it exists (the CLI
 /// may have written into it), made again 0700 with only `config.json` = [`CLEAN_CONFIG`]
 /// (0600). Called at the runner's start; `dir` is the runner's own (beside its worker socket).
 pub fn clean_config_dir(dir: &Path) -> Result<PathBuf, String> {
@@ -1095,7 +1093,7 @@ pub fn clean_config_dir(dir: &Path) -> Result<PathBuf, String> {
     Ok(dir.to_path_buf())
 }
 
-/// Stage M4h step 2: the daemon endpoint as the user's own configuration names it, accepted
+/// The daemon endpoint as the user's own configuration names it, accepted
 /// only as a local unix socket (`unix:///…`): bind mounts resolve on the daemon's computer and
 /// the runner id is a hash of a local path, so a remote daemon (`tcp://`, `ssh://`, `npipe://`)
 /// is refused. Pure; tested.
@@ -1115,7 +1113,7 @@ pub fn daemon_host_ok(host: &str) -> Result<String, String> {
     }
 }
 
-/// Stage M4h step 2: the daemon the user's docker configuration reaches: `DOCKER_HOST` from
+/// The daemon the user's docker configuration reaches: `DOCKER_HOST` from
 /// the CLI environment when set, else `docker context inspect` of the current context
 /// (bounded by `call_secs`); then [`daemon_host_ok`]. Blocking; at start only.
 pub fn daemon_host(
@@ -1288,7 +1286,7 @@ pub fn ensure_removed(spec: &ContainerSpec, name: &str, stop_first: bool) -> boo
     container_exists(spec, name) == Some(false)
 }
 
-/// Stage M4h step 2: whether volume `name` exists (bounded `docker volume ls`, exact name
+/// Whether volume `name` exists (bounded `docker volume ls`, exact name
 /// match). None: the check failed or timed out. Blocking.
 pub fn volume_exists(spec: &ContainerSpec, name: &str) -> Option<bool> {
     let mut c = docker_command(spec);
@@ -1312,7 +1310,7 @@ fn container_running(spec: &ContainerSpec, name: &str) -> bool {
         .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "true")
 }
 
-/// Stage M4h step 2: remove a worker's gate, then its run volume, each confirmed gone (call
+/// Remove a worker's gate, then its run volume, each confirmed gone (call
 /// only after the worker container is confirmed removed: it mounts the volume). Blocking.
 pub fn remove_gate(spec: &ContainerSpec, gate: &str, volume: &str) -> bool {
     if !ensure_removed(spec, gate, false) {
@@ -1322,7 +1320,7 @@ pub fn remove_gate(spec: &ContainerSpec, gate: &str, volume: &str) -> bool {
     volume_exists(spec, volume) == Some(false)
 }
 
-/// Stage M4h step 2: create the run volume, start the gate (`docker run -d`), and confirm it
+/// Create the run volume, start the gate (`docker run -d`), and confirm it
 /// is running, each bounded. Any failure removes what was made (best effort) and is an error:
 /// the worker does not start (never a fall back to the host). Blocking.
 pub fn start_gate(spec: &ContainerSpec, g: &GateLaunch) -> Result<(), String> {
@@ -1345,7 +1343,7 @@ pub fn start_gate(spec: &ContainerSpec, g: &GateLaunch) -> Result<(), String> {
         Ok(o) if o.status.success() => {}
         _ => return Err(fail("the run volume was not created", false)),
     }
-    // Stage M4h step 5: the worker's own cache volume, before the gate (and the worker).
+    // The worker's own cache volume, before the gate (and the worker).
     if let Some(args) = cache_volume_create_args(spec, g) {
         let mut c = docker_command(spec);
         c.args(args);
@@ -1363,7 +1361,7 @@ pub fn start_gate(spec: &ContainerSpec, g: &GateLaunch) -> Result<(), String> {
     if !container_running(spec, &g.name) {
         return Err(fail("it is not running", true));
     }
-    // Stage M4i phase 2: the egress gate, on the same volume, the same way.
+    // The egress gate, on the same volume, the same way.
     if let Some(args) = egress_gate_args(spec, g, cfg!(target_os = "linux")) {
         let mut c = docker_command(spec);
         c.args(args);
@@ -1379,8 +1377,8 @@ pub fn start_gate(spec: &ContainerSpec, g: &GateLaunch) -> Result<(), String> {
     Ok(())
 }
 
-/// Stage M4i phase 2: [`remove_gate`] after the egress gate (confirmed gone) when there is
-/// one. Stage M4h step 5: then the cache volume (confirmed gone). Call only after the worker
+/// [`remove_gate`] after the egress gate (confirmed gone) when there is
+/// one. Then the cache volume (confirmed gone). Call only after the worker
 /// container is confirmed removed (it mounts both volumes). Blocking.
 pub fn remove_gates(spec: &ContainerSpec, g: &GateLaunch) -> bool {
     if let Some(e) = &g.egress {
@@ -1407,7 +1405,7 @@ pub const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(10);
 /// Remove container `name` on a thread of its own (never the runner's runtime), first
 /// stopping it when `stop_first`; `done` gets the result (`Some(true)`: confirmed gone). After
 /// a failure it keeps trying in the background ([`RETRY_ATTEMPTS`]) and sends `Some(true)`
-/// once it is gone; the reaper at the next start catches whatever is left. Stage M4h step 2:
+/// once it is gone; the reaper at the next start catches whatever is left.
 /// `after` (the worker's gate, run volume and listener) runs only once the container is
 /// confirmed gone, and the removal counts as confirmed only when it also succeeds.
 pub fn remove_in_background(
@@ -1442,12 +1440,12 @@ pub fn remove_in_background(
     });
 }
 
-/// Stage M4h step 2: what [`remove_in_background`] runs once the container is gone (true:
+/// What [`remove_in_background`] runs once the container is gone (true:
 /// done; it may run again after a false).
 pub type After = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Remove every container labelled with this runner's id (left by an earlier run of this
-/// runner that died: workers and their gates), then (stage M4h step 2) its run volumes.
+/// runner that died: workers and their gates), then its run volumes.
 /// Blocking and bounded; the count removed.
 pub fn reap(spec: &ContainerSpec) -> Result<usize, String> {
     // The volumes are tried even when container removal failed (a volume still in use by a
@@ -1495,7 +1493,7 @@ fn reap_volumes(spec: &ContainerSpec) -> Result<usize, String> {
     Ok(names.len())
 }
 
-/// Stage M4l C-R2: [`reap`] for this runner's check containers only (`cosmea.kind=check`): run
+/// [`reap`] for this runner's check containers only (`cosmea.kind=check`): run
 /// at the relay's start in every isolation mode, never touching a worker container. A check
 /// has no volume or other docker object of its own (its `/work` is a tmpfs).
 pub fn reap_checks(spec: &ContainerSpec) -> Result<usize, String> {
@@ -1776,7 +1774,7 @@ mod tests {
         );
     }
 
-    /// Stage M4h step 2: with a clean CLI the worker side's calls get its `DOCKER_CONFIG` and
+    /// With a clean CLI the worker side's calls get its `DOCKER_CONFIG` and
     /// `DOCKER_HOST`, never the runner's nor a `DOCKER_CONTEXT`; without one (checks) the
     /// environment is the plain allowlist.
     #[test]
@@ -1810,7 +1808,7 @@ mod tests {
         );
     }
 
-    /// Stage M4h step 2: only a local unix socket is a daemon a runner uses.
+    /// Only a local unix socket is a daemon a runner uses.
     #[test]
     fn only_a_unix_daemon_is_accepted() {
         assert_eq!(
@@ -1842,7 +1840,7 @@ mod tests {
             .contains("remote daemons are not"));
     }
 
-    /// Stage M4h step 2: unset `DOCKER_HOST`: the current context's endpoint, asked of the CLI
+    /// Unset `DOCKER_HOST`: the current context's endpoint, asked of the CLI
     /// with the user's own configuration (`DOCKER_CONTEXT` kept).
     #[cfg(unix)]
     #[test]
@@ -1878,7 +1876,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Stage M4h step 2: the clean configuration directory is 0700 with exactly `config.json`
+    /// The clean configuration directory is 0700 with exactly `config.json`
     /// = `{}` (0600), made again from nothing at each start.
     #[cfg(unix)]
     #[test]
@@ -1909,8 +1907,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Stage M4h step 2: container mode takes work only with a released worker image (none
-    /// yet: step 3) or the development switch.
+    /// Container mode takes work only with a released worker image (none
+    /// yet) or the development switch.
     #[test]
     fn only_a_released_image_or_the_switch_takes_work() {
         assert!(RELEASED_WORKER_IMAGES.is_empty());
@@ -1956,7 +1954,7 @@ mod tests {
         .unwrap()
     }
 
-    /// Stage M4l C-R2: the docker CLI comes from `[isolation] docker` also in host mode.
+    /// The docker CLI comes from `[isolation] docker` also in host mode.
     #[test]
     fn a_check_spec_takes_the_isolation_docker_in_any_mode() {
         let s = check_spec();
@@ -2031,7 +2029,7 @@ mod tests {
         assert_eq!(a, want);
     }
 
-    /// Piece D fix round: the prelude is a constant that unpacks into /work only, then runs
+    /// The prelude is a constant that unpacks into /work only, then runs
     /// the check's words as given ("$@"), with stdin from /dev/null.
     #[test]
     fn the_check_prelude_is_fixed_and_takes_the_words_as_arguments() {
@@ -2253,7 +2251,7 @@ mod tests {
         }
     }
 
-    /// Stage M4h step 5: the cache volume's name is fresh randomness under the runner's id
+    /// The cache volume's name is fresh randomness under the runner's id
     /// (no task text), its size is `cache_mb`, it is private to the worker's user, carries the
     /// reaper's labels and is only made when the gate has one.
     #[test]
@@ -2279,7 +2277,7 @@ mod tests {
         assert!(!a.last().unwrap().contains("core-7-2"));
     }
 
-    /// Stage M4h step 5: a worker with a cache volume gains exactly its read-write mount at
+    /// A worker with a cache volume gains exactly its read-write mount at
     /// `/cache` and `XDG_CACHE_HOME=/cache`; nothing else changes.
     #[test]
     fn the_worker_gains_only_the_cache_mount_and_its_variable() {
@@ -2433,7 +2431,6 @@ mod tests {
         g
     }
 
-    /// Stage M4i phase 2.
     #[test]
     fn the_egress_gate_arguments_are_the_gates_with_their_own_socket() {
         let s = spec();
@@ -2481,7 +2478,7 @@ mod tests {
         ), "{j}");
     }
 
-    /// Stage M4i phase 2: the worker starts through the fixed forwarder script, with the
+    /// The worker starts through the fixed forwarder script, with the
     /// dummy and the local base URL; the product's argv follows unchanged.
     #[test]
     fn the_worker_starts_the_forwarder_then_the_product() {
@@ -2508,7 +2505,7 @@ mod tests {
         assert!(a
             .windows(2)
             .any(|w| w == ["-e", "ANTHROPIC_BASE_URL=http://127.0.0.1:8787"]));
-        // Fix round: the dummy goes by the private env file, never in the argv.
+        // The dummy goes by the private env file, never in the argv.
         assert!(a
             .windows(2)
             .any(|w| w == ["--env-file", "/state/e-0123abcd/egress.env"]));
@@ -2545,7 +2542,7 @@ mod tests {
         }
     }
 
-    /// Stage M4i phase 2: the key held in the spec never reaches any argv (worker, gate,
+    /// The key held in the spec never reaches any argv (worker, gate,
     /// egress gate, volume), and its Debug form is redacted.
     #[test]
     fn the_key_never_reaches_a_docker_argument() {

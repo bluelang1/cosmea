@@ -14,8 +14,8 @@
 //! # Seconds between presence reports (10-60).
 //! presence_interval_secs = 30
 //!
-//! # Workers (stage M2b): off unless `workers = true` (and pool_max >= 1). Up to pool_max
-//! # run at once per product (stage M2d); worktrees go under `work_dir` (default:
+//! # Workers: off unless `workers = true` (and pool_max >= 1). Up to pool_max
+//! # run at once per product; worktrees go under `work_dir` (default:
 //! # `~/.local/state/cosmea/work`; inside the home directory when pool_max > 1).
 //! workers = true
 //! pool_grow_secs = 30        # between two worker slot openings while tasks wait (1-3600)
@@ -26,7 +26,7 @@
 //! commit_author_email = "runner@example.com"   # repository's configured user)
 //! commit_timeout_secs = 300                     # the runner's commit step (10-3600)
 //! commit_max_mb = 2048                          # most MiB of new and changed files
-//! # Stage M2e: limits per task (optional; a task's own budget, when it has one, and the
+//! # Limits per task (optional; a task's own budget, when it has one, and the
 //! # smaller limit wins), a worker silent this long is stopped, an optional deadline from the
 //! # claim, and how long `runner stop` waits for running tasks to be released.
 //! max_tokens_per_task = 2000000      # every kind of token together
@@ -34,18 +34,18 @@
 //! worker_idle_secs = 900             # no output from the worker for this long (30-86400)
 //! task_deadline_secs = 7200          # optional (60-604800)
 //! shutdown_timeout_secs = 30         # (1-600)
-//! # Stage M3h: a worker whose task no lease tick confirmed for this long is stopped and nothing
+//! # A worker whose task no lease tick confirmed for this long is stopped and nothing
 //! # more is written for it (60-89: below the server's 90 s rescue, at least two 30 s ticks);
 //! # tampered worktrees are kept for inspection, at most this many and this many days.
 //! self_stop_secs = 60
 //! tampered_keep_max = 20             # (0-1000)
 //! tampered_keep_days = 7             # (1-365)
-//! # Stage M3l: how long a worker's question waits for its answer (sent to the board as the
+//! # How long a worker's question waits for its answer (sent to the board as the
 //! # question's timeout; the server's default and range). The worker stays started meanwhile.
 //! answer_wait_secs = 3600            # (60-86400)
 //! answer_wait_total_secs = 7200      # all questions of one attempt together (default: twice
 //!                                    # answer_wait_secs; answer_wait_secs to 604800)
-//! # Stage M4l C-R3: how long a write-only job waits for one `run_checks` result (the
+//! # How long a write-only job waits for one `run_checks` result (the
 //! # requester's side runs the checks).
 //! check_wait_secs = 2100             # (60-86400)
 //! # How long the server lets another account's attempt run after its claim. Must match the
@@ -57,13 +57,12 @@
 //! # Not set: 1200, or foreign_hold_secs - 300 when that is less (min(1200, hold - 300)), so
 //! # it is left unset here: copied with a short foreign_hold_secs, it still starts.
 //! # check_submit_margin_secs = 1200  # (60-86400)
-//! # Stage M3m: approval requests the runner posts for one attempt (a refused low- or
+//! # Approval requests the runner posts for one attempt (a refused low- or
 //! # high-risk action; 0: never ask, every refusal stays final). The board allows 5.
 //! approval_requests_max = 3          # (0-5)
-//! # Stage M4h step 1: where workers run. `host` (default) is the product as a child of the
+//! # Where workers run. `host` (default) is the product as a child of the
 //! # runner in Claude Code's own sandbox; `container` runs each worker with `docker run`
-//! # (network none, read-only root, only the worktree mounted). Container mode is not usable
-//! # for real tasks until step 2 connects the container's tool server to the runner.
+//! # (network none, read-only root, only the worktree mounted).
 //! [isolation]
 //! mode = "host"                       # host | container
 //! # image = "registry.example/cosmea-worker@sha256:<64 hex digits>"  # container: by digest
@@ -78,10 +77,10 @@
 //! # transport = "tcp"                  # gate -> runner: tcp (macOS default) | unix (elsewhere)
 //! # gate_image = "…@sha256:<64 hex>"   # the gate's image (socat), by digest; default: image
 //! # Tests and development only: take tasks in container mode with an image that is not a
-//! # released worker image. Default false: a container-mode runner takes no work until stage
-//! # M4h step 3 releases the image.
+//! # released worker image. Default false: a container-mode runner takes no work until a
+//! # worker image is released.
 //! allow_unreleased_image = false
-//! # Stage M4i: the model credential of container workers, kept on this computer. Each
+//! # The model credential of container workers, kept on this computer. Each
 //! # container worker reaches the model API only through its own proxy on the runner, which
 //! # adds the key; the container holds a per-run dummy token. `api_key` is the only kind
 //! # container mode runs with; `subscription` (a claude.ai sign-in) and `cloud` are refused
@@ -110,7 +109,7 @@
 //! name = "example-repo"
 //! remote = "https://git.example.com/example-org/example-repo.git"
 //! path = "/home/you/src/example-repo"
-//! # What a worker may do in it (stage M2c). No `commands`: no shell at all. Each command is a
+//! # What a worker may do in it. No `commands`: no shell at all. Each command is a
 //! # fixed prefix (one program and its words; no shell syntax, no interpreter, no git), run
 //! # inside the sandbox; `network` is what those commands may reach (default: nothing);
 //! # `deny_read` adds paths no worker may read (credential places are always denied).
@@ -121,7 +120,7 @@
 //! # caches; never a credential place or the home directory itself).
 //! read = ["~/.cargo", "~/.rustup"]
 //!
-//! # Stage M3i: remotes a `git` task may name (the allowlist). A `git` task is taken only when
+//! # Remotes a `git` task may name (the allowlist). A `git` task is taken only when
 //! # its repository is exactly one of these URLs (https://, ssh:// or user@host:path; never
 //! # with a credential). The runner keeps a mirror of it under its work folder (`cache/`),
 //! # fetches and pushes with this computer's own git credentials (credential helper or ssh
@@ -134,7 +133,7 @@
 //! name = "example-repo"
 //! push = true     # required: true = the runner pushes the agent's commits there by itself
 //! commands = ["cargo test"]
-//! # Stage M4l C-W5: relay this account's write-only (`bundle`) tasks whose repository is this
+//! # Relay this account's write-only (`bundle`) tasks whose repository is this
 //! # entry's `name`: export their base from the mirror and land each result as a new branch
 //! # `agent/<team>-<n>-<hex>` in the mirror (local only: nothing is pushed, nothing runs).
 //! # Off by default; needs a `name` and workers on. `land = "push"` is not built yet.
@@ -143,7 +142,7 @@
 //! # Only these exact branches' files (one commit, no history) are sent; absent: only the
 //! # remote's default branch, for tasks that name no base ref.
 //! # bundle_refs = ["main"]
-//! # Stage M4l C-R2: the checks the executor's `run_checks` asks for run here, on this
+//! # The checks the executor's `run_checks` asks for run here, on this
 //! # computer, in a throwaway container (no network, read-only root, the checkpoint's folder the
 //! # only mount, limits from `[checks]`, the docker CLI from `[isolation] docker` in any mode).
 //! # `check`: the command as a list of words (never a shell string; 1-64 words, each 1-4096
@@ -151,7 +150,7 @@
 //! # image, pinned by digest. Both or neither; absent: no checks run for this remote.
 //! # check = ["cargo", "test", "--offline"]
 //! # check_image = "registry.example/rust-ci@sha256:<64 hex digits>"
-//! # Piece G: outside scanners (gitleaks, OSV-Scanner, GuardDog, Semgrep or Opengrep with
+//! # Outside scanners (gitleaks, OSV-Scanner, GuardDog, Semgrep or Opengrep with
 //! # cosmea's own rules) read returned work on this computer before it lands; a finding, or a
 //! # scanner that crashes or runs past its limit, holds the work for a person. Only programs
 //! # you installed are run (none is downloaded); a missing one is listed as not run. Default:
@@ -164,10 +163,10 @@
 //! # mirror_keep_days = 30
 //! # checkout_max_mb = 1024
 //! # mirror_wait_secs = 600    # a task waiting longer for a mirror another uses is released
-//! # checkpoint_every_mins = 10  # stage M3j: at most one pushed checkpoint per this many minutes (0-1440)
-//! # checkpoint_max = 20         # stage M3j: most pushed checkpoints per attempt (0-200; 0: none)
+//! # checkpoint_every_mins = 10  # at most one pushed checkpoint per this many minutes (0-1440)
+//! # checkpoint_max = 20         # most pushed checkpoints per attempt (0-200; 0: none)
 //!
-//! # Stage M4l C-R2: the limits of one check container (see `check` above).
+//! # The limits of one check container (see `check` above).
 //! [checks]
 //! cpus = 2          # (1-256)
 //! memory_mb = 3072  # memory and memory+swap: no swap (256-1048576); must be above work_mb; unset: work_mb + 1024, at least 3072
@@ -176,7 +175,7 @@
 //! run_secs = 900    # one check at most this long, then it is stopped (10-3600)
 //! work_mb = 2048    # its /work: a tmpfs this big (counts against memory_mb); a bigger checkpoint is not run (64-1048576; below memory_mb, so at most 1048575)
 //!
-//! # Piece G: the outside scanners of `scans` above. Each key: a program name (looked up in
+//! # The outside scanners of `scans` above. Each key: a program name (looked up in
 //! # PATH) or an absolute path; absent: the usual name in PATH (`semgrep`, then `opengrep`).
 //! # They run with no credential in their environment, on a throwaway copy, with no network
 //! # where the tool allows it. OSV-Scanner runs only offline, so only with `osv_db` (its
@@ -189,16 +188,16 @@
 //! # osv_db = "/var/cache/osv-scanner"
 //! run_secs = 300    # one scanner at most this long, then it is stopped and the work held (10-3600)
 //!
-//! # Stage M3k: tasks whose workspace is `none` (no repository) are worked in an empty private
+//! # Tasks whose workspace is `none` (no repository) are worked in an empty private
 //! # directory under the work folder, with the file tools inside it only and no shell at all;
 //! # the result is the submit text. On by default; `false`: never taken here (top-level key).
 //! # none_workspace = true
 //!
-//! # Stage M4j C-W1: other accounts' tasks on this server. By default a runner takes only
+//! # Other accounts' tasks on this server. By default a runner takes only
 //! # its own account's tasks (no `[accept]` table, or `scope = "own"`). `scope = "any"` with
 //! # `classes` opts in: another account's `read` task is taken only with workspace `none`;
 //! # another account's `code` task only in write-only mode (workspace `bundle`, its base
-//! # stored; not built yet: such tasks are skipped until step C-W4); `secrets` never. The
+//! # stored); `secrets` never. The
 //! # `none_workspace` switch above is for this account's own tasks only: another account's
 //! # `none` task needs `read` here. The runner reads its model sign-in with
 //! # `claude auth status`: an API key, cloud credentials or a company plan (Team,
@@ -216,7 +215,7 @@
 //! # daily_max_tokens = 2000000    # optional: most tokens a day (UTC) for other accounts
 //! # daily_max_cost_usd = 5.0      # optional: the same in dollars (the server enforces both)
 //!
-//! # Piece H (C-T1): the safe tool list of write-only jobs (other accounts' `code` tasks; needs
+//! # The safe tool list of write-only jobs (other accounts' `code` tasks; needs
 //! # scope = "any" and the class "code"). Their worker has no shell; its `check_files` tool
 //! # runs one of these programs on files it wrote: by this absolute path (never looked up in
 //! # PATH, never through a shell), with fixed options that ignore the repository's own config
@@ -351,7 +350,7 @@ struct Raw {
     scanners: Option<RawScanners>,
 }
 
-/// Stage M4j C-W1: the `[accept]` table as written.
+/// The `[accept]` table as written.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawAccept {
@@ -365,7 +364,7 @@ struct RawAccept {
     tools: Option<RawTools>,
 }
 
-/// Piece H (C-T1): the `[accept.tools]` table as written.
+/// The `[accept.tools]` table as written.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawTools {
@@ -375,11 +374,11 @@ struct RawTools {
     shellcheck: Option<PathBuf>,
 }
 
-/// Stage M4j C-W1: the server's limits for the foreign caps (`server/src/budget.rs`).
+/// The server's limits for the foreign caps (`server/src/budget.rs`).
 pub const ACCEPT_MAX_DAILY_TOKENS: i64 = 1_000_000_000_000_000;
 pub const ACCEPT_MAX_USD: f64 = 1_000_000.0;
 
-/// Stage M4j C-W1: whose tasks this runner takes besides its own account's (`[accept]`,
+/// Whose tasks this runner takes besides its own account's (`[accept]`,
 /// checked). The default takes nothing from other accounts. What is really declared and
 /// taken also depends on the plan kind and the platform ([`super::matching::foreign_policy`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -390,14 +389,14 @@ pub struct Accept {
     pub read: bool,
     pub code: bool,
     pub same_company: bool,
-    /// Caps for other accounts' work, sent in presence (the server enforces them, M4b).
+    /// Caps for other accounts' work, sent in presence (the server enforces them).
     pub daily_max_tokens: Option<i64>,
     /// The dollar cap as whole micro-dollars (the server's rule: never rounded).
     pub daily_max_cost_micros: Option<i64>,
-    /// Stage M4k C-W4 review item 3: `[isolation] mode = "container"` (write-only jobs do not
+    /// `[isolation] mode = "container"` (write-only jobs do not
     /// run in a container, so the class `code` is not taken or declared then).
     pub container: bool,
-    /// Piece H (C-T1): `[accept.tools]`, the programs a write-only job's `check_files` runs
+    /// `[accept.tools]`, the programs a write-only job's `check_files` runs
     /// (absolute paths, outside `work_dir` and every repository checkout).
     pub tools: super::safe_tools::SafeTools,
 }
@@ -473,7 +472,7 @@ fn accept_of(raw: Option<&RawAccept>) -> Result<Accept, String> {
             Some(micros)
         }
     };
-    // Piece H (C-T1): only write-only jobs (other accounts' `code` tasks) offer the tools.
+    // Only write-only jobs (other accounts' `code` tasks) offer the tools.
     // Where they are is checked against `work_dir` and the checkouts in `Settings::parse`.
     let mut tools = super::safe_tools::SafeTools::default();
     if let Some(t) = &r.tools {
@@ -510,7 +509,7 @@ fn one_gib_in_mib() -> u64 {
     1024
 }
 
-/// A `[[remote]]` entry as written (stage M3i).
+/// A `[[remote]]` entry as written.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawRemote {
@@ -530,27 +529,27 @@ struct RawRemote {
     deny_read: Vec<String>,
     #[serde(default)]
     read: Vec<String>,
-    /// Stage M4l C-W5: this runner relays its own account's `bundle` tasks naming this
+    /// This runner relays its own account's `bundle` tasks naming this
     /// remote (exports their base, lands their results locally). Off by default.
     #[serde(default)]
     bundle: bool,
-    /// Stage M4l C-W5: where a relayed result lands: `local` (a branch in the mirror; the
+    /// Where a relayed result lands: `local` (a branch in the mirror; the
     /// default with `bundle = true`). `push` is not built yet and refused.
     land: Option<String>,
-    /// Stage M4l C-W5 review: the exact branch names a bundle task's base may come from
+    /// The exact branch names a bundle task's base may come from
     /// (absent: only the remote's default branch, for tasks naming no base ref).
     bundle_refs: Option<Vec<String>>,
-    /// Stage M4l C-R2: the command this account's checks run (argv, never a shell) and the
+    /// The command this account's checks run (argv, never a shell) and the
     /// image (pinned by digest) its throwaway container starts from. Both or neither.
     check: Option<Vec<String>>,
     check_image: Option<String>,
-    /// Piece G: the outside scanners run on this remote's returned work before it lands
+    /// The outside scanners run on this remote's returned work before it lands
     /// (default true: every scanner installed here).
     #[serde(default = "yes")]
     scans: bool,
 }
 
-/// Piece G: the `[scanners]` table as written.
+/// The `[scanners]` table as written.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawScanners {
@@ -562,10 +561,10 @@ struct RawScanners {
     run_secs: Option<u64>,
 }
 
-/// Piece G: one scanner's time limit, in seconds (`[scanners] run_secs`).
+/// One scanner's time limit, in seconds (`[scanners] run_secs`).
 pub const SCAN_RUN_SECS: std::ops::RangeInclusive<u64> = 10..=3600;
 
-/// Piece G: `[scanners]`, checked: where the outside scanners are (None: looked up in PATH
+/// `[scanners]`, checked: where the outside scanners are (None: looked up in PATH
 /// by their usual names) and how long each may run. Used with a `[[remote]]` whose `scans`
 /// is on ([`super::scanners`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -645,7 +644,7 @@ fn scanners_of(raw: Option<&RawScanners>) -> Result<ScannerSettings, String> {
     Ok(out)
 }
 
-/// Stage M4l C-R2: the `[checks]` table as written.
+/// The `[checks]` table as written.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawChecks {
@@ -707,10 +706,10 @@ fn checks_of(raw: Option<&RawChecks>) -> Result<super::isolation::CheckLimits, S
     Ok(out)
 }
 
-/// Piece F: room the check keeps for itself beside a full `/work` when `memory_mb` is not set.
+/// Room the check keeps for itself beside a full `/work` when `memory_mb` is not set.
 pub const CHECK_MEMORY_ROOM_MB: u64 = 1024;
 
-/// Piece F: `[checks] memory_mb` when it is not set: `work_mb` + [`CHECK_MEMORY_ROOM_MB`], at
+/// `[checks] memory_mb` when it is not set: `work_mb` + [`CHECK_MEMORY_ROOM_MB`], at
 /// least the default (3072), at most the range's top. `/work`'s tmpfs pages count against
 /// `memory_mb`, so a default equal to `work_mb` left a check that fills `/work` no memory.
 pub fn check_memory_for(work_mb: u64) -> u64 {
@@ -720,7 +719,7 @@ pub fn check_memory_for(work_mb: u64) -> u64 {
         .min(*super::isolation::MEMORY_MB.end())
 }
 
-/// Piece F: `memory_mb` must be above `work_mb` (set or derived): otherwise a check that fills
+/// `memory_mb` must be above `work_mb` (set or derived): otherwise a check that fills
 /// `/work` is killed for memory (exit 137), so the settings are refused at start instead.
 pub fn check_memory_room(memory_mb: u64, work_mb: u64) -> Result<(), String> {
     if memory_mb <= work_mb {
@@ -748,32 +747,32 @@ struct RawPrice {
     cache_write: f64,
 }
 
-/// Stage M2e's limits (seconds).
+/// The limits per task (seconds).
 pub const WORKER_IDLE_SECS: std::ops::RangeInclusive<u64> = 30..=86_400;
 pub const TASK_DEADLINE_SECS: std::ops::RangeInclusive<u64> = 60..=7 * 86_400;
 pub const SHUTDOWN_SECS: std::ops::RangeInclusive<u64> = 1..=600;
-/// Stage M3l: a question's wait for its answer (the server's `timeoutSecs` range; its default
+/// A question's wait for its answer (the server's `timeoutSecs` range; its default
 /// is one hour).
 pub const ANSWER_WAIT_SECS: std::ops::RangeInclusive<u64> = 60..=86_400;
 pub const ANSWER_WAIT_DEFAULT_SECS: u64 = 3600;
 /// The longest `answer_wait_total_secs` (a week, like the task deadline).
 pub const ANSWER_WAIT_TOTAL_MAX: u64 = 7 * 86_400;
-/// Stage M4l C-R3: how long a write-only job waits for one `run_checks` result
+/// How long a write-only job waits for one `run_checks` result
 /// (`check_wait_secs`): the server's request wait plus run time, with slack, by default.
 pub const CHECK_WAIT_SECS: std::ops::RangeInclusive<u64> = 60..=86_400;
 pub const CHECK_WAIT_DEFAULT_SECS: u64 = 2100;
-/// Stage M4l C-R3: how long the server lets another account's attempt run after its claim
+/// How long the server lets another account's attempt run after its claim
 /// (`foreign_hold_secs`; must match the server's `foreign_hold_max_secs`, two hours by default).
 pub const FOREIGN_HOLD_SECS: std::ops::RangeInclusive<u64> = 600..=7 * 86_400;
 pub const FOREIGN_HOLD_DEFAULT_SECS: u64 = 7200;
-/// Stage M4l C-R3: time kept free before that hold limit to submit
+/// Time kept free before that hold limit to submit
 /// (`check_submit_margin_secs`): check waits end before it.
 pub const CHECK_SUBMIT_MARGIN_SECS: std::ops::RangeInclusive<u64> = 60..=86_400;
 pub const CHECK_SUBMIT_MARGIN_DEFAULT_SECS: u64 = 1200;
-/// Stage M3m: approval requests per attempt (the board's own cap is 5).
+/// Approval requests per attempt (the board's own cap is 5).
 pub const APPROVAL_REQUESTS_MAX: std::ops::RangeInclusive<u64> = 0..=5;
 pub const APPROVAL_REQUESTS_DEFAULT: u64 = 3;
-/// Stage M3h: tampered worktrees kept (count, days).
+/// Tampered worktrees kept (count, days).
 pub const TAMPERED_KEEP_MAX: std::ops::RangeInclusive<u64> = 0..=1000;
 pub const TAMPERED_KEEP_DAYS: std::ops::RangeInclusive<u64> = 1..=365;
 /// The lease the runner asks for (`cosmea runner`).
@@ -782,12 +781,12 @@ pub const LEASE_SECS: u64 = 120;
 /// The server's rescue: a task whose heartbeat and runner signs of life are this old is given
 /// back (`server/src/config.rs` `rescue_after_secs`, at least 60, 90 by default).
 pub const SERVER_RESCUE_SECS: u64 = 90;
-/// The runner stops a task's worker after this long without a confirmed tick (stage M3h).
+/// The runner stops a task's worker after this long without a confirmed tick.
 pub const SELF_STOP_SECS: u64 = 60;
 /// The runner-wide tick interval the runner uses (`cosmea runner`).
 pub const TICK_SECS: u64 = 30;
 
-/// The timing invariant (stage M3h): the self-stop comes before the server's rescue and
+/// The timing invariant: the self-stop comes before the server's rescue and
 /// before the lease runs out, and leaves room for one missed tick (two ticks fit in it).
 pub fn check_timing(
     self_stop: std::time::Duration,
@@ -816,7 +815,7 @@ pub fn check_timing(
     Ok(())
 }
 
-/// Stage M4l C-R5: the check deadline (claim + `foreign_hold_secs` − `check_submit_margin_secs`)
+/// The check deadline (claim + `foreign_hold_secs` − `check_submit_margin_secs`)
 /// must leave at least the time a check needs ([`super::job::CHECK_MIN_LEFT`], 5 minutes)
 /// right after the claim. Otherwise every `run_checks` request of every job is refused
 /// ("not enough time is left"), so the settings are refused at start instead.
@@ -833,7 +832,7 @@ pub fn check_deadline_room(
     Ok(())
 }
 
-/// Stage M4l C-R5: `check_submit_margin_secs` when it is not set: the default
+/// `check_submit_margin_secs` when it is not set: the default
 /// ([`CHECK_SUBMIT_MARGIN_DEFAULT_SECS`]), but no more than leaves a check its 5 minutes
 /// ([`check_deadline_room`]) under `foreign_hold_secs`. A short hold (600 to 1499 s) without a
 /// margin starts as before, with a shorter margin; the hold's minimum (600) keeps it at least
@@ -921,7 +920,7 @@ fn half_hour() -> u64 {
     1800
 }
 
-/// Stage M4h step 1: the `[isolation]` table as written.
+/// The `[isolation]` table as written.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawIsolation {
@@ -933,21 +932,21 @@ struct RawIsolation {
     pids: Option<u64>,
     tmp_mb: Option<u64>,
     home_mb: Option<u64>,
-    /// Stage M4h step 5: each container worker's build cache volume (MiB).
+    /// Each container worker's build cache volume (MiB).
     cache_mb: Option<u64>,
-    /// Stage M4h step 2 (renamed from `allow_without_transport`, which is now an unknown
-    /// field): take work with an image that is not a released worker image.
+    /// Renamed from `allow_without_transport`, which is now an unknown
+    /// field: take work with an image that is not a released worker image.
     #[serde(default)]
     allow_unreleased_image: bool,
-    /// Stage M4h step 2: `tcp` or `unix` (default: tcp on macOS, unix elsewhere).
+    /// `tcp` or `unix` (default: tcp on macOS, unix elsewhere).
     transport: Option<String>,
-    /// Stage M4h step 2: the gate's image, pinned by digest (default: `image`).
+    /// The gate's image, pinned by digest (default: `image`).
     gate_image: Option<String>,
 }
 
 /// The `[isolation]` table, checked: an unknown mode is refused, container mode needs an image
 /// pinned by digest, limits stay in their ranges.
-/// Stage M4h step 2: `[isolation] transport` (`macos`: whether this is macOS). `tcp` is
+/// `[isolation] transport` (`macos`: whether this is macOS). `tcp` is
 /// refused elsewhere: the gate reaches the runner's 127.0.0.1 listener only through Docker
 /// Desktop's forwarding of `host.docker.internal` to the host's loopback.
 fn transport_of(raw: Option<&str>, macos: bool) -> Result<super::isolation::TransportKind, String> {
@@ -1080,7 +1079,7 @@ pub fn model_ok(m: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'[' | b']'))
 }
 
-/// How workers run (stage M2b).
+/// How workers run.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Workers {
     pub enabled: bool,
@@ -1094,12 +1093,12 @@ pub struct Workers {
     /// The runner's commit step: at most this many seconds and MiB of new and changed files.
     pub commit_timeout_secs: u64,
     pub commit_max_mb: u64,
-    /// The pool (stage M2d): seconds between two slot openings while tasks wait, before an
+    /// The pool: seconds between two slot openings while tasks wait, before an
     /// idle slot above `pool_min` closes, and of a usage limit the product gave no end for.
     pub pool_grow_secs: u64,
     pub pool_idle_secs: u64,
     pub limit_backoff_secs: u64,
-    /// Stage M2e: the runner's limits per task, Claude Code's own, the price overrides
+    /// The runner's limits per task, Claude Code's own, the price overrides
     /// (micro-dollars per million tokens), a silent worker's limit, the optional deadline
     /// from the claim and how long a stop waits for the running tasks.
     pub budget: super::usage::Budget,
@@ -1108,32 +1107,32 @@ pub struct Workers {
     pub worker_idle_secs: u64,
     pub task_deadline_secs: Option<u64>,
     pub shutdown_timeout_secs: u64,
-    /// Stage M3h: the self-stop (below the server's rescue) and the tampered worktrees' cap.
+    /// The self-stop (below the server's rescue) and the tampered worktrees' cap.
     pub self_stop_secs: u64,
     pub tampered_keep_max: u64,
     pub tampered_keep_days: u64,
-    /// Stage M3l: how long a question waits for its answer (its timeout on the board).
+    /// How long a question waits for its answer (its timeout on the board).
     pub answer_wait_secs: u64,
-    /// Stage M3l review: all of one attempt's waits together.
+    /// All of one attempt's waits together.
     pub answer_wait_total_secs: u64,
-    /// Stage M4l C-R3: how long a write-only job waits for one `run_checks` result.
+    /// How long a write-only job waits for one `run_checks` result.
     pub check_wait_secs: u64,
-    /// Stage M4l C-R3: how long the server lets another account's attempt run after its
+    /// How long the server lets another account's attempt run after its
     /// claim (must match the server's `foreign_hold_max_secs`).
     pub foreign_hold_secs: u64,
-    /// Stage M4l C-R3: time kept free before that limit to submit.
+    /// Time kept free before that limit to submit.
     pub check_submit_margin_secs: u64,
-    /// Stage M3m: approval requests the runner posts per attempt (0: never).
+    /// Approval requests the runner posts per attempt (0: never).
     pub approval_requests_max: u64,
-    /// Stage M3i: network git calls and mirrors.
+    /// Network git calls and mirrors.
     pub net: super::remote::NetLimits,
-    /// Stage M4h step 1: where workers run (`[isolation]`).
+    /// Where workers run (`[isolation]`).
     pub isolation: super::isolation::IsolationSettings,
-    /// Stage M4i: the model credential of container workers (`[egress]`).
+    /// The model credential of container workers (`[egress]`).
     pub egress: EgressSettings,
 }
 
-/// Stage M4i: the `[egress]` table as written.
+/// The `[egress]` table as written.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawEgress {
@@ -1143,7 +1142,7 @@ struct RawEgress {
     upstream: Option<String>,
 }
 
-/// Stage M4i: the kind of model credential the runner's product uses.
+/// The kind of model credential the runner's product uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CredentialKind {
     /// An API key: kept on this computer, added by the egress proxy.
@@ -1155,7 +1154,7 @@ pub enum CredentialKind {
     Subscription,
 }
 
-/// Stage M4i: where the real API key is read from when the runner starts
+/// Where the real API key is read from when the runner starts
 /// (`super::egress::load_api_key`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeySource {
@@ -1165,10 +1164,10 @@ pub enum KeySource {
     Env(String),
 }
 
-/// Stage M4i: the `[egress]` table, checked.
+/// The `[egress]` table, checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EgressSettings {
-    /// Not set: no `[egress] credential` (phase 2 decides what container mode needs then).
+    /// Not set: no `[egress] credential`.
     pub credential: Option<CredentialKind>,
     /// Set exactly when `credential` is `api_key`.
     pub key: Option<KeySource>,
@@ -1176,10 +1175,10 @@ pub struct EgressSettings {
     pub upstream: String,
 }
 
-/// Stage M4i: the model API the egress proxy forwards to by default.
+/// The model API the egress proxy forwards to by default.
 pub const DEFAULT_UPSTREAM: &str = "https://api.anthropic.com";
 pub const SUBSCRIPTION_IN_CONTAINER: &str = "container mode needs an API key or cloud credential; a subscription sign-in cannot be kept outside the container";
-/// Stage M4i phase 2: container mode always runs its workers through the egress proxy, which
+/// Container mode always runs its workers through the egress proxy, which
 /// needs the key it adds (kept on this computer, never in a container).
 pub const API_KEY_NEEDED_IN_CONTAINER: &str = "container mode needs [egress] credential = \"api_key\" with api_key_file or api_key_env: the model key stays on this computer and the egress proxy adds it outside the container";
 pub const CLOUD_IN_CONTAINER: &str =
@@ -1195,7 +1194,7 @@ impl Default for EgressSettings {
     }
 }
 
-/// Stage M4i: the egress proxy's upstream: `scheme://host[:port]` with no user, path, query or
+/// The egress proxy's upstream: `scheme://host[:port]` with no user, path, query or
 /// fragment. `https` to any host; `http` only to a loopback IP address (`127.0.0.1`, `[::1]`;
 /// a fake upstream in tests), never to a name (not even `localhost`).
 pub fn upstream_ok(s: &str) -> Result<url::Url, String> {
@@ -1231,7 +1230,7 @@ fn env_name_ok(n: &str) -> bool {
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
 }
 
-/// Stage M4i: the `[egress]` table, checked (`container`: `[isolation] mode = "container"`).
+/// The `[egress]` table, checked (`container`: `[isolation] mode = "container"`).
 fn egress_of(raw: Option<&RawEgress>, container: bool) -> Result<EgressSettings, String> {
     let mut out = EgressSettings::default();
     let Some(r) = raw else {
@@ -1342,11 +1341,11 @@ pub struct Repo {
     pub path: PathBuf,
     /// Whether `path` is a directory holding `.git` now.
     pub available: bool,
-    /// What a worker may run and reach in it (stage M2c; empty: no shell, no network).
+    /// What a worker may run and reach in it (empty: no shell, no network).
     pub policy: super::profile::Policy,
 }
 
-/// Stage M4l C-R4: `[review]` as written.
+/// `[review]` as written.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawReview {
@@ -1355,7 +1354,7 @@ struct RawReview {
     timeout_secs: Option<u64>,
 }
 
-/// Stage M4l C-R4: `[review]`, the issuer's security review of returned bundle work (used only
+/// `[review]`, the issuer's security review of returned bundle work (used only
 /// with a `[[remote]]` that has `bundle = true`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewSettings {
@@ -1402,11 +1401,11 @@ impl ReviewSettings {
 /// Checked settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
-    /// Stage M4l C-R4: `[review]`.
+    /// `[review]`.
     pub review: ReviewSettings,
-    /// Stage M4l C-R2: `[checks]`, the limits of one check container.
+    /// `[checks]`, the limits of one check container.
     pub checks: super::isolation::CheckLimits,
-    /// Piece G: `[scanners]`, the outside scanners run on returned work.
+    /// `[scanners]`, the outside scanners run on returned work.
     pub scanners: ScannerSettings,
     pub server: Option<String>,
     pub teams: Vec<String>,
@@ -1417,16 +1416,16 @@ pub struct Settings {
     pub poll_interval_secs: u64,
     pub presence_interval_secs: u64,
     pub repositories: Vec<Repo>,
-    /// Stage M3i: the remotes `git` tasks may name (the allowlist).
+    /// The remotes `git` tasks may name (the allowlist).
     pub remotes: Vec<super::remote::RemoteEntry>,
-    /// Stage M3k: whether tasks whose workspace is `none` are taken (default true).
+    /// Whether tasks whose workspace is `none` are taken (default true).
     pub none_workspace: bool,
-    /// Stage M4j C-W1: `[accept]` (default: other accounts' tasks are not taken).
+    /// `[accept]` (default: other accounts' tasks are not taken).
     pub accept: Accept,
     pub workers: Workers,
 }
 
-/// Stage M5j1: what the first settings file `cosmea init` writes says. Workers are on in it:
+/// What the first settings file `cosmea init` writes says. Workers are on in it:
 /// without them `init` writes no file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FirstFile {
@@ -1937,7 +1936,7 @@ impl Settings {
                 return Err(format!("{k}: {} to {}", r.start(), r.end()));
             }
         }
-        // Stage M4l C-R5: only a margin written in the settings is refused for leaving no
+        // Only a margin written in the settings is refused for leaving no
         // room; an unset one is fitted to the hold.
         if raw.check_submit_margin_secs.is_some() {
             check_deadline_room(raw.foreign_hold_secs, margin)?;
@@ -1958,7 +1957,7 @@ impl Settings {
                 return Err(format!("{k}: {} to {}", r.start(), r.end()));
             }
         }
-        // The timing invariant: the self-stop before the server's rescue (stage M3h).
+        // The timing invariant: the self-stop before the server's rescue.
         check_timing(
             std::time::Duration::from_secs(raw.self_stop_secs),
             std::time::Duration::from_secs(TICK_SECS),
@@ -2040,7 +2039,7 @@ impl Settings {
         )?;
         let mut accept = accept_of(raw.accept.as_ref())?;
         accept.container = isolation.mode == super::isolation::Mode::Container;
-        // Piece H (C-T1): no safe tool inside the work folder (worktrees, mirrors) or a
+        // No safe tool inside the work folder (worktrees, mirrors) or a
         // checkout, where a task could change it. The default work folder is only known when
         // the runner starts: each `check_files` call checks again against the real one.
         let mut tool_dirs: Vec<PathBuf> = raw.work_dir.iter().cloned().collect();
@@ -2115,7 +2114,7 @@ impl Settings {
     }
 }
 
-/// The `[[remote]]` entries, checked (stage M3i): the strict remote rule and the internal-host
+/// The `[[remote]]` entries, checked: the strict remote rule and the internal-host
 /// rule ([`super::remote::check_entry_url`]; the credential rules are part of it), no two
 /// entries for one URL (or one mirror), products among those offered, the permission keys as
 /// for a repository.
@@ -2161,7 +2160,7 @@ fn remotes_of(
                 "remote: {url}: say push = true (the runner pushes its commits there by itself, before any person looks) or push = false (commits stay on this computer)"
             ));
         };
-        // Stage M4l C-W5: the relay of this account's bundle tasks (opt-in, local landing).
+        // The relay of this account's bundle tasks (opt-in, local landing).
         match r.land.as_deref() {
             None | Some("local") => {}
             Some("push") => {
@@ -2214,7 +2213,7 @@ fn remotes_of(
                 ));
             }
         }
-        // Stage M4l C-R2: the checks' command and image, both or neither.
+        // The checks' command and image, both or neither.
         let check = match (&r.check, &r.check_image) {
             (None, None) => None,
             (Some(argv), Some(image)) => {
@@ -2501,7 +2500,7 @@ mod worker_settings_tests {
         .unwrap();
         assert!(on.workers.enabled);
         assert_eq!(on.workers.claude_model.as_deref(), Some("haiku"));
-        // The pool's timings (stage M2d): defaults, and set.
+        // The pool's timings: defaults, and set.
         assert_eq!(
             (
                 on.workers.pool_grow_secs,
@@ -2811,7 +2810,7 @@ mod remote_allowlist_tests {
         Settings::parse(&format!("{BASE}[[remote]]\n{entry}\n"))
     }
 
-    /// Stage M4l C-W5: `bundle` is off by default; `land` is `local` only and goes with it.
+    /// `bundle` is off by default; `land` is `local` only and goes with it.
     #[test]
     fn the_bundle_relay_is_opt_in_and_lands_locally_only() {
         let u = "url = \"https://git.example.com/org/repo.git\"\npush = false";
@@ -2895,7 +2894,7 @@ mod remote_allowlist_tests {
         let s = Settings::parse(&format!("{BASE}checkout_max_mb = 5\n")).unwrap();
         assert_eq!(s.workers.net.checkout_max_bytes, 5 * 1024 * 1024);
         assert!(Settings::parse(&format!("{BASE}checkout_max_mb = 0\n")).is_err());
-        // Stage M3j review: at least one minute between checkpoints.
+        // At least one minute between checkpoints.
         assert!(Settings::parse(&format!("{BASE}checkpoint_every_mins = 0\n")).is_err());
         let s = Settings::parse(&format!(
             "{BASE}checkpoint_every_mins = 1\ncheckpoint_max = 0\n"
@@ -2957,7 +2956,7 @@ mod remote_allowlist_tests {
         assert!(Settings::parse(&format!("{BASE}mirror_keep_days = 0\n")).is_err());
     }
 
-    /// Stage M4l C-R4: `[review] timeout_secs`: 10 minutes by default, 1 to 86400 seconds.
+    /// `[review] timeout_secs`: 10 minutes by default, 1 to 86400 seconds.
     #[test]
     fn the_review_time_limit_defaults_to_ten_minutes_and_is_bounded() {
         let d = Settings::parse(BASE).unwrap();
@@ -2965,7 +2964,7 @@ mod remote_allowlist_tests {
         assert!(d.review.enabled);
         let s = Settings::parse(&format!("{BASE}[review]\ntimeout_secs = 3\n")).unwrap();
         assert_eq!(s.review.timeout, std::time::Duration::from_secs(3));
-        // Stage M4l C-R2: `[checks]` next to `[review]`.
+        // `[checks]` next to `[review]`.
         let s = Settings::parse(&format!(
             "{BASE}[review]\ntimeout_secs = 3\n[checks]\nrun_secs = 60\n"
         ))
@@ -2980,7 +2979,7 @@ mod remote_allowlist_tests {
     }
 }
 
-/// Piece G: `[[remote]] scans` and `[scanners]`.
+/// `[[remote]] scans` and `[scanners]`.
 #[cfg(test)]
 mod scanner_settings_tests {
     use super::*;
@@ -3026,7 +3025,7 @@ mod scanner_settings_tests {
     }
 }
 
-/// Stage M4l C-R2: `[[remote]] check` / `check_image` and `[checks]`.
+/// `[[remote]] check` / `check_image` and `[checks]`.
 #[cfg(test)]
 mod check_settings_tests {
     use super::*;
@@ -3140,7 +3139,7 @@ mod check_settings_tests {
                 work_mb: 2048,
             }
         );
-        // Piece F: unset, `memory_mb` leaves a check room beside a full `/work`.
+        // Unset, `memory_mb` leaves a check room beside a full `/work`.
         let m = |t: &str| Settings::parse(&format!("{BASE}[checks]\n{t}\n")).map(|s| s.checks);
         assert_eq!(m("work_mb = 64").unwrap().memory_mb, 3072);
         assert_eq!(m("work_mb = 8192").unwrap().memory_mb, 9216);
@@ -3211,7 +3210,7 @@ mod isolation_settings_tests {
 
     const BASE: &str = "teams = [\"t\"]\nproducts = [\"claude\"]\ntypes = [\"implement\"]\n";
 
-    /// Stage M4h step 2: `transport` and `gate_image`.
+    /// `transport` and `gate_image`.
     #[test]
     fn the_transport_and_gate_image_are_checked() {
         use crate::runner::isolation::TransportKind;
@@ -3273,7 +3272,7 @@ mod isolation_settings_tests {
         );
     }
 
-    /// Stage M4h step 1: `[isolation]`.
+    /// `[isolation]`.
     #[test]
     fn isolation_defaults_to_host_and_container_mode_needs_a_pinned_image() {
         use crate::runner::isolation::{IsolationSettings, Mode};
@@ -3281,7 +3280,7 @@ mod isolation_settings_tests {
         assert_eq!(s.workers.isolation, IsolationSettings::default());
         assert_eq!(s.workers.isolation.mode, Mode::Host);
         let digest = "0123456789abcdef".repeat(4);
-        // Stage M4i phase 2: container mode needs the egress key (a fake variable name).
+        // Container mode needs the egress key (a fake variable name).
         let with = |t: &str| {
             Settings::parse(&format!(
                 "{BASE}\n[isolation]\n{t}\n[egress]\ncredential = \"api_key\"\napi_key_env = \"COSMEA_TEST_FAKE_KEY\"\n"
@@ -3297,7 +3296,7 @@ mod isolation_settings_tests {
         assert_eq!(i.docker, PathBuf::from("/usr/local/bin/podman"));
         assert_eq!((i.tmp_mb, i.home_mb, i.cache_mb), (1024, 512, 1024));
         assert!(!i.allow_unreleased_image);
-        // Stage M4h step 5: the cache volume's size, set or refused at parse.
+        // The cache volume's size, set or refused at parse.
         let set = with(&format!(
             "mode = \"container\"\nimage = \"ghcr.io/x/w@sha256:{digest}\"\ncache_mb = 256"
         ))
@@ -3317,7 +3316,7 @@ mod isolation_settings_tests {
         ))
         .unwrap();
         assert!(dev.workers.isolation.allow_unreleased_image);
-        // Stage M4h step 2: the old switch's name is an unknown field now.
+        // The old switch's name is an unknown field now.
         let e = with(&format!(
             "mode = \"container\"\nimage = \"ghcr.io/x/w@sha256:{digest}\"\nallow_without_transport = true"
         ))
@@ -3426,7 +3425,7 @@ mod isolation_settings_tests {
         }
     }
 
-    /// Piece H (C-T1): `[accept.tools]`: absolute paths, known keys, only with the class
+    /// `[accept.tools]`: absolute paths, known keys, only with the class
     /// `code`, never inside `work_dir` or a repository checkout.
     #[test]
     fn accept_tools_are_absolute_known_and_outside_work_and_checkouts() {
@@ -3513,7 +3512,7 @@ mod egress_settings_tests {
         assert_eq!(e, EgressSettings::default());
         assert_eq!(e.upstream, "https://api.anthropic.com");
         assert_eq!(e.credential, None);
-        // Stage M4i phase 2: container mode needs an API key (no table, or a table without a
+        // Container mode needs an API key (no table, or a table without a
         // credential, is refused with the plain text).
         assert_eq!(
             Settings::parse(&format!("{BASE}{}", container())).unwrap_err(),
