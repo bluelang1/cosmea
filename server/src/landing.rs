@@ -20,10 +20,10 @@
 
 use board_store::pg::PgConnection;
 use board_store::StoreError;
-use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::board::{db_err, Audit, BoardError, Who};
@@ -592,7 +592,7 @@ const VIEW_SQL: &str =
    l.revision, l.was_held, l.superseded
  FROM @@.task_landings l";
 
-fn ts(v: Option<DateTime<Utc>>) -> Value {
+fn ts(v: Option<OffsetDateTime>) -> Value {
     json!(v.map(|t| clock::rfc3339_us(&t)))
 }
 

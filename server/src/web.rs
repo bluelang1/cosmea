@@ -26,10 +26,10 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use chrono::DateTime;
 use ipnet::IpNet;
 use serde_json::{json, Value};
 use sqlx::{Postgres, Row, Transaction};
+use time::OffsetDateTime;
 
 use crate::accounts::{self, Account, Actor};
 use crate::api::account_json;
@@ -546,7 +546,7 @@ async fn callback(
     let Some(code) = q.get("code").filter(|c| !c.is_empty() && c.len() <= 2048) else {
         return refused(StatusCode::BAD_REQUEST, MSG_STATE);
     };
-    let now = now + chrono::Duration::from_std(started.elapsed()).unwrap_or_default();
+    let now = now + time::Duration::try_from(started.elapsed()).unwrap_or_default();
     let ident = match p
         .identify(
             &si.http,
@@ -880,7 +880,7 @@ async fn load_signup(
     db: &crate::db::Db,
     c: &mut sqlx::PgConnection,
     secret: &str,
-    now: DateTime<chrono::Utc>,
+    now: OffsetDateTime,
     lock: bool,
 ) -> Result<Option<Signup>, sqlx::Error> {
     let row = sqlx::query(&db.s(&format!(

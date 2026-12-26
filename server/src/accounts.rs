@@ -5,10 +5,10 @@
 //!
 //! Audit `detail` never holds a token's text (only its non-secret prefix) or anybody's email.
 
-use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::clock::Ctx;
@@ -123,10 +123,10 @@ pub struct Account {
     pub email: String,
     pub provider: String,
     pub role: String,
-    pub created_at: DateTime<Utc>,
-    pub last_seen_at: Option<DateTime<Utc>>,
-    pub suspended_until: Option<DateTime<Utc>>,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub created_at: OffsetDateTime,
+    pub last_seen_at: Option<OffsetDateTime>,
+    pub suspended_until: Option<OffsetDateTime>,
+    pub revoked_at: Option<OffsetDateTime>,
 }
 
 impl Account {
@@ -140,9 +140,9 @@ pub struct Runner {
     pub uid: Uuid,
     pub account_uid: Uuid,
     pub name: String,
-    pub created_at: DateTime<Utc>,
-    pub last_seen_at: Option<DateTime<Utc>>,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub created_at: OffsetDateTime,
+    pub last_seen_at: Option<OffsetDateTime>,
+    pub revoked_at: Option<OffsetDateTime>,
 }
 
 /// A stored token without its hash (the hash never leaves the database layer).
@@ -150,10 +150,10 @@ pub struct Runner {
 pub struct TokenInfo {
     pub uid: Uuid,
     pub prefix: String,
-    pub created_at: DateTime<Utc>,
-    pub last_used_at: Option<DateTime<Utc>>,
-    pub expires_at: Option<DateTime<Utc>>,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub created_at: OffsetDateTime,
+    pub last_used_at: Option<OffsetDateTime>,
+    pub expires_at: Option<OffsetDateTime>,
+    pub revoked_at: Option<OffsetDateTime>,
 }
 
 /// Who made a change, for the audit log. Both empty for the operator's CLI.
@@ -580,7 +580,7 @@ async fn other_active_admins(
     db: &Db,
     c: &mut PgConnection,
     uid: Uuid,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<i64> {
     Ok(sqlx::query_scalar(&db.s(
         "SELECT count(*) FROM @@.accounts WHERE role = 'admin' AND revoked_at IS NULL AND uid <> $1
@@ -593,7 +593,7 @@ async fn other_active_admins(
 }
 
 /// Whether `a` may act as an admin at `now`: role admin, not revoked, not suspended.
-pub fn check_active_admin(a: &Account, now: DateTime<Utc>) -> Result<()> {
+pub fn check_active_admin(a: &Account, now: OffsetDateTime) -> Result<()> {
     if a.revoked_at.is_some() || a.suspended_until.is_some_and(|u| u > now) || !a.is_admin() {
         return Err(Error::Forbidden("admin only"));
     }
@@ -624,7 +624,7 @@ async fn update_account(
     c: &mut PgConnection,
     set: &str,
     uid: Uuid,
-    at: Option<DateTime<Utc>>,
+    at: Option<OffsetDateTime>,
 ) -> Result<Account> {
     let row = sqlx::query(&db.s(&format!(
         "UPDATE @@.accounts a SET {set} WHERE a.uid = $1 RETURNING {}",
@@ -645,7 +645,7 @@ pub async fn suspend(
     ctx: &Ctx,
     actor: Actor,
     uid: Uuid,
-    until: DateTime<Utc>,
+    until: OffsetDateTime,
     reason: &str,
 ) -> Result<Account> {
     if until <= ctx.now {
@@ -1097,7 +1097,7 @@ mod tests {
     }
 
     fn account(role: &str) -> Account {
-        let t = DateTime::from_timestamp_micros(1_763_800_000_000_000).unwrap();
+        let t = crate::clock::from_epoch_us(1_763_800_000_000_000).unwrap();
         Account {
             uid: Uuid::now_v7(),
             nickname: "someone".into(),
@@ -1113,8 +1113,8 @@ mod tests {
 
     #[test]
     fn only_an_active_admin_passes_the_recheck() {
-        let now = DateTime::from_timestamp_micros(1_763_900_000_000_000).unwrap();
-        let hour = chrono::Duration::hours(1);
+        let now = crate::clock::from_epoch_us(1_763_900_000_000_000).unwrap();
+        let hour = time::Duration::hours(1);
         assert!(check_active_admin(&account(ROLE_ADMIN), now).is_ok());
         assert!(check_active_admin(&account(ROLE_MEMBER), now).is_err());
         let mut suspended = account(ROLE_ADMIN);

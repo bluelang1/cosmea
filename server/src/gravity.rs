@@ -23,9 +23,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use sqlx::{PgConnection, Row};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::board::db_err;
@@ -477,10 +477,10 @@ pub fn points_text(micros: i64) -> String {
 pub async fn load(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     cfg: &GravityConfig,
 ) -> Result<(Vec<Event>, bool), StoreError> {
-    let since = now - chrono::Duration::days(cfg.horizon_days);
+    let since = now - time::Duration::days(cfg.horizon_days);
     let rows = sqlx::query(&db.s(
         "SELECT g.id, g.at, g.kind, g.account_uid, coalesce(g.runner_uid, x.runner_uid),
            coalesce(g.product, x.product), coalesce(g.model, x.model), g.task_type, g.task_uid,
@@ -508,7 +508,7 @@ pub async fn load(
         .map(|r| -> Result<Event, sqlx::Error> {
             Ok(Event {
                 id: r.try_get(0)?,
-                at_us: r.try_get::<DateTime<Utc>, _>(1)?.timestamp_micros(),
+                at_us: crate::clock::epoch_us(&r.try_get::<OffsetDateTime, _>(1)?),
                 kind: r.try_get(2)?,
                 account: r.try_get(3)?,
                 runner: r.try_get(4)?,

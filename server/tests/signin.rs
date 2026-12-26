@@ -687,7 +687,7 @@ fn gh_code(t: &T, s: &Started, id: u64, login: &str, emails: Value) -> String {
 }
 
 fn now() -> i64 {
-    chrono::Utc::now().timestamp()
+    time::OffsetDateTime::now_utc().unix_timestamp()
 }
 
 fn good_claims(t: &T, s: &Started, sub: &str, email: &str) -> Value {
@@ -1773,7 +1773,7 @@ async fn revoked_accounts_cannot_sign_in_and_lose_their_sessions() {
         let mut c = t.db.pool.acquire().await.unwrap();
         let mut tx = c.begin().await.unwrap();
         let ctx = Ctx::read(&mut tx, "cli-test").await.unwrap();
-        let until = ctx.now + chrono::Duration::hours(1);
+        let until = ctx.now + time::Duration::hours(1);
         accounts::suspend(&t.db, &mut tx, &ctx, Actor::default(), uid, until, "test")
             .await
             .unwrap();
@@ -1921,7 +1921,7 @@ async fn sessions_end_when_idle_or_at_their_absolute_limit_and_at_logout() {
     let n = barycenter::session::cleanup(
         &t.db,
         &mut c,
-        chrono::Utc::now(),
+        time::OffsetDateTime::now_utc(),
         Duration::from_secs(12 * 3600),
     )
     .await

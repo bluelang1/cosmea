@@ -23,8 +23,8 @@
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use board_store::pg::PgConnection;
-use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::board::{db_err, BoardError};
@@ -158,7 +158,7 @@ pub(crate) enum Found {
 pub(crate) async fn lock_and_find(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     account: Uuid,
     k: &Keyed,
 ) -> Result<Found, BoardError> {
@@ -251,7 +251,7 @@ pub(crate) async fn rollback_to_savepoint(db: &Db, c: &mut PgConnection) -> Resu
 pub(crate) async fn save(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     account: Uuid,
     k: &Keyed,
     status: u16,
@@ -289,7 +289,7 @@ pub(crate) async fn save(
 pub async fn cleanup_step(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     batch: i64,
 ) -> Result<u64, sqlx::Error> {
     let r = sqlx::query(&db.s(
@@ -310,7 +310,7 @@ pub async fn cleanup_step(
 pub async fn cleanup(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<u64, sqlx::Error> {
     let mut total = 0;
     loop {

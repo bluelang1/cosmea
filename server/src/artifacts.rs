@@ -37,12 +37,12 @@ use axum::routing::get;
 use axum::{Json, Router};
 use board_store::pg::PgConnection;
 use board_store::StoreError;
-use chrono::{DateTime, Utc};
 use http_body_util::BodyExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, Row};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::accounts;
@@ -979,8 +979,8 @@ const LIST_SQL: &str =
 
 fn row_json(r: &sqlx::postgres::PgRow) -> Result<Value, sqlx::Error> {
     let id: Uuid = r.try_get(0)?;
-    let created: DateTime<Utc> = r.try_get(6)?;
-    let stored: Option<DateTime<Utc>> = r.try_get(7)?;
+    let created: OffsetDateTime = r.try_get(6)?;
+    let stored: Option<OffsetDateTime> = r.try_get(7)?;
     Ok(json!({
         "id": id.simple().to_string(),
         "kind": r.try_get::<String, _>(1)?,
@@ -988,8 +988,8 @@ fn row_json(r: &sqlx::postgres::PgRow) -> Result<Value, sqlx::Error> {
         "leaseEpoch": r.try_get::<Option<i64>, _>(3)?,
         "sha256": r.try_get::<String, _>(4)?,
         "size": r.try_get::<i64, _>(5)?,
-        "createdAt": created.to_rfc3339(),
-        "storedAt": stored.map(|s| s.to_rfc3339()),
+        "createdAt": crate::clock::rfc3339_auto(&created),
+        "storedAt": stored.map(|s| crate::clock::rfc3339_auto(&s)),
         "uploader": {
             "account": r.try_get::<Uuid, _>(8)?.to_string(),
             "nickname": r.try_get::<Option<String>, _>(9)?,
@@ -1344,7 +1344,7 @@ async fn cleanup_locked(db: &Db, store: &Store) -> Result<Cleanup, String> {
     // Two phases: a row found missing is marked; it is removed only when it is still missing
     // at a run at least `cleanup_every` later. Only "not found" counts as missing; any other
     // error (permissions, too many open files, I/O) leaves the row alone.
-    let stored: Vec<(Uuid, Option<DateTime<Utc>>)> = sqlx::query_as(&db.s(
+    let stored: Vec<(Uuid, Option<OffsetDateTime>)> = sqlx::query_as(&db.s(
         "SELECT id, missing_since FROM @@.artifacts WHERE state = 'stored' ORDER BY created_at",
     ))
     .fetch_all(&db.pool)

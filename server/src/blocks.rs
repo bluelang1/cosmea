@@ -24,10 +24,10 @@ use axum::routing::{delete, get};
 use axum::{Json, Router};
 use board_store::pg::PgConnection;
 use board_store::StoreError;
-use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::auth::Caller;
@@ -172,7 +172,7 @@ async fn own_blocks(db: &Db, c: &mut PgConnection, account: Uuid) -> Result<Valu
                     "nickname": r.try_get::<Option<String>, _>(1)?,
                 },
                 "direction": r.try_get::<String, _>(2)?,
-                "createdAt": rfc3339_us(&r.try_get::<DateTime<Utc>, _>(3)?),
+                "createdAt": rfc3339_us(&r.try_get::<OffsetDateTime, _>(3)?),
             }))
         };
         out.push(f().map_err(|e| db_err(db, e))?);
@@ -401,7 +401,7 @@ pub fn feeds_streak(reason: &str) -> bool {
 pub async fn note_foreign_end(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     attempt: i64,
     reason: &str,
 ) -> Result<(), StoreError> {
@@ -438,7 +438,7 @@ pub async fn note_foreign_end(
         if paused != Some(true) {
             continue;
         }
-        let until = now + chrono::Duration::seconds(cfg.pause_secs as i64);
+        let until = now + time::Duration::seconds(cfg.pause_secs as i64);
         sqlx::query(&db.s(
             "UPDATE @@.failure_counts SET foreign_streak = 0, paused_at = $3, paused_until = $4,
                pause_reason = $5 WHERE kind = $1 AND subject = $2",
@@ -512,7 +512,7 @@ pub async fn paused_until(
     c: &mut PgConnection,
     account: Uuid,
     runner: Option<Uuid>,
-) -> Result<Option<DateTime<Utc>>, StoreError> {
+) -> Result<Option<OffsetDateTime>, StoreError> {
     sqlx::query_scalar(&db.s("SELECT max(paused_until) FROM @@.failure_counts
          WHERE ((kind = 'account' AND subject = $1) OR (kind = 'runner' AND subject = $2))
            AND paused_until > clock_timestamp()"))
@@ -526,14 +526,14 @@ pub async fn paused_until(
 /// streak, paused at, paused until, reason, active now.
 type PauseRow = (
     i32,
-    Option<DateTime<Utc>>,
-    Option<DateTime<Utc>>,
+    Option<OffsetDateTime>,
+    Option<OffsetDateTime>,
     Option<String>,
     bool,
 );
 
 /// min_gravity, token budget, claimable since, now.
-type PriorityRow = (Option<i64>, Option<i64>, DateTime<Utc>, DateTime<Utc>);
+type PriorityRow = (Option<i64>, Option<i64>, OffsetDateTime, OffsetDateTime);
 
 /// The pause state of one subject as shown to its owner and the operator.
 pub async fn pause_json(
@@ -664,14 +664,14 @@ impl Standings {
             .as_ref()
             .is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(db.priority.cache_secs));
         if !fresh {
-            let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+            let now: OffsetDateTime = sqlx::query_scalar("SELECT clock_timestamp()")
                 .fetch_one(&mut *c)
                 .await
                 .map_err(|e| db_err(db, e))?;
             let cfg = db.gravity.clone();
             let (events, _) = crate::gravity::load(db, c, now, &cfg).await?;
             let scores =
-                crate::gravity::score_off_thread(events, cfg.clone(), now.timestamp_micros())
+                crate::gravity::score_off_thread(events, cfg.clone(), crate::clock::epoch_us(&now))
                     .await?;
             let mut t = HashMap::new();
             for (s, sc) in &scores {
@@ -807,7 +807,7 @@ pub async fn priority_refusal(
             ),
         )));
     }
-    let opens = since + chrono::Duration::milliseconds((gate.window_secs * 1000.0) as i64);
+    let opens = since + time::Duration::milliseconds((gate.window_secs * 1000.0) as i64);
     if !gate.in_window && opens > now {
         return Ok(Some((
             "priority_window",

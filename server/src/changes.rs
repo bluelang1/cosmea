@@ -35,12 +35,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 use board_store::pg::PgConnection;
-use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgListener, PgPool};
 use sqlx::Row;
+use time::OffsetDateTime;
 use tokio::sync::{broadcast, mpsc, watch, Semaphore};
 use uuid::Uuid;
 
@@ -80,7 +80,7 @@ pub const STREAM_MASK_SLOTS: usize = 4;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Change {
     pub id: i64,
-    pub at: DateTime<Utc>,
+    pub at: OffsetDateTime,
     pub team: String,
     pub kind: String,
     pub task: Option<i64>,
@@ -95,7 +95,7 @@ impl Change {
     pub fn json(&self) -> Value {
         json!({
             "id": self.id,
-            "at": self.at.to_rfc3339_opts(SecondsFormat::Millis, true),
+            "at": crate::clock::rfc3339_ms(&self.at),
             "team": self.team,
             "kind": self.kind,
             "task": self.task,
@@ -340,7 +340,7 @@ pub const CLEANUP_BATCH: i64 = 5000;
 async fn prune_target(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<i64, sqlx::Error> {
     let h = &db.changes;
     let (last, _) = head(db, &mut *c).await?;
@@ -360,7 +360,7 @@ async fn prune_target(
 pub async fn cleanup_step(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     batch: i64,
 ) -> Result<(u64, bool), sqlx::Error> {
     let through = prune_target(db, c, now).await?;
@@ -393,7 +393,7 @@ pub async fn cleanup_step(
 pub async fn cleanup(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<u64, sqlx::Error> {
     let mut total = 0;
     loop {
@@ -1322,7 +1322,7 @@ mod tests {
     fn ch(id: i64, team: &str, ty: Option<&str>) -> Change {
         Change {
             id,
-            at: Utc::now(),
+            at: OffsetDateTime::now_utc(),
             team: team.into(),
             kind: "task.add".into(),
             task: Some(1),

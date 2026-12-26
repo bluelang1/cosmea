@@ -3903,7 +3903,7 @@ async fn gravity_read<F>(db: &Db, request_id: &str, f: F) -> Result<Value, Board
 where
     F: for<'c> FnOnce(
         &'c mut PgConnection,
-        chrono::DateTime<chrono::Utc>,
+        time::OffsetDateTime,
     ) -> std::pin::Pin<
         Box<dyn Future<Output = Result<Value, BoardError>> + Send + 'c>,
     >,

@@ -520,7 +520,7 @@ async fn a_suspended_or_revoked_account_cannot_approve_or_collect() {
                     ctx,
                     Actor::default(),
                     uid,
-                    ctx.now + chrono::Duration::hours(1),
+                    ctx.now + time::Duration::hours(1),
                     "test",
                 )
                 .await

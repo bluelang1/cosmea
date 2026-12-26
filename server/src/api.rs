@@ -19,10 +19,10 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Postgres, Transaction};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::accounts::{self, Account, Runner, TokenInfo};
@@ -47,7 +47,7 @@ const OTHER_RUNNER_NEEDS_PERSON: &str = "a runner's token manages only its own r
 #[derive(Debug)]
 pub enum ApiError {
     Unauthorized,
-    Suspended(DateTime<Utc>),
+    Suspended(OffsetDateTime),
     Forbidden(&'static str),
     /// A runner's token on a route kept for a person's browser session: 403
     /// `{"error":"person_required","message":…}`, as the board answers it.
@@ -160,7 +160,7 @@ pub(crate) async fn session_no_store(
     r
 }
 
-fn opt_time(t: &Option<DateTime<Utc>>) -> Value {
+fn opt_time(t: &Option<OffsetDateTime>) -> Value {
     t.as_ref()
         .map(|t| Value::String(rfc3339_us(t)))
         .unwrap_or(Value::Null)
@@ -448,9 +448,8 @@ async fn admin_suspend(
     p.require_admin()?;
     let uid = parse_uid(&uid)?;
     let req = body(req)?;
-    let until = DateTime::parse_from_rfc3339(req.until.trim())
-        .map_err(|_| ApiError::Invalid("`until` is an RFC 3339 time".into()))?
-        .with_timezone(&Utc);
+    let until = crate::clock::parse_rfc3339(req.until.trim())
+        .ok_or_else(|| ApiError::Invalid("`until` is an RFC 3339 time".into()))?;
     let reason = check_reason(&req.reason)?;
     let (mut tx, ctx) = begin(&st, &p).await?;
     let a = accounts::suspend(&st.db, &mut tx, &ctx, p.actor(), uid, until, &reason)

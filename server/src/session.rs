@@ -15,9 +15,9 @@ use std::time::Duration;
 
 use axum::http::header::{COOKIE, ORIGIN, USER_AGENT};
 use axum::http::{HeaderMap, HeaderValue};
-use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Row};
+use time::OffsetDateTime;
 
 use crate::accounts::{account_cols, account_from, Account};
 use crate::clock::Ctx;
@@ -192,7 +192,7 @@ pub async fn create(
 pub async fn cleanup(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     idle: Duration,
 ) -> Result<(u64, u64, u64), sqlx::Error> {
     let s = sqlx::query(&db.s(

@@ -2560,9 +2560,9 @@ async fn the_pool_grows_with_a_cool_down_under_load_and_shrinks_when_idle() {
             .lines()
             .find(|l| l.contains(&format!("pool: opened worker slot {slot} for claude")))
             .unwrap();
-        chrono::DateTime::parse_from_rfc3339(line.split(' ').next().unwrap()).unwrap()
+        barycenter::clock::parse_rfc3339(line.split(' ').next().unwrap()).unwrap()
     };
-    let gap = (opened_at(2) - opened_at(1)).num_milliseconds();
+    let gap = (opened_at(2) - opened_at(1)).whole_milliseconds();
     assert!(gap >= 1300, "grew without the cool-down ({gap} ms): {log}");
     assert!(
         log.contains("pool: closed worker slot 1 for claude"),
@@ -5727,9 +5727,9 @@ async fn a_question_parks_the_worker_and_its_answer_comes_back_as_the_next_messa
     let id = q["id"].as_i64().unwrap();
     // The real question: fenced, with the runner's wait as its timeout.
     assert_eq!(q["question"]["text"], "blue or green?");
-    let asked = chrono::DateTime::parse_from_rfc3339(q["askedAt"].as_str().unwrap()).unwrap();
-    let until = chrono::DateTime::parse_from_rfc3339(q["timeoutAt"].as_str().unwrap()).unwrap();
-    assert_eq!((until - asked).num_seconds(), 600, "{q}");
+    let asked = barycenter::clock::parse_rfc3339(q["askedAt"].as_str().unwrap()).unwrap();
+    let until = barycenter::clock::parse_rfc3339(q["timeoutAt"].as_str().unwrap()).unwrap();
+    assert_eq!((until - asked).whole_seconds(), 600, "{q}");
     let c = calls.lock().unwrap().clone();
     assert_eq!(c[0]["isError"], true, "{c:?}");
     assert!(c[0]["text"]

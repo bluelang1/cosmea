@@ -18,13 +18,13 @@ use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use chrono::{DateTime, Utc};
 use jsonwebtoken::jwk::{AlgorithmParameters, EllipticCurve, JwkSet, PublicKeyUse};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation};
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::sync::Mutex;
+use time::OffsetDateTime;
 use url::Url;
 
 use crate::config::{check_provider_url, Config, GithubConfig, OidcConfig, GITHUB_ID};
@@ -185,7 +185,7 @@ impl Provider {
         redirect_uri: &str,
         verifier: &str,
         nonce: Option<&str>,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> Result<Identity, Failure> {
         match self {
             Provider::Github(g) => github_identity(http, g, code, redirect_uri, verifier).await,
@@ -586,7 +586,7 @@ impl OidcProvider {
         redirect_uri: &str,
         verifier: &str,
         nonce: &str,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> Result<Identity, Failure> {
         let d = self.discovery(http).await?;
         let mut form = vec![
@@ -630,7 +630,7 @@ impl OidcProvider {
         d: &Discovery,
         id_token: &str,
         nonce: &str,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> Result<IdClaims, Failure> {
         let reject = |m: &str| Failure::Rejected(m.to_string());
         // Fails for `alg: none` (not an algorithm jsonwebtoken knows) and malformed tokens.
@@ -653,7 +653,7 @@ impl OidcProvider {
             &self.cfg.issuer,
             &self.cfg.client_id,
         )?;
-        check_times(&c, now.timestamp()).map_err(reject)?;
+        check_times(&c, now.unix_timestamp()).map_err(reject)?;
         let several_audiences = c.aud.as_array().is_some_and(|a| a.len() > 1);
         match c.azp.as_deref() {
             Some(azp) if azp != self.cfg.client_id => {
@@ -799,7 +799,7 @@ mod tests {
 
     #[test]
     fn id_tokens_with_mistyped_time_claims_are_refused_with_a_clear_reason() {
-        let now = chrono::Utc::now().timestamp();
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
         let good = serde_json::json!({
             "iss": "https://idp.example", "aud": "client", "sub": "s1",
             "iat": now, "exp": now + 300,
@@ -864,7 +864,7 @@ mod tests {
 
     #[test]
     fn time_claims_at_the_ends_of_the_range_are_judged_without_overflow() {
-        let now = chrono::Utc::now().timestamp();
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
         let claims = |exp: i64, iat: i64, nbf: Option<i64>| {
             let mut c = serde_json::json!({
                 "iss": "https://idp.example", "aud": "client", "sub": "s1",

@@ -18,10 +18,10 @@ use barycenter::config::Config;
 use barycenter::db::{Db, Mode};
 use barycenter::http::{router, AppState, Limits, Readiness};
 use barycenter::migrate;
-use chrono::{DateTime, Utc};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use sqlx::Connection;
+use time::OffsetDateTime;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -192,7 +192,7 @@ type AuditRow = (
     Option<Uuid>,
     String,
     Value,
-    DateTime<Utc>,
+    OffsetDateTime,
 );
 
 const UNAUTHORIZED: fn() -> Value = || json!({ "error": "unauthorized" });
@@ -384,7 +384,8 @@ async fn a_suspended_account_gets_403_until_it_is_lifted() {
     let s = server(&url).await;
     let (_, _, admin) = make_account(&s.db, "admin-one", true).await;
     let (member, _, token) = make_account(&s.db, "member-one", false).await;
-    let until = (Utc::now() + chrono::Duration::hours(2)).to_rfc3339();
+    let until =
+        barycenter::clock::rfc3339_auto(&(OffsetDateTime::now_utc() + time::Duration::hours(2)));
     let path = format!("/v1/admin/accounts/{member}/suspend");
     let r = send(
         &s.app,
@@ -400,7 +401,8 @@ async fn a_suspended_account_gets_403_until_it_is_lifted() {
     assert_eq!(r.body["error"], "account suspended");
     assert!(r.body["suspendedUntil"].as_str().unwrap().ends_with('Z'));
     // A time in the past is refused.
-    let past = (Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    let past =
+        barycenter::clock::rfc3339_auto(&(OffsetDateTime::now_utc() - time::Duration::hours(1)));
     let r = send(
         &s.app,
         "POST",
@@ -846,9 +848,9 @@ async fn last_used_is_written_at_most_once_a_minute() {
         sqlx::query_as::<
             _,
             (
-                Option<DateTime<Utc>>,
-                Option<DateTime<Utc>>,
-                Option<DateTime<Utc>>,
+                Option<OffsetDateTime>,
+                Option<OffsetDateTime>,
+                Option<OffsetDateTime>,
             ),
         >(&s.db.s(
             "SELECT t.last_used_at, r.last_seen_at, a.last_seen_at FROM @@.access_tokens t
@@ -1002,7 +1004,7 @@ async fn an_admin_suspended_or_revoked_after_its_token_check_is_refused_inside_t
         account: Some(a_uid),
         runner: Some(a_runner),
     };
-    let until = Utc::now() + chrono::Duration::hours(2);
+    let until = OffsetDateTime::now_utc() + time::Duration::hours(2);
     for change in ["suspend", "lift", "revoke"] {
         let mut c = s.db.pool.acquire().await.unwrap();
         let mut tx = c.begin().await.unwrap();

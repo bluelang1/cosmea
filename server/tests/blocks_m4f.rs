@@ -294,7 +294,9 @@ async fn blocks_leave_own_tasks_alone_and_each_account_sees_only_its_own() {
 /// An admin's suspension through the API, from the admin's browser session (admin routes refuse
 /// a runner's token while sign-in is on).
 async fn suspend(app: &Router, admin_cookie: &str, who: Uuid) {
-    let until = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+    let until = barycenter::clock::rfc3339_auto(
+        &(time::OffsetDateTime::now_utc() + time::Duration::hours(1)),
+    );
     let path = format!("/v1/admin/accounts/{who}/suspend");
     let h = vec![
         ("cookie", admin_cookie.to_string()),
@@ -637,7 +639,7 @@ async fn a_version_20_database_upgrades_to_21_and_keeps_its_counts() {
         vec![21, 22, 23, 24, 25]
     );
     // Counts kept, no streak and no pause; the old task has no min_gravity; no blocks.
-    let (counted, streak, paused): (i64, i32, Option<chrono::DateTime<chrono::Utc>>) =
+    let (counted, streak, paused): (i64, i32, Option<time::OffsetDateTime>) =
         sqlx::query_as(&mdb.s(
             "SELECT counted, foreign_streak, paused_until FROM @@.failure_counts WHERE subject = $1",
         ))

@@ -427,7 +427,7 @@ async fn self_approval_is_refused_in_every_shape() {
     assert!(detail["tokens"]["total"].is_number(), "{detail}");
     // A suspended decider is refused before anything (auth).
     let admin = account(&t.db, "root-admin", true).await;
-    let until = chrono::Utc::now() + chrono::Duration::hours(1);
+    let until = time::OffsetDateTime::now_utc() + time::Duration::hours(1);
     let carol = f.carol.0.uid;
     let n = add(
         app,
@@ -763,7 +763,7 @@ async fn the_issuer_retries_its_own_work_on_the_lead_channel_within_the_other_ru
     let n = add(app, ta, tm, json!({ "title": "late", "review": true })).await;
     work(app, ta, tm, n).await;
     let admin = account(&t.db, "root-admin", true).await;
-    let until = chrono::Utc::now() + chrono::Duration::hours(1);
+    let until = time::OffsetDateTime::now_utc() + time::Duration::hours(1);
     let who = alice.uid;
     tx(&t.db, move |db, c, ctx| {
         Box::pin(async move {
@@ -2235,7 +2235,7 @@ async fn rights_for_dependencies_live_edits_type_and_decider_changes() {
     // A named lead must be able to decide now: not suspended, not revoked.
     let admin = account(&t.db, "root-admin", true).await;
     let eve = account(&t.db, "eve", false).await;
-    let until = chrono::Utc::now() + chrono::Duration::hours(1);
+    let until = time::OffsetDateTime::now_utc() + time::Duration::hours(1);
     let carol = f.carol.0.uid;
     let (au, eu) = (admin.uid, eve.uid);
     tx(&t.db, move |db, c, ctx| {

@@ -33,9 +33,9 @@
 
 use board_store::pg::PgConnection;
 use board_store::{StoreError, TaskOpInput};
-use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use sqlx::Row;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::board::{self, db_err, Audit, BoardError, Who, BOARD_HOST};
@@ -298,7 +298,7 @@ const VIEW_SQL: &str =
  LEFT JOIN @@.accounts da ON da.uid = a.decided_by_account
  LEFT JOIN @@.tasks t ON t.id = a.task_uid";
 
-fn ts(v: Option<DateTime<Utc>>) -> Value {
+fn ts(v: Option<OffsetDateTime>) -> Value {
     json!(v.map(|t| clock::rfc3339_us(&t)))
 }
 
@@ -560,7 +560,7 @@ async fn locked_request(
     c: &mut PgConnection,
     t: &meta::Target,
     id: i64,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> R<Locked> {
     type Row = (String, String, i64, Uuid, Uuid, bool, bool);
     let row: Option<Row> = sqlx::query_as(&db.s(
@@ -895,7 +895,7 @@ pub(crate) async fn of_task(
 pub(crate) async fn waiting(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     who: &Who,
     after: i64,
     limit: i64,
@@ -978,7 +978,7 @@ pub(crate) async fn waiting(
 pub(crate) async fn close_stale(
     db: &Db,
     c: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     team: Option<&str>,
 ) -> Result<Vec<Value>, StoreError> {
     let rows: Vec<(i64, String, i64, String, String)> = sqlx::query_as(&db.s(

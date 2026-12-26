@@ -1927,7 +1927,7 @@ impl Config {
                     self.prices.models.len(),
                     self.prices
                         .as_of
-                        .map_or("none recorded".into(), |d| d.to_string())
+                        .map_or("none recorded".into(), |d| crate::clock::ymd(&d))
                 ),
             ),
             (
@@ -2252,8 +2252,8 @@ fn price_table(
     use crate::budget::{usd_to_micros, Price, Prices};
     let as_of = as_of
         .map(|d| {
-            chrono::NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d")
-                .map_err(|_| format!("prices_as_of must be a date YYYY-MM-DD: {d}"))
+            crate::clock::parse_ymd(d.trim())
+                .ok_or_else(|| format!("prices_as_of must be a date YYYY-MM-DD: {d}"))
         })
         .transpose()?;
     let mut out = Prices {
