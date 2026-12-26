@@ -111,8 +111,9 @@ pub async fn setup_with(url: &str, prefix: &str, extra: &str, edit: impl FnOnce(
 ///
 /// [`setup`] for the tests written before trust scope and capability class, whose premise is
 /// that one account's runner works on another account's task (fencing, supervision,
-/// questions, …). Trust scope refuses that unless both sides opt in, so this schema opts everybody in with test-only
-/// triggers: every new task whose meta row says `own`/`code` becomes `any`/`read` (the
+/// questions, …). Trust scope refuses that unless both sides opt in,
+/// so this schema opts everybody in with test-only triggers: every new task whose meta row
+/// says `own`/`code` becomes `any`/`read` (the
 /// trigger cannot tell an explicit `own`/`code` in the request from the defaults, so it
 /// rewrites those too), and every new runner gets a presence row that accepts `any`/`read`
 /// (seen long ago, so it never looks alive to the rescue). A presence report through the API
