@@ -1,4 +1,4 @@
-//! Stage M3c against a real PostgreSQL: the supervision lease of a task (take, renew,
+//! Against a real PostgreSQL: the supervision lease of a task (take, renew,
 //! release, the holder-only approve and reject, a stale `supervisorEpoch`, admins lifting a
 //! lease), the orphan fallback of an issuer-decided task whose issuer shows no lead activity,
 //! what counts as lead activity, and the decider's force-release. Skipped without

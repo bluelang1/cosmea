@@ -1,6 +1,6 @@
-//! Stage M4d against a real PostgreSQL: questions and approvals on foreign attempts (the
+//! Against a real PostgreSQL: questions and approvals on foreign attempts (the
 //! runner's account is not the task's issuer). A foreign attempt cannot ask for an approval
-//! (422 `foreign_attempt`); a foreign request that exists anyway (made before M4d) is never
+//! (422 `foreign_attempt`); a foreign request that exists anyway (made before that rule) is never
 //! approved by anybody and never listed, but can be denied and expires; questions still flow
 //! to the issuer's side. Plain `setup` (the server's real defaults): the issuer widens the task
 //! and the other account's runner opts in through the real API. Skipped without
@@ -141,7 +141,7 @@ async fn task_state(db: &Db, team: &str, seq: i64) -> String {
 }
 
 /// A request row on the task's open attempt, written directly: what a foreign attempt could
-/// have asked before M4d (or what v17 marked foreign). The task must be blocked, as a request
+/// have asked before that rule (or what v17 marked foreign). The task must be blocked, as a request
 /// leaves it, or the next write closes the row as `unblocked`.
 async fn old_request(db: &Db, team: &str, seq: i64, rule: &str, risk: &str) -> i64 {
     sqlx::query_scalar(&db.s(
@@ -407,7 +407,7 @@ async fn a_legacy_task_with_no_issuer_account_still_takes_requests() {
     assert_eq!(r.json()["approval"]["state"], "approved");
 }
 
-// ── 2. A foreign request from before M4d ─────────────────────────────────
+// ── 2. A foreign request from before that rule ─────────────────────────────────
 
 #[tokio::test]
 async fn a_foreign_request_from_before_m4d_is_approved_by_nobody_and_listed_for_nobody() {

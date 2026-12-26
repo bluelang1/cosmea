@@ -1,4 +1,4 @@
-//! Stage M4j step S-W1 against a real PostgreSQL and a temporary artifact folder: another
+//! Against a real PostgreSQL and a temporary artifact folder: another
 //! account's `code` task goes only with a `bundle` workspace and only to a runner that declares
 //! a container or write-only mode; another account's runner claims a bundle task only once its
 //! base is stored; the result of such an attempt is the stored result artifact of that very
@@ -512,7 +512,7 @@ async fn a_foreign_bundle_submit_names_the_stored_result_of_that_attempt() {
     let r = submit(json!({ "summary": "done", "artifacts": { "result": mine } })).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.json()["to"], "review", "{}", r.body);
-    // S-R2 review fix: a bundle task without review is not offered to another account (it
+    // A bundle task without review is not offered to another account (it
     // would end with `done`, skipping review and landing), and `done` is refused anyway.
     let d = add(
         app,
@@ -540,7 +540,7 @@ async fn a_foreign_bundle_submit_names_the_stored_result_of_that_attempt() {
     assert_eq!(code(&r), (409, "review_required".into()), "{}", r.body);
 }
 
-// ── 4. M4f filters still apply to a write-only claim ─────────────────────
+// ── 4. Block and pause filters still apply to a write-only claim ─────────
 
 #[tokio::test]
 async fn blocks_and_pauses_still_apply_to_a_write_only_claim() {

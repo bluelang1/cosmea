@@ -1,4 +1,4 @@
-//! Stage M3g against a real PostgreSQL: a worker's runner asks for one refused action
+//! Against a real PostgreSQL: a worker's runner asks for one refused action
 //! (fenced, the task blocked with its lease kept), the server classes it by rule, eligible
 //! deciders decide low-risk requests, only a person's browser session decides high-risk ones,
 //! the `/approvals` page, expiry by the sweeper (the task is not released), closing when the
@@ -177,7 +177,7 @@ async fn overdue(db: &Db, id: i64) {
     .unwrap();
 }
 
-/// Age the open attempt's heartbeat and every runner's signs of life (as M3a's tests do).
+/// Age the open attempt's heartbeat and every runner's signs of life (as the fencing tests do).
 async fn age(db: &Db, team: &str, seq: i64, secs: i64) {
     sqlx::query(&db.s(
         "UPDATE @@.task_attempts SET last_heartbeat_at = clock_timestamp() - make_interval(secs => $3)
@@ -215,7 +215,7 @@ async fn tool(app: &Router, tok: &str, name: &str, args: Value) -> Value {
     r.json()["result"].clone()
 }
 
-/// alice decides (bob issues his tasks naming her, stage M4d), bob works, carol and dave are
+/// alice decides (bob issues his tasks naming her), bob works, carol and dave are
 /// other leads.
 struct Four {
     alice: (Account, String),
@@ -245,9 +245,9 @@ async fn four(t: &T) -> Four {
     }
 }
 
-/// Stage M4d: bob's runner may ask for approvals only on bob's own tasks (a request from
+/// Bob's runner may ask for approvals only on bob's own tasks (a request from
 /// another account's task is refused), so bob issues the task and names alice its decider.
-/// Before M4d alice issued it and bob worked it: a foreign attempt.
+/// Before that rule alice issued it and bob worked it: a foreign attempt.
 async fn add_for_bob(app: &Router, f: &Four, team: &str, mut body: Value) -> i64 {
     if body.get("decider").is_none() {
         body["decider"] = json!(format!("lead:{}", f.alice.0.uid));
@@ -1059,7 +1059,7 @@ async fn the_orphan_fallback_never_decides_an_approval() {
     let f = four(&t).await;
     let (app, tb, td) = (&t.app, &f.bob.1, &f.dave.1);
     let tm = "orph";
-    // Stage M4d: bob issues it (decider: the issuer) and works it himself (an own attempt).
+    // Bob issues it (decider: the issuer) and works it himself (an own attempt).
     let n = add(app, tb, tm, json!({ "title": "o" })).await;
     let e = claim(app, tb, tm, n).await;
     let high = requested(app, tb, tm, n, e, "profile.interpreter").await;

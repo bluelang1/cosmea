@@ -1,4 +1,4 @@
-//! Stage M4a against a real PostgreSQL: trust scope and capability class, enforced by the
+//! Against a real PostgreSQL: trust scope and capability class, enforced by the
 //! server at every claim path (direct claim, claim-next typed and untyped, MCP), foreign
 //! attempts, the hold limit for them, and the per-runner pool cap. Two accounts in one team;
 //! plain `setup` (the server's real defaults, no test opt-in). Skipped without
@@ -385,7 +385,7 @@ async fn code_with_a_local_workspace_is_never_granted_even_with_isolation_contai
         .unwrap()
         .contains("workspace bundle"));
     assert!(next(app, tb, tm, json!({})).await.json()["task"].is_null());
-    // Stage M4j (S-W1): a container no longer opens another account's code task with a local
+    // A container no longer opens another account's code task with a local
     // workspace (only a bundle one goes, see writeonly_m4j.rs).
     assert!(present(
         app,
@@ -838,7 +838,7 @@ async fn a_version_16_database_migrates_to_17_with_the_safe_defaults() {
     .fetch_all(&mdb.pool)
     .await
     .unwrap();
-    // Re-review fix: the no-issuer task's attempt is nobody's foreign work.
+    // The no-issuer task's attempt is nobody's foreign work.
     assert_eq!(foreign, vec![(1, true), (2, false), (3, false)]);
     let s = barycenter::sweeper::sweep_once(&db).await.unwrap();
     assert_eq!(s.hold_limited, 1, "{s:?}");

@@ -1,4 +1,4 @@
-//! Stage M4g follow-up against a real PostgreSQL: `GET /v1/gravity/scores[/{subject}]` follow
+//! Against a real PostgreSQL: `GET /v1/gravity/scores[/{subject}]` follow
 //! the score pages' listing rules. The list holds only listed, shown subjects (at least
 //! `min_events` scored events, account neither suspended nor revoked, runner not revoked);
 //! one subject that the profile page would not show answers the same 404 as an unknown one,

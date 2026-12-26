@@ -109,17 +109,17 @@ pub async fn setup_with(url: &str, prefix: &str, extra: &str, edit: impl FnOnce(
 
 /// **NEVER use this in tests of scope, capability or claim rights: new tests use [`setup`].**
 ///
-/// [`setup`] for the tests written before stage M4a, whose premise is that one account's
-/// runner works on another account's task (fencing, supervision, questions, …). Stage M4a
-/// refuses that unless both sides opt in, so this schema opts everybody in with test-only
+/// [`setup`] for the tests written before trust scope and capability class, whose premise is
+/// that one account's runner works on another account's task (fencing, supervision,
+/// questions, …). Trust scope refuses that unless both sides opt in, so this schema opts everybody in with test-only
 /// triggers: every new task whose meta row says `own`/`code` becomes `any`/`read` (the
 /// trigger cannot tell an explicit `own`/`code` in the request from the defaults, so it
 /// rewrites those too), and every new runner gets a presence row that accepts `any`/`read`
 /// (seen long ago, so it never looks alive to the rescue). A presence report through the API
 /// replaces that row as the server always does: a test that reports presence and still works
-/// on other accounts' tasks sends `accepts` itself. It also turns the M4f automatic pause off.
+/// on other accounts' tasks sends `accepts` itself. It also turns the automatic pause off.
 /// Follow-up: declare scope and accepts
-/// through the real API in these tests and drop this (stage M4a design notes, not in this repository).
+/// through the real API in these tests and drop this.
 pub async fn setup_open(url: &str, prefix: &str, extra: &str) -> T {
     setup_open_with(url, prefix, extra, |_| {}).await
 }
@@ -131,9 +131,10 @@ pub async fn setup_open_with(
     extra: &str,
     edit: impl FnOnce(&mut Config),
 ) -> T {
-    // Stage M4f: these tests have one account's runner fail another account's tasks on
-    // purpose (the pre-M4a premise); the automatic pause would stop them after a few, so it is
-    // off here (`[pause] failures = 0`). The M4f tests use plain `setup` with the defaults.
+    // These tests have one account's runner fail another account's tasks on
+    // purpose (the premise from before trust scopes); the automatic pause would stop them after
+    // a few, so it is off here (`[pause] failures = 0`). The pause's own tests use plain
+    // `setup` with the defaults.
     let t = setup_with(url, prefix, extra, |c| {
         c.pause.failures = 0;
         edit(c)

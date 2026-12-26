@@ -1,4 +1,4 @@
-//! Step S-R2 (M4l) against a real PostgreSQL and a temporary artifact folder: the neutral
+//! Against a real PostgreSQL and a temporary artifact folder: the neutral
 //! no-changes ending of another account's bundle attempt (part A), allowed paths, the landing
 //! record and the approve gate (part B). Alice (A) issues bundle tasks and lands their results
 //! on her runners; Bob (B) works on them write-only; Carol (C) is a third member (a container

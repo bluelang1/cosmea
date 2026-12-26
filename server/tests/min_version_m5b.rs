@@ -1,4 +1,4 @@
-//! Stage M5b against a real PostgreSQL: `min_client_version` refuses older `cosmea` clients with
+//! Against a real PostgreSQL: `min_client_version` refuses older `cosmea` clients with
 //! 426 on every route but `/health`, `/ready` and `/version`, before anything is read or written.
 //!
 //! ann issues and holds tasks through two runners: `old` (the one whose client is too old) and

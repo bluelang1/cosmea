@@ -1,4 +1,4 @@
-//! Stage M3f against a real PostgreSQL: a task's workspace (`local`/`git`/`none`), base ref
+//! Against a real PostgreSQL: a task's workspace (`local`/`git`/`none`), base ref
 //! and own budget on add and edit (the rights of `repository`, every refusal, nothing with a
 //! credential), a checkpoint location on the attempt report and `lastCheckpoint` on the task
 //! view across attempts, the runner's usage detail on the attempt, the two classifications of
@@ -832,7 +832,7 @@ async fn budget_exceeded_counts_only_when_the_tasks_own_budget_was_crossed() {
         }
         let r = report(app, tb, tm, n, rep).await;
         assert_eq!(r.status, 200, "{}", r.body);
-        // Stage M4b: a report above the task's token budget already ended the lease on the
+        // A report above the task's token budget already ended the lease on the
         // server (same end reason, same count); the runner's release is then lease_lost.
         if r.json()["budgetCheck"]["code"] != "budget_exceeded" {
             release(app, tb, tm, n, e, text).await;
@@ -939,7 +939,7 @@ async fn a_version_13_database_migrates_to_14_with_local_tasks_and_no_checkpoint
 
 // ── 7. Review fixes ──────────────────────────────────────────────────────
 
-/// Values a runner's git on another computer would run or read (review of M3f, item 1).
+/// Values a runner's git on another computer would run or read.
 const UNSAFE_REMOTES: [&str; 12] = [
     "--upload-pack=touch",
     "-c",

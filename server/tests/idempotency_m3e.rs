@@ -1,4 +1,4 @@
-//! Stage M3e against a real PostgreSQL: the `Idempotency-Key` header on board writes. A replay
+//! Against a real PostgreSQL: the `Idempotency-Key` header on board writes. A replay
 //! returns the first answer (status and bytes) with `Idempotency-Replayed: true` and writes
 //! nothing; the key reused on another request is refused (422); keys are per account; two
 //! identical requests in flight make one write; 5xx and 429 are not stored, refusals are; a bad
