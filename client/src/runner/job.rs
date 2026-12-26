@@ -1004,12 +1004,17 @@ pub fn repository_filters(repo: &Path, base: &str) -> Result<Vec<String>, String
 pub struct Snapshot {
     /// The worktree's `.git` file (it names the git directory).
     pub git_file: Vec<u8>,
-    /// Paths and contents (None: absent) of the files that steer git in this worktree: the
-    /// common directory's `config` and `info/attributes` (it can change the committed bytes or
-    /// hide a diff), and the worktree's `config.worktree`, `commondir` (which repository git
-    /// uses: a redirected one leaves the recorded `config` untouched) and `HEAD` (which branch
-    /// gets the commit).
-    pub configs: Vec<(PathBuf, Option<Vec<u8>>)>,
+    /// The files that steer git in this worktree, each with its state then and what a change of
+    /// it is called: the common directory's `config` and `info/attributes` (it can change the
+    /// committed bytes or hide a diff), and the worktree's `config.worktree`, `commondir` (which
+    /// repository git uses: a redirected one leaves the recorded `config` untouched) and `HEAD`
+    /// (which branch gets the commit). A link, FIFO or other special file the user already had
+    /// is recorded as such and is fine while it stays the same ([`FileState`]).
+    pub configs: Vec<(PathBuf, FileState, Tamper)>,
+    /// What HEAD points to as git reads it: the exit code and output of
+    /// `git symbolic-ref -q HEAD`. In a reftable repository the `HEAD` file is a constant stub,
+    /// so only this shows a switched branch.
+    pub head_ref: (Option<i32>, Vec<u8>),
     /// The commit the worktree started from.
     pub base: String,
     /// Its gitlinks (submodules): (path, commit).
@@ -1020,7 +1025,14 @@ pub struct Snapshot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tamper {
     GitFile,
+    /// `config` or `config.worktree`.
     Config,
+    /// `info/attributes`.
+    Attributes,
+    /// `commondir`.
+    CommonDir,
+    /// `HEAD`, as a file or as git reads it.
+    Head,
     NestedRepository,
     SubmoduleContent,
     Gitlink,
@@ -1031,6 +1043,9 @@ impl Tamper {
         match self {
             Tamper::GitFile => "the worktree's .git file changed",
             Tamper::Config => "the repository's git configuration changed",
+            Tamper::Attributes => "the repository's attributes file (info/attributes) changed",
+            Tamper::CommonDir => "the worktree's link to its repository (commondir) changed",
+            Tamper::Head => "the worktree's branch pointer (HEAD) changed",
             Tamper::NestedRepository => "a nested git repository",
             Tamper::SubmoduleContent => "files inside a submodule's path",
             Tamper::Gitlink => "a new or changed gitlink (submodule) entry",
@@ -1038,8 +1053,92 @@ impl Tamper {
     }
 }
 
-fn read_opt(p: &Path) -> Option<Vec<u8>> {
-    std::fs::read(p).ok()
+/// Most bytes read of one recorded git file (they are tiny).
+const ADMIN_FILE_MAX: u64 = 1 << 20;
+
+/// What is at the path of a recorded git file ([`file_state`]). Two states are equal only when
+/// they are the same kind with the same details, so no other kind passes for absence or content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileState {
+    /// Nothing there.
+    Absent,
+    /// A regular file.
+    Content(Vec<u8>),
+    /// A regular file over [`ADMIN_FILE_MAX`], not kept: its size, inode and change time (which
+    /// every write moves and no program can set back) stand for the content.
+    TooLarge {
+        len: u64,
+        inode: u64,
+        changed: (i64, i64),
+    },
+    /// A symbolic link: its text and what is at the file git would read through it.
+    Link(PathBuf, Box<FileState>),
+    /// A directory, FIFO, socket or device (the type bits of its mode), never opened.
+    Other(u32),
+    /// It cannot be looked at or read (the system's error number).
+    Unreadable(Option<i32>),
+}
+
+/// The state of `p`. Never blocks and never reads more than [`ADMIN_FILE_MAX`] + 1 bytes: only
+/// a regular file is opened, and one swapped for a FIFO just before that does not hang the call.
+fn file_state(p: &Path) -> FileState {
+    let found = match std::fs::symlink_metadata(p) {
+        Ok(m) if m.file_type().is_symlink() => std::fs::read_link(p).map(|to| {
+            let behind = std::fs::metadata(p).and_then(|m| regular_state(p, &m, 0));
+            FileState::Link(to, Box::new(behind.unwrap_or_else(|e| error_state(&e))))
+        }),
+        Ok(m) => regular_state(p, &m, libc::O_NOFOLLOW),
+        Err(e) => Err(e),
+    };
+    found.unwrap_or_else(|e| error_state(&e))
+}
+
+fn error_state(e: &std::io::Error) -> FileState {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        FileState::Absent
+    } else {
+        FileState::Unreadable(e.raw_os_error())
+    }
+}
+
+/// [`file_state`] of `p`, whose metadata is `seen`: opened (with `flags`) only when that is a
+/// regular file.
+fn regular_state(p: &Path, seen: &std::fs::Metadata, flags: i32) -> std::io::Result<FileState> {
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    // The type bits (`S_IFMT`, whose integer type differs between systems).
+    let kind = |m: &std::fs::Metadata| FileState::Other(m.mode() & 0o170000);
+    if !seen.is_file() {
+        return Ok(kind(seen));
+    }
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(flags | libc::O_NONBLOCK)
+        .open(p)?;
+    let opened = f.metadata()?;
+    if !opened.is_file() {
+        return Ok(kind(&opened));
+    }
+    let mut content = Vec::new();
+    (&f).take(ADMIN_FILE_MAX + 1).read_to_end(&mut content)?;
+    if content.len() as u64 <= ADMIN_FILE_MAX {
+        return Ok(FileState::Content(content));
+    }
+    let m = f.metadata()?;
+    Ok(FileState::TooLarge {
+        len: m.len(),
+        inode: m.ino(),
+        changed: (m.ctime(), m.ctime_nsec()),
+    })
+}
+
+/// What `git symbolic-ref -q HEAD` answers in `tree`: its exit code and output (0 and the
+/// branch; 1 and nothing when detached). Err only when git could not run or `deadline` passed.
+fn head_ref(tree: &Path, deadline: std::time::Instant) -> Result<(Option<i32>, Vec<u8>), GitError> {
+    let mut cmd = git_command(tree);
+    cmd.args(["symbolic-ref", "-q", "HEAD"]);
+    let out = run_git(cmd, None, deadline)?;
+    Ok((out.status.code(), out.stdout))
 }
 
 /// The gitlinks (mode 160000) of commit `base`: (path, commit).
@@ -1078,24 +1177,30 @@ pub fn snapshot(tree: &Path, base: &str) -> Result<Snapshot, String> {
     };
     let (common, gitdir) = (Path::new(common), Path::new(gitdir));
     let configs = [
-        common.join("config"),
-        common.join("info/attributes"),
-        gitdir.join("config.worktree"),
-        gitdir.join("commondir"),
+        (common.join("config"), Tamper::Config),
+        (common.join("info/attributes"), Tamper::Attributes),
+        (gitdir.join("config.worktree"), Tamper::Config),
+        (gitdir.join("commondir"), Tamper::CommonDir),
         // The worktree is on a branch of its own (`worktree add -b`), so the runner's commits
         // move the branch and leave this file as it is.
-        gitdir.join("HEAD"),
+        (gitdir.join("HEAD"), Tamper::Head),
     ]
     .into_iter()
-    .map(|p| {
-        let c = read_opt(&p);
-        (p, c)
+    .map(|(p, t)| {
+        let s = file_state(&p);
+        (p, s, t)
     })
     .collect();
+    let head_ref = head_ref(tree, std::time::Instant::now() + GIT_TIMEOUT)?;
+    // 1: detached. Anything else is no answer to compare with later.
+    if !matches!(head_ref.0, Some(0 | 1)) {
+        return Err("git symbolic-ref did not read the worktree's HEAD".into());
+    }
     let gitlinks = gitlinks_of(tree, base, std::time::Instant::now() + GIT_TIMEOUT)?;
     Ok(Snapshot {
         git_file,
         configs,
+        head_ref,
         base: base.to_string(),
         gitlinks,
     })
@@ -1156,19 +1261,31 @@ pub fn attribute_filters(tree: &Path) -> Vec<String> {
     out
 }
 
-/// Whether `tree` may be committed: the `.git` file and the configuration as recorded, no
-/// nested repository in any spelling, nothing inside a submodule's path.
-pub fn check_before_add(tree: &Path, snap: &Snapshot) -> Result<(), Tamper> {
-    match std::fs::symlink_metadata(tree.join(".git")) {
-        Ok(m) if m.file_type().is_file() => {}
+/// Whether `tree` may be committed: the `.git` file and the files that steer git as recorded,
+/// no nested repository in any spelling, nothing inside a submodule's path, and HEAD on the
+/// recorded branch. Git runs (until `deadline`) only for the last one, so only when every file
+/// it reads its configuration from is the recorded one.
+pub fn check_before_add(
+    tree: &Path,
+    snap: &Snapshot,
+    deadline: std::time::Instant,
+) -> Result<(), CommitError> {
+    check_files(tree, snap).map_err(CommitError::Tampered)?;
+    if head_ref(tree, deadline)? != snap.head_ref {
+        return Err(CommitError::Tampered(Tamper::Head));
+    }
+    Ok(())
+}
+
+/// The part of [`check_before_add`] that looks at files only (no git runs).
+fn check_files(tree: &Path, snap: &Snapshot) -> Result<(), Tamper> {
+    match file_state(&tree.join(".git")) {
+        FileState::Content(c) if c == snap.git_file => {}
         _ => return Err(Tamper::GitFile),
     }
-    if read_opt(&tree.join(".git")).as_deref() != Some(&snap.git_file[..]) {
-        return Err(Tamper::GitFile);
-    }
-    for (p, c) in &snap.configs {
-        if &read_opt(p) != c {
-            return Err(Tamper::Config);
+    for (p, s, tamper) in &snap.configs {
+        if &file_state(p) != s {
+            return Err(*tamper);
         }
     }
     if nested_git(tree).is_some() {
@@ -4572,7 +4689,7 @@ pub fn commit_tree(
     max_bytes: u64,
     deadline: std::time::Instant,
 ) -> Result<Committed, CommitError> {
-    check_before_add(tree, snap).map_err(CommitError::Tampered)?;
+    check_before_add(tree, snap, deadline)?;
     // The configuration is the recorded one (checked above); every filter it (or the
     // user's global configuration) defines is switched off for every call from here on.
     let extra = filter_overrides(&filter_names(tree, deadline)?);
@@ -6446,10 +6563,15 @@ mod tests {
 
     /// A repository with one commit and a worktree of it (base = HEAD).
     fn repo_and_tree(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+        repo_and_tree_with(tag, &["init", "-q"])
+    }
+
+    /// [`repo_and_tree`], the repository made with `git <init>`.
+    fn repo_and_tree_with(tag: &str, init: &[&str]) -> (PathBuf, PathBuf, PathBuf) {
         let base = std::env::temp_dir().join(format!("{tag}-{}", random_hex(4).unwrap()));
         let repo = base.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
-        plain_git(&repo, &["init", "-q"]);
+        plain_git(&repo, init);
         std::fs::write(repo.join("a.txt"), "a\n").unwrap();
         plain_git(&repo, &["add", "a.txt"]);
         plain_git(&repo, &["commit", "-q", "-m", "a"]);
@@ -6474,6 +6596,14 @@ mod tests {
 
     fn head(tree: &Path) -> String {
         git(tree, &["rev-parse", "HEAD"]).unwrap()
+    }
+
+    /// The runner's own check with a far deadline: what it found (no other failure expected).
+    fn check_before_add(tree: &Path, snap: &Snapshot) -> Result<(), Tamper> {
+        super::check_before_add(tree, snap, far()).map_err(|e| match e {
+            CommitError::Tampered(t) => t,
+            e => panic!("{e:?}"),
+        })
     }
 
     fn ident() -> (String, String) {
@@ -6656,10 +6786,10 @@ mod tests {
         let head_file = gitdir.join("HEAD");
         let redirect = format!("{}\n", other.join(".git").display());
         let config = std::fs::read(common.join("config")).unwrap();
-        for (file, planted) in [
-            (&commondir, redirect.as_str()),
-            (&attributes, "*.txt ident\n"),
-            (&head_file, "ref: refs/heads/elsewhere\n"),
+        for (file, planted, tamper) in [
+            (&commondir, redirect.as_str(), Tamper::CommonDir),
+            (&attributes, "*.txt ident\n", Tamper::Attributes),
+            (&head_file, "ref: refs/heads/elsewhere\n", Tamper::Head),
         ] {
             let name = file.display();
             let orig = std::fs::read(file).ok();
@@ -6667,21 +6797,13 @@ mod tests {
             let snap = snapshot(&tree, &head(&tree)).unwrap();
             assert_eq!(check_before_add(&tree, &snap), Ok(()), "{name}");
             std::fs::write(file, planted).unwrap();
-            assert_eq!(
-                check_before_add(&tree, &snap),
-                Err(Tamper::Config),
-                "{name}"
-            );
+            assert_eq!(check_before_add(&tree, &snap), Err(tamper), "{name}");
             assert_eq!(std::fs::read(common.join("config")).unwrap(), config);
             match &orig {
                 Some(o) => {
                     // Gone is a change too.
                     std::fs::remove_file(file).unwrap();
-                    assert_eq!(
-                        check_before_add(&tree, &snap),
-                        Err(Tamper::Config),
-                        "{name}"
-                    );
+                    assert_eq!(check_before_add(&tree, &snap), Err(tamper), "{name}");
                     std::fs::write(file, o).unwrap();
                 }
                 None => std::fs::remove_file(file).unwrap(),
@@ -6693,10 +6815,266 @@ mod tests {
         let snap = snapshot(&tree, &head(&tree)).unwrap();
         assert_eq!(check_before_add(&tree, &snap), Ok(()));
         std::fs::write(&attributes, "*.txt -diff\n").unwrap();
-        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Config));
+        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Attributes));
         std::fs::remove_file(&attributes).unwrap();
+        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Attributes));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// `f` on a thread of its own; fails when it takes over 5 s (a read that blocks on a FIFO
+    /// never returns).
+    fn promptly<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|_| panic!("{what}: no answer within 5 s"))
+    }
+
+    fn mkfifo(p: &Path) {
+        let st = std::process::Command::new("mkfifo").arg(p).status();
+        assert!(st.unwrap().success());
+    }
+
+    #[test]
+    fn tamper_checks_never_open_a_planted_fifo() {
+        let (base, repo, tree) = repo_and_tree("tamper-fifo");
+        let common = repo.join(".git");
+        let gitdir = PathBuf::from(git(&tree, &["rev-parse", "--absolute-git-dir"]).unwrap());
+        std::fs::create_dir_all(common.join("info")).unwrap();
+        let _ = std::fs::remove_file(common.join("info/attributes"));
+        let snap = snapshot(&tree, &head(&tree)).unwrap();
+        for (file, tamper) in [
+            // Absent when recorded.
+            (common.join("info/attributes"), Tamper::Attributes),
+            (gitdir.join("config.worktree"), Tamper::Config),
+            // A regular file when recorded.
+            (common.join("config"), Tamper::Config),
+            (gitdir.join("commondir"), Tamper::CommonDir),
+            (gitdir.join("HEAD"), Tamper::Head),
+        ] {
+            let name = file.display().to_string();
+            let orig = std::fs::read(&file).ok();
+            let _ = std::fs::remove_file(&file);
+            mkfifo(&file);
+            let (t, s) = (tree.clone(), snap.clone());
+            assert_eq!(
+                promptly(&name, move || check_before_add(&t, &s)),
+                Err(tamper),
+                "{name}"
+            );
+            std::fs::remove_file(&file).unwrap();
+            // A link to a FIFO is not opened either.
+            let pipe = base.join("pipe");
+            mkfifo(&pipe);
+            std::os::unix::fs::symlink(&pipe, &file).unwrap();
+            let (t, s) = (tree.clone(), snap.clone());
+            assert_eq!(
+                promptly(&name, move || check_before_add(&t, &s)),
+                Err(tamper),
+                "{name}"
+            );
+            std::fs::remove_file(&pipe).unwrap();
+            std::fs::remove_file(&file).unwrap();
+            if let Some(o) = orig {
+                std::fs::write(&file, o).unwrap();
+            }
+            assert_eq!(check_before_add(&tree, &snap), Ok(()), "{name}");
+        }
+        // Already there when recorded: the snapshot does not open it, and it equals only
+        // its own kind.
+        let attributes = common.join("info/attributes");
+        mkfifo(&attributes);
+        let (t, b) = (tree.clone(), head(&tree));
+        let snap = promptly("snapshot", move || snapshot(&t, &b)).unwrap();
+        let (t, s) = (tree.clone(), snap.clone());
+        assert_eq!(
+            promptly("unchanged", move || check_before_add(&t, &s)),
+            Ok(())
+        );
+        std::fs::remove_file(&attributes).unwrap();
+        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Attributes));
+        std::fs::create_dir(&attributes).unwrap();
+        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Attributes));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tamper_checks_tell_a_link_from_a_file_and_an_error_from_absence() {
+        use std::os::unix::fs::symlink;
+        let (base, repo, tree) = repo_and_tree("tamper-link");
+        let common = repo.join(".git");
+        let config = common.join("config");
+        let attributes = common.join("info/attributes");
+        std::fs::create_dir_all(common.join("info")).unwrap();
+        std::fs::write(&attributes, "*.png binary\n").unwrap();
+        // A link to a copy with the same content in place of the recorded file.
+        let snap = snapshot(&tree, &head(&tree)).unwrap();
+        for (file, tamper) in [(&config, Tamper::Config), (&attributes, Tamper::Attributes)] {
+            let copy = base.join("copy");
+            std::fs::rename(file, &copy).unwrap();
+            symlink(&copy, file).unwrap();
+            assert_eq!(check_before_add(&tree, &snap), Err(tamper));
+            std::fs::remove_file(file).unwrap();
+            std::fs::rename(&copy, file).unwrap();
+            assert_eq!(check_before_add(&tree, &snap), Ok(()));
+        }
+        // Absent when recorded, a dangling link later.
+        std::fs::remove_file(&attributes).unwrap();
+        let snap = snapshot(&tree, &head(&tree)).unwrap();
+        symlink(base.join("nowhere"), &attributes).unwrap();
+        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Attributes));
+        std::fs::remove_file(&attributes).unwrap();
+        // Absent when recorded, an unreadable path later (here a link loop's error and a
+        // parent that is no directory).
+        symlink(&attributes, &attributes).unwrap();
+        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Attributes));
+        std::fs::remove_file(&attributes).unwrap();
+        std::fs::rename(common.join("info"), common.join("info-away")).unwrap();
+        std::fs::write(common.join("info"), "").unwrap();
+        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Attributes));
+        std::fs::remove_file(common.join("info")).unwrap();
+        std::fs::rename(common.join("info-away"), common.join("info")).unwrap();
+        assert_eq!(check_before_add(&tree, &snap), Ok(()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tamper_checks_accept_links_the_user_already_had() {
+        use std::os::unix::fs::symlink;
+        let (base, repo, tree) = repo_and_tree("tamper-own-link");
+        let common = repo.join(".git");
+        let (config, attributes) = (common.join("config"), common.join("info/attributes"));
+        std::fs::create_dir_all(common.join("info")).unwrap();
+        let (real_config, real_attributes) = (base.join("my-config"), base.join("my-attributes"));
+        std::fs::rename(&config, &real_config).unwrap();
+        symlink(&real_config, &config).unwrap();
+        std::fs::write(&real_attributes, "*.png binary\n").unwrap();
+        let _ = std::fs::remove_file(&attributes);
+        symlink(&real_attributes, &attributes).unwrap();
+        let snap = snapshot(&tree, &head(&tree)).unwrap();
+        assert_eq!(check_before_add(&tree, &snap), Ok(()));
+        std::fs::write(tree.join("a.txt"), "changed\n").unwrap();
+        assert!(commit_it(&tree, &snap).unwrap().commit.is_some());
+        assert_eq!(check_before_add(&tree, &snap), Ok(()));
+        // The file behind an unchanged link still counts: git reads it.
+        std::fs::write(&real_attributes, "*.txt -diff\n").unwrap();
+        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Attributes));
+        std::fs::write(&real_attributes, "*.png binary\n").unwrap();
+        assert_eq!(check_before_add(&tree, &snap), Ok(()));
+        // The link sent to a copy with the same content.
+        let copy = base.join("copy");
+        std::fs::copy(&real_config, &copy).unwrap();
+        std::fs::remove_file(&config).unwrap();
+        symlink(&copy, &config).unwrap();
         assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Config));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tamper_checks_read_a_bounded_part_of_an_oversized_file() {
+        let (base, repo, tree) = repo_and_tree("tamper-big");
+        let attributes = repo.join(".git/info/attributes");
+        std::fs::create_dir_all(repo.join(".git/info")).unwrap();
+        let huge = |len: u64| {
+            let f = std::fs::File::create(&attributes).unwrap();
+            f.set_len(len).unwrap();
+        };
+        std::fs::write(&attributes, "*.png binary\n").unwrap();
+        let snap = snapshot(&tree, &head(&tree)).unwrap();
+        huge(64 * ADMIN_FILE_MAX);
+        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Attributes));
+        let big = file_state(&attributes);
+        assert!(matches!(big, FileState::TooLarge { .. }), "read whole");
+        // One the user already had: unchanged is fine, written again (same size) is not.
+        huge(ADMIN_FILE_MAX + 1);
+        let snap = snapshot(&tree, &head(&tree)).unwrap();
+        assert_eq!(check_before_add(&tree, &snap), Ok(()));
+        std::thread::sleep(Duration::from_millis(20));
+        huge(ADMIN_FILE_MAX + 1);
+        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Attributes));
+        // Exactly the most that is read: compared by content.
+        huge(ADMIN_FILE_MAX);
+        let snap = snapshot(&tree, &head(&tree)).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        huge(ADMIN_FILE_MAX);
+        assert_eq!(check_before_add(&tree, &snap), Ok(()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Switching the branch (or detaching) in `tree` is refused with the branch pointer's text;
+    /// switching back is not.
+    fn assert_tamper_on_a_switched_branch(tree: &Path) {
+        let snap = snapshot(tree, &head(tree)).unwrap();
+        assert_eq!(check_before_add(tree, &snap), Ok(()));
+        plain_git(tree, &["checkout", "-q", "-b", "elsewhere"]);
+        assert_eq!(check_before_add(tree, &snap), Err(Tamper::Head));
+        std::fs::write(tree.join("a.txt"), "changed\n").unwrap();
+        assert_eq!(
+            commit_it(tree, &snap),
+            Err(CommitError::Tampered(Tamper::Head))
+        );
+        plain_git(tree, &["checkout", "-q", "--detach"]);
+        assert_eq!(check_before_add(tree, &snap), Err(Tamper::Head));
+        // Detached when recorded: a value like any other.
+        let detached = snapshot(tree, &head(tree)).unwrap();
+        assert_eq!(check_before_add(tree, &detached), Ok(()));
+        plain_git(tree, &["checkout", "-q", "agent/x"]);
+        assert_eq!(check_before_add(tree, &detached), Err(Tamper::Head));
+        assert_eq!(check_before_add(tree, &snap), Ok(()));
+        for n in ["one", "two"] {
+            std::fs::write(tree.join("a.txt"), n).unwrap();
+            assert!(commit_it(tree, &snap).unwrap().commit.is_some(), "{n}");
+        }
+        assert_eq!(check_before_add(tree, &snap), Ok(()));
+    }
+
+    #[test]
+    fn tamper_checks_see_a_switched_branch() {
+        let (base, _repo, tree) = repo_and_tree("tamper-branch");
+        assert_tamper_on_a_switched_branch(&tree);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tamper_checks_see_a_switched_branch_in_a_reftable_repository() {
+        let base = std::env::temp_dir().join(format!("tamper-reftable-{}", random_hex(4).unwrap()));
+        std::fs::create_dir_all(&base).unwrap();
+        let supported = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&base)
+            .args(["init", "-q", "--ref-format=reftable", "probe"])
+            .output()
+            .unwrap()
+            .status
+            .success();
+        let _ = std::fs::remove_dir_all(&base);
+        if !supported {
+            eprintln!("skipped: the installed git has no reftable support");
+            return;
+        }
+        let (base, _repo, tree) =
+            repo_and_tree_with("tamper-reftable", &["init", "-q", "--ref-format=reftable"]);
+        let gitdir = PathBuf::from(git(&tree, &["rev-parse", "--absolute-git-dir"]).unwrap());
+        let stub = std::fs::read(gitdir.join("HEAD")).unwrap();
+        assert_tamper_on_a_switched_branch(&tree);
+        // The file says nothing there: only git's own answer shows the switch.
+        assert_eq!(std::fs::read(gitdir.join("HEAD")).unwrap(), stub);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn each_tamper_text_names_what_changed() {
+        for (t, word) in [
+            (Tamper::GitFile, ".git file"),
+            (Tamper::Config, "git configuration"),
+            (Tamper::Attributes, "info/attributes"),
+            (Tamper::CommonDir, "commondir"),
+            (Tamper::Head, "HEAD"),
+        ] {
+            assert!(t.text().contains(word), "{}", t.text());
+        }
     }
 
     #[test]
