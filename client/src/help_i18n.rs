@@ -282,7 +282,7 @@ const SERVER_SEVERAL_KO: &str = "대상 서버 (여러 서버에 로그인되어
 const SERVER_SEVERAL_JA: &str = "対象のサーバー（複数のサーバーにサインインしている場合に必要）";
 const SERVER_SETTINGS_KO: &str = "대상 서버 (기본값: 설정의 `server`, 없으면 로그인된 유일한 서버)";
 const SERVER_SETTINGS_JA: &str =
-    "対象のサーバー（既定: 設定の `server`、なければサインイン済みの唯一のサーバー）";
+    "対象のサーバー（既定: 設定の `server`、なければ、サインイン済みのサーバーが 1 つだけのときはそのサーバー）";
 const CONFIG_KO: &str = "설정 파일 (기본값: 자격 증명 옆의 runner.toml)";
 const CONFIG_JA: &str = "設定ファイル（既定: 認証情報と同じ場所の runner.toml）";
 
@@ -338,7 +338,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     (
         "runner",
         "러너: 이 컴퓨터를 위해 보드를 지켜보고, 설정에 `workers = true`가 있으면 조건에 맞는 작업에 에이전트 워커 풀을 실행합니다. macOS와 Linux 전용",
-        "ランナー: このコンピューター向けにボードを監視し、設定に `workers = true` があれば、条件に合うタスクでエージェントワーカーのプールを実行する。macOS と Linux のみ",
+        "ランナー: このコンピューター向けにボードを監視し、設定に `workers = true` があれば、条件に合うタスクに対してエージェントワーカーのプールを動かす。macOS と Linux のみ",
     ),
     (
         "runner run",
@@ -355,12 +355,12 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     (
         "runner run/--log-file",
         "stderr 대신 이 파일에 로그를 씁니다 (0600, 최대 10 MiB와 이전 파일 하나)",
-        "stderr の代わりにこのファイルにログを書く（0600、最大 10 MiB と古いファイル 1 つ）",
+        "stderr の代わりにこのファイルにログを書く（0600。最大 10 MiB で、古いファイルを 1 つだけ残す）",
     ),
     (
         "runner service",
         "러너를 이 사용자의 서비스로 실행합니다: launchd 에이전트 (macOS) 또는 systemd 사용자 유닛 (Linux). 시스템 전체 서비스로는 절대 실행하지 않습니다",
-        "ランナーをこのユーザーのサービスとして実行する: launchd エージェント（macOS）または systemd ユーザーユニット（Linux）。システム全体では決して実行しない",
+        "ランナーをこのユーザーのサービスとして実行する: launchd エージェント（macOS）または systemd ユーザーユニット（Linux）。システム全体のサービスとしては決して実行しない",
     ),
     (
         "runner service install",
@@ -395,7 +395,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     (
         "runner status",
         "실행 중인 러너가 하고 있는 일을 보여 줍니다. `--task`를 주면 대신 그 작업의 결과물이 이 컴퓨터의 어디에 있는지 보여 줍니다",
-        "実行中のランナーが何をしているかを表示する。`--task` を付けると、代わりにそのタスクの作業がこのコンピューターのどこにあるかを表示する",
+        "実行中のランナーが何をしているかを表示する。`--task` を付けると、代わりにそのタスクの作業結果がこのコンピューターのどこにあるかを表示する",
     ),
     (
         "runner status/--json",
@@ -437,7 +437,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     (
         "init",
         "이 컴퓨터를 설정합니다: 필요하면 로그인하고, 에이전트 워커를 제공할지 묻고, runner.toml이 없으면 첫 runner.toml을 만들고, 승낙한 에이전트 제품에 cosmea를 등록하고, 러너를 서비스로 설치할지 제안한 뒤 `doctor`를 실행합니다. 모든 단계를 출력합니다. 이미 있는 runner.toml은 절대 바꾸지 않습니다. macOS와 Linux 전용",
-        "このコンピューターをセットアップする: 必要ならサインインし、エージェントワーカーを提供するかを尋ね、runner.toml がなければ最初の runner.toml を書き、承諾したエージェント製品に cosmea を登録し、ランナーをサービスにするかを提案してから `doctor` を実行する。すべての手順を表示する。既存の runner.toml は決して変更しない。macOS と Linux のみ",
+        "このコンピューターをセットアップする: 必要ならサインインし、エージェントワーカーを提供するかを尋ね、runner.toml がなければ最初の runner.toml を書き、承諾したエージェント製品に cosmea を登録し、ランナーをサービスとしてインストールするかを提案してから `doctor` を実行する。すべての手順を表示する。既存の runner.toml は決して変更しない。macOS と Linux のみ",
     ),
     (
         "init/--server",
@@ -527,7 +527,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     (
         "worker-mcp/--closed",
         "쓰기 전용 작업의 도구 설명 (커밋 없음, 푸시 없음)",
-        "書き込み専用ジョブのツール説明（コミットなし、プッシュなし）",
+        "書き込み専用ジョブのツール説明（コミットなし、push なし）",
     ),
     (
         "review-mcp",
