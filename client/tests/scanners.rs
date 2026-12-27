@@ -1216,10 +1216,12 @@ fn a_changed_path_whose_name_is_not_utf8_holds() {
     std::fs::write(t.join(&path), "f()\n").unwrap();
     holds("a file with the replaced name");
     std::fs::remove_file(t.join(&path)).unwrap();
-    // The file itself, where the file system takes such a name (Linux; not macOS).
+    // The file itself, where the file system takes such a name (macOS does not, and this part is
+    // not checked there; on Linux it always must be).
     let file = t.join(std::ffi::OsStr::from_bytes(raw));
     match std::fs::write(&file, "f()  # nosemgrep\n") {
         Ok(()) => holds("the file itself"),
+        Err(e) if cfg!(target_os = "linux") => panic!("a name that is not UTF-8 was refused: {e}"),
         Err(e) => println!("not checked with a real file, its name was refused: {e}"),
     }
     let _ = std::fs::remove_dir_all(&base);

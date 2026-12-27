@@ -777,11 +777,24 @@ pub fn run_git(
 /// [`run_git`], also ending the group (as [`GitError::TimedOut`]) as soon as `over` says so;
 /// it is asked every 200 ms (a fetch's incoming size).
 pub fn run_git_watched(
-    mut cmd: std::process::Command,
+    cmd: std::process::Command,
     input: Option<&[u8]>,
     deadline: std::time::Instant,
     over: &mut dyn FnMut() -> bool,
 ) -> Result<std::process::Output, GitError> {
+    run_git_up_to(cmd, input, deadline, over, u64::MAX)?
+        .ok_or_else(|| GitError::Failed("git wrote too much".into()))
+}
+
+/// [`run_git_watched`], reading at most `max` bytes (and one) of each output: Ok(None) when
+/// git wrote more, its group killed then.
+fn run_git_up_to(
+    mut cmd: std::process::Command,
+    input: Option<&[u8]>,
+    deadline: std::time::Instant,
+    over: &mut dyn FnMut() -> bool,
+    max: u64,
+) -> Result<Option<std::process::Output>, GitError> {
     use std::io::{Read, Write};
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
@@ -812,11 +825,16 @@ pub fn run_git_watched(
     if let (Some(i), Some(mut w)) = (input, ch.stdin.take()) {
         let _ = w.write_all(i);
     }
+    let too_much = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let reader = |r: Option<Box<dyn Read + Send>>| {
+        let too_much = too_much.clone();
         std::thread::spawn(move || {
             let mut b = Vec::new();
-            if let Some(mut r) = r {
-                let _ = r.read_to_end(&mut b);
+            if let Some(r) = r {
+                let _ = r.take(max.saturating_add(1)).read_to_end(&mut b);
+            }
+            if b.len() as u64 > max {
+                too_much.store(true, std::sync::atomic::Ordering::SeqCst);
             }
             b
         })
@@ -836,11 +854,20 @@ pub fn run_git_watched(
         match ch.try_wait() {
             Ok(Some(status)) => {
                 super::worker::claude::kill_group(pid);
-                return Ok(std::process::Output {
+                let out = std::process::Output {
                     status,
                     stdout: out.join().unwrap_or_default(),
                     stderr: err.join().unwrap_or_default(),
-                });
+                };
+                // Both readers are done, so this is final.
+                let whole = !too_much.load(std::sync::atomic::Ordering::SeqCst);
+                return Ok(whole.then_some(out));
+            }
+            Ok(None) if too_much.load(std::sync::atomic::Ordering::SeqCst) => {
+                super::worker::claude::kill_group(pid);
+                let _ = ch.kill();
+                let _ = ch.wait();
+                return Ok(None);
             }
             Ok(None)
                 if std::time::Instant::now() >= deadline
@@ -954,9 +981,10 @@ fn filters_in(text: &[u8], out: &mut Vec<String>) {
 /// The configured filter drivers the repository's own attributes at `base` ask for (the
 /// committed `.gitattributes` files in any spelling, and `info/attributes`). Such a
 /// repository is not served yet: its files would be committed without their filter. Err too
-/// when `info/attributes` is a FIFO or the like: this runs before `git worktree add`, which
-/// would block on it.
+/// when `config`, `config.worktree` or `info/attributes` is a FIFO or the like: this runs
+/// before `git worktree add`, which would block on it.
 pub fn repository_filters(repo: &Path, base: &str) -> Result<Vec<String>, String> {
+    check_config_files(repo)?;
     let deadline = std::time::Instant::now() + GIT_TIMEOUT;
     let common = git_raw(
         repo,
@@ -1029,7 +1057,12 @@ pub struct Snapshot {
     /// What HEAD points to as git reads it: the exit code and output of
     /// `git symbolic-ref -q HEAD`. In a reftable repository the `HEAD` file is a constant stub,
     /// so only this shows a switched branch.
+    /// Always a branch: detached, a move to another commit would not show, so no snapshot is
+    /// made then (the runner makes every worktree with a branch of its own).
     pub head_ref: (Option<i32>, Vec<u8>),
+    /// The repository's own settings with every included file resolved ([`listed_config`]):
+    /// `configs` holds the files that include, not the included ones.
+    pub settings: Vec<u8>,
     /// The commit the worktree started from.
     pub base: String,
     /// Its gitlinks (submodules): (path, commit).
@@ -1042,6 +1075,8 @@ pub enum Tamper {
     GitFile,
     /// `config` or `config.worktree`.
     Config,
+    /// A file `config` or `config.worktree` includes (`include.path`, `includeIf`).
+    IncludedConfig,
     /// `info/attributes`.
     Attributes,
     /// `commondir`.
@@ -1058,6 +1093,8 @@ impl Tamper {
         match self {
             Tamper::GitFile => "the worktree's .git file changed",
             Tamper::Config => "the repository's git configuration changed",
+            // The included file may be one of the person's own (`path = ../.gitconfig`).
+            Tamper::IncludedConfig => "a file the git configuration includes changed (an edit or a branch switch in the repository's own checkout during the run also does that)",
             Tamper::Attributes => "the repository's attributes file (info/attributes) changed",
             Tamper::CommonDir => "the worktree's link to its repository (commondir) changed",
             Tamper::Head => "the worktree's branch pointer (HEAD) changed",
@@ -1070,6 +1107,10 @@ impl Tamper {
 
 /// Most bytes read of one recorded git file (they are tiny).
 const ADMIN_FILE_MAX: u64 = 1 << 20;
+
+/// Most bytes read of git's listing of the configuration ([`listed_config`]). Files that
+/// include each other's copies multiply: a few small ones can list gigabytes.
+const CONFIG_MAX: u64 = 4 << 20;
 
 /// What is at the path of a recorded git file ([`file_state`]). Two states are equal only when
 /// they are the same kind with the same details, so no other kind passes for absence or content.
@@ -1216,6 +1257,137 @@ fn head_answer(out: std::process::Output) -> Result<(Option<i32>, Vec<u8>), GitE
     }
 }
 
+/// Every setting the repository's own configuration gives in `tree`, the files it includes
+/// among them ([`repository_config`]). The one listing of everything git reads there resolves
+/// `include.path` and each `includeIf` condition as the runner's next git calls do;
+/// `--local` would leave out `config.worktree`, and `--worktree` fails where that is not
+/// enabled. Listing runs no program (a pager only starts on a terminal). Ok(None) when git
+/// lists more than `max` bytes: no more are read and git is killed. Err when git failed or
+/// `deadline` passed (an included FIFO).
+fn listed_config(
+    tree: &Path,
+    max: u64,
+    deadline: std::time::Instant,
+) -> Result<Option<Vec<u8>>, GitError> {
+    let mut cmd = git_command(tree);
+    cmd.args(["config", "--includes", "--show-scope", "-z", "--list"]);
+    let Some(out) = run_git_up_to(cmd, None, deadline, &mut || false, max)? else {
+        return Ok(None);
+    };
+    if !out.status.success() {
+        return Err(GitError::Failed(cap(
+            &format!(
+                "git config did not list the configuration ({}): {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+            300,
+        )));
+    }
+    repository_config(&out.stdout).map(Some)
+}
+
+/// The settings of the scopes `local` and `worktree` in `listed`, pairs of a scope and a
+/// setting that each end in a NUL. An included file has the scope of the file that includes it.
+/// The user's and the system's settings are left out (the user may change them during a run),
+/// and so are the runner's own `-c` ones. One exception remains: a condition
+/// `includeIf "hasconfig:remote.*.url:…"` of the repository also looks at remotes in the
+/// user's settings, so a remote added there can change what the repository includes.
+fn repository_config(listed: &[u8]) -> Result<Vec<u8>, GitError> {
+    let mut own = Vec::new();
+    let mut rest = listed;
+    while !rest.is_empty() {
+        let mut ends = rest
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| **b == 0)
+            .map(|(i, _)| i);
+        let (Some(scope), Some(setting)) = (ends.next(), ends.next()) else {
+            return Err(GitError::Failed(
+                "git config did not list the configuration as asked".into(),
+            ));
+        };
+        if matches!(&rest[..scope], b"local" | b"worktree") {
+            own.extend_from_slice(&rest[..=setting]);
+        }
+        rest = &rest[setting + 1..];
+    }
+    Ok(own)
+}
+
+/// The content of the small regular file at `p` (or behind a link there), read as
+/// [`file_state`] does.
+fn small_file(p: &Path) -> Option<Vec<u8>> {
+    match file_state(p) {
+        FileState::Content(c) => Some(c),
+        FileState::Link(_, behind) => match *behind {
+            FileState::Content(c) => Some(c),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Where the configuration of the repository at `repo` is (`config` of the common directory and
+/// `config.worktree` of its own git directory), found without git: a checkout, a linked
+/// worktree or submodule (`.git` is a file naming the git directory) or a bare repository.
+/// None when any step is not plainly one of these (git then decides).
+fn config_files(repo: &Path) -> Option<[PathBuf; 2]> {
+    // The path in `text`, relative to `dir`.
+    fn named(dir: &Path, text: &[u8]) -> Option<PathBuf> {
+        use std::os::unix::ffi::OsStrExt;
+        let end = text.iter().rposition(|b| !matches!(b, b'\n' | b'\r'))?;
+        Some(dir.join(std::ffi::OsStr::from_bytes(&text[..=end])))
+    }
+    let dot_git = repo.join(".git");
+    let gitdir = match std::fs::metadata(&dot_git) {
+        Ok(m) if m.is_dir() => dot_git,
+        Ok(m) if m.is_file() => named(repo, small_file(&dot_git)?.strip_prefix(b"gitdir: ")?)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => repo.to_path_buf(),
+        _ => return None,
+    };
+    let link = gitdir.join("commondir");
+    let common = match file_state(&link) {
+        FileState::Absent => gitdir.clone(),
+        _ => named(&gitdir, &small_file(&link)?)?,
+    };
+    // What git asks of a git directory: elsewhere a `config` is any file of the user's.
+    let is_dir = |name: &str| std::fs::metadata(common.join(name)).is_ok_and(|m| m.is_dir());
+    if !is_dir("objects")
+        || !is_dir("refs")
+        || std::fs::symlink_metadata(common.join("HEAD")).is_err()
+    {
+        return None;
+    }
+    let real = |dir: &Path| std::fs::canonicalize(dir).ok();
+    Some([
+        real(&common)?.join("config"),
+        real(&gitdir)?.join("config.worktree"),
+    ])
+}
+
+/// Refuse the repository at `repo` when a file of its configuration is a FIFO or the like
+/// ([`served_state`]), before any git call: each would wait for its whole time limit there and
+/// then only say that git did not finish. Files these two include are not looked at.
+fn check_config_files(repo: &Path) -> Result<(), String> {
+    for p in config_files(repo).iter().flatten() {
+        served_state(p)?;
+    }
+    Ok(())
+}
+
+/// Whether the repository at `repo` has a branch named `agent`. Err: git could not say before
+/// `deadline`, which is not a no (it may wait on a FIFO its configuration includes).
+fn has_agent_branch(repo: &Path, deadline: std::time::Instant) -> Result<bool, GitError> {
+    let args = ["rev-parse", "--verify", "--quiet", "refs/heads/agent"];
+    match git_raw(repo, &[], &args, deadline) {
+        Ok(_) => Ok(true),
+        // Any other failure shows, with its own text, in the next steps.
+        Err(GitError::Failed(_)) => Ok(false),
+        Err(GitError::TimedOut) => Err(GitError::TimedOut),
+    }
+}
+
 /// The gitlinks (mode 160000) of commit `base`: (path, commit).
 pub fn gitlinks_of(
     dir: &Path,
@@ -1272,11 +1444,26 @@ pub fn snapshot(tree: &Path, base: &str) -> Result<Snapshot, String> {
     })
     .collect::<Result<_, String>>()?;
     let head_ref = head_ref(tree, std::time::Instant::now() + GIT_TIMEOUT)?;
+    if head_ref.0 != Some(0) {
+        return Err(format!(
+            "the worktree has no branch (its HEAD is detached): {}",
+            tree.display()
+        ));
+    }
+    let deadline = std::time::Instant::now() + GIT_TIMEOUT;
+    let settings = listed_config(tree, CONFIG_MAX, deadline)?.ok_or_else(|| {
+        format!(
+            "the git configuration is larger than {} MiB once the files it includes are read: {}",
+            CONFIG_MAX >> 20,
+            tree.display()
+        )
+    })?;
     let gitlinks = gitlinks_of(tree, base, std::time::Instant::now() + GIT_TIMEOUT)?;
     Ok(Snapshot {
         git_file,
         configs,
         head_ref,
+        settings,
         base: base.to_string(),
         gitlinks,
     })
@@ -1338,9 +1525,11 @@ pub fn attribute_filters(tree: &Path) -> Vec<String> {
 }
 
 /// Whether `tree` may be committed: the `.git` file and the files that steer git as recorded,
-/// no nested repository in any spelling, nothing inside a submodule's path, and HEAD on the
-/// recorded branch. Git runs (until `deadline`) only for the last one, so only when every file
-/// it reads its configuration from is the recorded one.
+/// no nested repository in any spelling, nothing inside a submodule's path, HEAD on the
+/// recorded branch, and the settings from included files as recorded. Git runs (until
+/// `deadline`) only for the last two, so only when its own configuration files are the recorded
+/// ones; what an included file may say by then runs nothing in these two calls. The branch
+/// comes first: an `includeIf` can depend on it.
 pub fn check_before_add(
     tree: &Path,
     snap: &Snapshot,
@@ -1349,6 +1538,10 @@ pub fn check_before_add(
     check_files(tree, snap).map_err(CommitError::Tampered)?;
     if head_ref(tree, deadline)? != snap.head_ref {
         return Err(CommitError::Tampered(Tamper::Head));
+    }
+    // Over the limit (None) is a change too: the recorded settings were within it.
+    if listed_config(tree, CONFIG_MAX, deadline)?.as_ref() != Some(&snap.settings) {
+        return Err(CommitError::Tampered(Tamper::IncludedConfig));
     }
     Ok(())
 }
@@ -1784,19 +1977,34 @@ async fn run_inner(
     // per-task repository and worktree live in the task folder, which goes with the run.
     let removed = scratch || take.workspace == Workspace::Bundle;
     let repo = take.path.clone();
-    if !removed
-        && git_async(
-            repo.clone(),
-            vec![
-                "rev-parse".into(),
-                "--verify".into(),
-                "--quiet".into(),
-                "refs/heads/agent".into(),
-            ],
-        )
+    // Before the first git call in the repository, which would wait on a configuration that is
+    // a FIFO. Tried again later: it is served once the file is regular again.
+    // So is a repository where git gives no answer in time: that is not "no such branch".
+    let mut agent_branch = false;
+    if !removed {
+        let r = repo.clone();
+        let found = tokio::task::spawn_blocking(move || {
+            check_config_files(&r)?;
+            let deadline = std::time::Instant::now() + GIT_TIMEOUT;
+            has_agent_branch(&r, deadline).map_err(|e| {
+                format!(
+                    "{} in {}: look for a FIFO among the files its git configuration includes",
+                    String::from(e),
+                    r.display()
+                )
+            })
+        })
         .await
-        .is_ok()
-    {
+        .unwrap_or_else(|_| Err("the first look at its repository did not finish".into()));
+        match found {
+            Ok(b) => agent_branch = b,
+            Err(e) => {
+                ctx.log.error(format!("{team}#{seq} not started: {e}"));
+                return (Outcome::NotClaimed(e), Retry::Later);
+            }
+        }
+    }
+    if agent_branch {
         ctx.log.error(format!(
             "repository {} has a branch named `agent`, so no `agent/…` branch can be made: rename it (`git branch -m agent <new name>`) and restart the runner; tasks for this repository are not taken until then",
             take.repository
@@ -7029,6 +7237,290 @@ mod tests {
     }
 
     #[test]
+    fn tamper_checks_see_a_change_in_a_file_the_configuration_includes() {
+        let (base, repo, tree) = repo_and_tree("tamper-include");
+        let gitdir = PathBuf::from(git(&tree, &["rev-parse", "--absolute-git-dir"]).unwrap());
+        let config = repo.join(".git/config");
+        let ran = base.join("ran");
+        let (first, second, own, late, on_branch) = (
+            base.join("first"),
+            base.join("second"),
+            base.join("own"),
+            base.join("late"),
+            base.join("on-branch"),
+        );
+        // Settings that name programs: reading the configuration runs none of them.
+        let touch = format!("touch {}", ran.display());
+        std::fs::write(
+            &first,
+            format!(
+                "[pager]\n\tconfig = {touch}\n\tsymbolic-ref = {touch}\n\
+                 [core]\n\tpager = {touch}\n\tfsmonitor = {touch}\n\
+                 [alias]\n\tconfig = !{touch}\n\
+                 [include]\n\tpath = second\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(&second, "[x]\n\ty = 1\n").unwrap();
+        std::fs::write(&own, "[x]\n\tz = 1\n").unwrap();
+        std::fs::write(&on_branch, "[x]\n\tb = 1\n").unwrap();
+        let set = |k: &str, v: &Path| {
+            git(&repo, &["config", "--add", k, v.to_str().unwrap()]).unwrap();
+        };
+        set("extensions.worktreeConfig", Path::new("true"));
+        set("include.path", &first);
+        // Nothing there yet: git passes over it.
+        set("include.path", &late);
+        set("includeIf.onbranch:agent/x.path", &on_branch);
+        std::fs::write(
+            gitdir.join("config.worktree"),
+            format!("[include]\n\tpath = {}\n", own.display()),
+        )
+        .unwrap();
+        let recorded = std::fs::read(&config).unwrap();
+        let snap = snapshot(&tree, &head(&tree)).unwrap();
+        assert_eq!(check_before_add(&tree, &snap), Ok(()));
+        std::fs::write(tree.join("a.txt"), "changed\n").unwrap();
+        assert!(commit_it(&tree, &snap).unwrap().commit.is_some());
+        assert_eq!(check_before_add(&tree, &snap), Ok(()));
+        std::fs::write(tree.join("a.txt"), "changed again\n").unwrap();
+        for file in [&first, &second, &own, &late, &on_branch] {
+            let name = file.display();
+            let orig = std::fs::read(file).ok();
+            let mut text = orig.clone().unwrap_or_default();
+            text.extend_from_slice(b"[filter \"late\"]\n\tclean = cat\n");
+            std::fs::write(file, text).unwrap();
+            assert_eq!(
+                check_before_add(&tree, &snap),
+                Err(Tamper::IncludedConfig),
+                "{name}"
+            );
+            assert_eq!(
+                commit_it(&tree, &snap),
+                Err(CommitError::Tampered(Tamper::IncludedConfig)),
+                "{name}"
+            );
+            // Gone is a change too (one absent when recorded is as it was).
+            std::fs::remove_file(file).unwrap();
+            let gone = match orig {
+                Some(_) => Err(Tamper::IncludedConfig),
+                None => Ok(()),
+            };
+            assert_eq!(check_before_add(&tree, &snap), gone, "{name}");
+            if let Some(o) = orig {
+                std::fs::write(file, o).unwrap();
+            }
+            assert_eq!(check_before_add(&tree, &snap), Ok(()), "{name}");
+        }
+        assert_eq!(std::fs::read(&config).unwrap(), recorded);
+        // Another branch changes what the condition includes: still named as the branch.
+        git(&tree, &["symbolic-ref", "HEAD", "refs/heads/elsewhere"]).unwrap();
+        let mut moved = snap.clone();
+        for (p, s, _) in &mut moved.configs {
+            if p.ends_with("HEAD") {
+                *s = file_state(p);
+            }
+        }
+        assert_eq!(check_before_add(&tree, &moved), Err(Tamper::Head));
+        git(&tree, &["symbolic-ref", "HEAD", "refs/heads/agent/x"]).unwrap();
+        assert_eq!(check_before_add(&tree, &snap), Ok(()));
+        // An include added to the configuration itself is a change of that file.
+        set("include.path", &own);
+        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::Config));
+        assert!(!ran.exists(), "reading the configuration ran a program");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Files that include one another several times list far more than they hold: reading the
+    /// listing stops at the limit, which refuses the snapshot and is a change at the check.
+    #[test]
+    fn tamper_the_listed_configuration_is_read_up_to_a_limit() {
+        let (base, repo, tree) = repo_and_tree("tamper-include-size");
+        let included = base.join("included");
+        std::fs::write(&included, "[x]\n\ty = 1\n").unwrap();
+        plain_git(
+            &repo,
+            &["config", "include.path", included.to_str().unwrap()],
+        );
+        let snap = snapshot(&tree, &head(&tree)).unwrap();
+        // The limit counts what git writes: exactly at it is read, one byte over is not.
+        let mut cmd = git_command(&tree);
+        cmd.args(["config", "--includes", "--show-scope", "-z", "--list"]);
+        let len = run_git(cmd, None, far()).unwrap().stdout.len() as u64;
+        assert_eq!(
+            listed_config(&tree, len, far()),
+            Ok(Some(snap.settings.clone()))
+        );
+        assert_eq!(listed_config(&tree, len - 1, far()), Ok(None));
+        // 100 KB, included 7 times by a file that is included 7 times: 4.9 MB listed.
+        let leaf = format!("[x]\n\ty = {}\n", "a".repeat(100_000));
+        std::fs::write(base.join("leaf"), leaf).unwrap();
+        let seven = |file: &str| format!("[include]\n\tpath = {file}\n").repeat(7);
+        std::fs::write(base.join("middle"), seven("leaf")).unwrap();
+        std::fs::write(&included, seven("middle")).unwrap();
+        assert_eq!(listed_config(&tree, CONFIG_MAX, far()), Ok(None));
+        assert_eq!(check_before_add(&tree, &snap), Err(Tamper::IncludedConfig));
+        let e = snapshot(&tree, &head(&tree)).unwrap_err();
+        assert!(
+            e.starts_with("the git configuration is larger than 4 MiB once"),
+            "{e}"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_repository_where_git_does_not_answer_is_not_one_without_an_agent_branch() {
+        let (base, repo, _tree) = repo_and_tree("agent-branch");
+        let soon = || std::time::Instant::now() + Duration::from_secs(1);
+        assert_eq!(has_agent_branch(&repo, far()), Ok(false));
+        let included = base.join("included");
+        plain_git(
+            &repo,
+            &["config", "include.path", included.to_str().unwrap()],
+        );
+        mkfifo(&included);
+        let r = repo.clone();
+        assert_eq!(
+            promptly("an included FIFO", move || has_agent_branch(&r, soon())),
+            Err(GitError::TimedOut)
+        );
+        std::fs::remove_file(&included).unwrap();
+        plain_git(&repo, &["branch", "-m", "agent/x", "x"]);
+        plain_git(&repo, &["branch", "agent"]);
+        assert_eq!(has_agent_branch(&repo, far()), Ok(true));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// This pins the deadline of the whole check: the question for the branch, the first git
+    /// call, already waits on the FIFO, so the listing of the configuration is not reached.
+    #[test]
+    fn tamper_an_included_fifo_ends_at_the_deadline_without_a_commit() {
+        let (base, repo, tree) = repo_and_tree("tamper-include-fifo");
+        let included = base.join("included");
+        std::fs::write(&included, "[x]\n\ty = 1\n").unwrap();
+        plain_git(
+            &repo,
+            &["config", "include.path", included.to_str().unwrap()],
+        );
+        let before = head(&tree);
+        let snap = snapshot(&tree, &before).unwrap();
+        std::fs::write(tree.join("a.txt"), "changed\n").unwrap();
+        std::fs::remove_file(&included).unwrap();
+        mkfifo(&included);
+        let (t, s) = (tree.clone(), snap.clone());
+        let r = promptly("an included FIFO", move || {
+            let soon = std::time::Instant::now() + Duration::from_secs(1);
+            commit_tree(&t, &s, Some(&ident()), "m", u64::MAX, soon)
+        });
+        assert_eq!(r, Err(CommitError::TimedOut));
+        std::fs::remove_file(&included).unwrap();
+        std::fs::write(&included, "[x]\n\ty = 1\n").unwrap();
+        assert_eq!(head(&tree), before);
+        assert_eq!(check_before_add(&tree, &snap), Ok(()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tamper_checks_compare_only_the_repositorys_own_configuration() {
+        let all = b"system\0a.b\n1\0global\0include.path\n/home/x\0unknown\0c.d\n2\0\
+                    local\0x.y\nline\nline\0local\0flag\0worktree\0w.z\n\0\
+                    command\0core.fsmonitor\nfalse\0";
+        assert_eq!(
+            repository_config(all).unwrap(),
+            b"local\0x.y\nline\nline\0local\0flag\0worktree\0w.z\n\0"
+        );
+        assert_eq!(repository_config(b"").unwrap(), b"");
+        // Not the pairs that were asked for: git failing, not an answer.
+        for odd in [&b"local\0"[..], b"local\0x.y\n1", b"local\0x.y\n1\0local\0"] {
+            assert!(matches!(repository_config(odd), Err(GitError::Failed(_))));
+        }
+    }
+
+    #[test]
+    fn a_repository_whose_configuration_is_a_fifo_is_refused_before_git_runs() {
+        let (base, repo, tree) = repo_and_tree("config-fifo");
+        let bare = base.join("bare");
+        plain_git(
+            &base,
+            &["clone", "-q", "--bare", repo.to_str().unwrap(), "bare"],
+        );
+        let b = head(&tree);
+        for (dir, folder, file) in [
+            (&repo, repo.join(".git"), "config"),
+            // A linked worktree of it.
+            (&tree, repo.join(".git"), "config"),
+            (&bare, bare.clone(), "config"),
+            // What git also reads with `extensions.worktreeConfig`.
+            (&repo, repo.join(".git"), "config.worktree"),
+            (&tree, repo.join(".git/worktrees/tree"), "config.worktree"),
+            (&bare, bare.clone(), "config.worktree"),
+        ] {
+            let name = format!("{file} of {}", dir.display());
+            let config = std::fs::canonicalize(folder).unwrap().join(file);
+            assert!(config_files(dir).unwrap().contains(&config), "{name}");
+            let orig = std::fs::read(&config).ok();
+            let _ = std::fs::remove_file(&config);
+            mkfifo(&config);
+            let (d, h) = (dir.clone(), b.clone());
+            let (checked, filters) = promptly(&name, move || {
+                (check_config_files(&d), repository_filters(&d, &h))
+            });
+            for e in [checked.unwrap_err(), filters.unwrap_err()] {
+                assert!(
+                    e.starts_with(&format!("{} is a FIFO", config.display())),
+                    "{e}"
+                );
+            }
+            std::fs::remove_file(&config).unwrap();
+            if let Some(o) = orig {
+                std::fs::write(&config, o).unwrap();
+            }
+            assert_eq!(check_config_files(dir), Ok(()), "{name}");
+            assert!(repository_filters(dir, &b).is_ok(), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_configuration_check_passes_over_what_it_cannot_resolve() {
+        use std::os::unix::fs::symlink;
+        let config_path = |repo: &Path| config_files(repo).map(|[config, _]| config);
+        let (base, repo, _tree) = repo_and_tree("config-find");
+        let config = std::fs::canonicalize(repo.join(".git/config")).unwrap();
+        // The repository's git directory elsewhere, named by a relative path (as a submodule's
+        // is), and behind a link.
+        std::fs::rename(repo.join(".git"), base.join("gitdir")).unwrap();
+        std::fs::write(repo.join(".git"), "gitdir: ../gitdir\n").unwrap();
+        let moved = config
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+            .unwrap()
+            .join("gitdir/config");
+        assert_eq!(config_path(&repo), Some(moved.clone()));
+        assert!(git(&repo, &["rev-parse", "HEAD"]).is_ok());
+        std::fs::remove_file(repo.join(".git")).unwrap();
+        symlink(base.join("gitdir"), repo.join(".git")).unwrap();
+        assert_eq!(config_path(&repo), Some(moved));
+        // No repository at its top: a folder of the user's named `config` is nobody's
+        // configuration, and git looks further up.
+        let sub = repo.join("sub");
+        std::fs::create_dir_all(sub.join("config")).unwrap();
+        assert_eq!(config_path(&sub), None);
+        assert_eq!(check_config_files(&sub), Ok(()));
+        // A `.git` that leads nowhere, and one that would block.
+        for text in ["", "gitdir: ", "gitdir: ../nowhere\n", "elsewhere\n"] {
+            std::fs::write(sub.join(".git"), text).unwrap();
+            assert_eq!(config_path(&sub), None, "{text:?}");
+        }
+        std::fs::remove_file(sub.join(".git")).unwrap();
+        mkfifo(&sub.join(".git"));
+        let s = sub.clone();
+        assert_eq!(promptly("a FIFO .git", move || config_path(&s)), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn tamper_checks_accept_a_head_git_made_a_link() {
         let (base, repo, _tree) = repo_and_tree("tamper-head-link");
         plain_git(&repo, &["config", "core.preferSymlinkRefs", "true"]);
@@ -7187,11 +7679,10 @@ mod tests {
         );
         plain_git(tree, &["checkout", "-q", "--detach"]);
         assert_eq!(check_before_add(tree, &snap), Err(Tamper::Head));
-        // Detached when recorded: a value like any other.
-        let detached = snapshot(tree, &head(tree)).unwrap();
-        assert_eq!(check_before_add(tree, &detached), Ok(()));
+        // Detached when recorded: refused, since a later move to another commit would not show.
+        let e = snapshot(tree, &head(tree)).unwrap_err();
+        assert!(e.contains("the worktree has no branch"), "{e}");
         plain_git(tree, &["checkout", "-q", "agent/x"]);
-        assert_eq!(check_before_add(tree, &detached), Err(Tamper::Head));
         assert_eq!(check_before_add(tree, &snap), Ok(()));
         for n in ["one", "two"] {
             std::fs::write(tree.join("a.txt"), n).unwrap();
@@ -7207,8 +7698,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Checks nothing (and passes) when the installed git cannot make a reftable repository
+    /// (`git init --ref-format`, git 2.45 and later): Ubuntu 24.04's git 2.43 cannot, so this
+    /// may not run on CI. The reason is printed, which cargo shows only with `--nocapture`.
     #[test]
-    fn tamper_checks_see_a_switched_branch_in_a_reftable_repository() {
+    fn tamper_checks_see_a_switched_branch_in_a_reftable_repository_where_git_makes_one() {
         let base = std::env::temp_dir().join(format!("tamper-reftable-{}", random_hex(4).unwrap()));
         std::fs::create_dir_all(&base).unwrap();
         let supported = std::process::Command::new("git")
@@ -7239,12 +7733,22 @@ mod tests {
         for (t, word) in [
             (Tamper::GitFile, ".git file"),
             (Tamper::Config, "git configuration"),
+            (
+                Tamper::IncludedConfig,
+                "a file the git configuration includes",
+            ),
             (Tamper::Attributes, "info/attributes"),
             (Tamper::CommonDir, "commondir"),
             (Tamper::Head, "HEAD"),
         ] {
             assert!(t.text().contains(word), "{}", t.text());
+            // It goes to the board as a refusal, whose summary the server limits.
+            let n = format!("commit: {}", t.text()).chars().count();
+            assert!(n <= super::super::profile::MAX_SUMMARY, "{n}: {}", t.text());
         }
+        // The person may have caused this one, without knowing the file is read from there.
+        let t = Tamper::IncludedConfig.text();
+        assert!(t.contains("branch switch in the repository's own"), "{t}");
     }
 
     #[test]

@@ -255,6 +255,12 @@ Restart, self-stop and cleanup keys:
 | `tampered_keep_max` | `20` | most tampered worktrees kept for inspection; the oldest go first (0-1000) |
 | `tampered_keep_days` | `7` | a tampered worktree older than this is removed (1-365) |
 
+A worktree counts as tampered when something that steers git changed during the run: the
+runner then commits nothing and leaves a `DO-NOT-OPEN.txt` beside it. If the repository's git
+configuration includes a file of its own checkout (`include.path = ../.gitconfig`), editing
+that file or switching that checkout to a branch with another version of it during a run has
+the same effect.
+
 Each runner works in its own folder `r-<hash of server and account>` of `work_dir`. At start
 it hands back what the runner before it still held (`runner restarted`), then removes the
 worktrees of finished tasks (done, cancelled, discarded). A branch is deleted only when its
