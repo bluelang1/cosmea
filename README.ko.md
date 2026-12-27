@@ -248,6 +248,11 @@ FSL-1.1-ALv2에 따른 소스 공개(source-available)이며, `plugins/`와 `ski
 | `tampered_keep_max` | `20` | 조사용으로 보관하는 변조된(tampered) 워크트리 최대 수. 가장 오래된 것부터 지움(0-1000) |
 | `tampered_keep_days` | `7` | 이보다 오래된 변조 워크트리는 제거(1-365) |
 
+실행 중에 git의 동작을 좌우하는 것이 바뀌면 그 워크트리는 변조된 것으로 봅니다. 러너는 아무것도
+커밋하지 않고 그 옆에 `DO-NOT-OPEN.txt`를 남깁니다. 저장소의 git 설정이 자기 체크아웃 안의 파일을
+포함하는 경우(`include.path = ../.gitconfig`), 실행 중에 그 파일을 고치거나 그 체크아웃을 내용이
+다른 브랜치로 바꿔도 같은 결과가 됩니다.
+
 각 러너는 `work_dir` 안의 자기 폴더 `r-<hash of server and account>`에서 일합니다. 시작할 때 이전
 러너가 아직 맡고 있던 작업을 돌려주고(`runner restarted`), 끝난 작업(완료, 취소, 폐기)의 워크트리를
 제거합니다. 브랜치는 그 head가 다른 (`agent/…`가 아닌) 브랜치나 원격 추적 브랜치에 있을 때만

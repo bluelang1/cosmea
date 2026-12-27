@@ -29,7 +29,9 @@ commands, settings, the API and the database schema may change between versions.
   file. When the configuration file itself is one, its tasks are not claimed until it is fixed.
 - **Files the git configuration includes.** A change during a run in a file that the
   repository's git configuration pulls in (`include.path`, `includeIf`) is refused as
-  tampering, like a change in the configuration itself.
+  tampering, like a change in the configuration itself. An edit or a branch switch in your own
+  checkout that changes such a file has the same effect, and a configuration over 4 MiB with
+  its includes is not worked on.
 
 ## 0.1.3 - 2026-12-26
 
