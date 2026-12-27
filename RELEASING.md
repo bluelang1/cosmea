@@ -33,6 +33,8 @@ of the tag:
   underlined with `---`) may be joined wrongly. A paragraph indented by four spaces or more after
   a blank line keeps its line breaks. An entry with a ``` or `~~~` block that is not closed stops
   the workflow, and so does one with a version's heading (`## 0.Y.Z - `) inside such a block.
+  Indent the closing mark like the opening one: four spaces deeper, or left of the list item the
+  block is in, it closes nothing.
 - That change is merged on `main`, and the CI run of that commit on `main` is green. The workflow
   refuses a tag on a commit that is not on `main`.
 - Versions from 1.0.0 on need a workflow change first: the workflow refuses any tag that is not
@@ -100,7 +102,8 @@ job refuses on purpose; do not change that. Instead:
 1. Scans the whole history of the tagged commit for secrets (gitleaks).
 2. Checks that the tagged commit is on `main` (against a mistake only: the workflow that runs is
    the tagged commit's own copy, so a commit that changed it is not held by it), that the tag has
-   the form `v0.N.N`, that it is `v` plus the version in the files, that the client, the server and the manifests agree (`stamp-version.sh --check`), and that
+   the form `v0.N.N`, that it is `v` plus the version in the files, that the
+   client, the server and the manifests agree (`stamp-version.sh --check`), and that
    `CHANGELOG.md` has a dated entry for the version (`changelog-section.sh`). The same job reads
    the entry's `### Upgrading`, prints it, and hands it to the last job as an artifact
    (`release-notes-upgrading`): the last job may sign and write releases, so it checks out nothing

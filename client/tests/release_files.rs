@@ -340,6 +340,14 @@ const PUBLISH_COMMANDS: [&str; 26] = [
     "wc",
 ];
 
+/// The one `awk` program and the one `sed` script of the publish job. Both languages can start
+/// programs, so no other text is accepted.
+const PUBLISH_AWK: &str = "$2 == ref { print $1 }";
+const PUBLISH_SED: &str = r"s/^[0-9a-f]\{64\}  /f /";
+
+/// What stands in the `${…}` of the publish job. Others can run a command: `${a@P}`, `${a[…]}`.
+const PUBLISH_EXPANSIONS: [&str; 4] = ["TAG#v", "peeled:-$direct", "#files[@]", "files[@]"];
+
 /// The words of the shell that a command can follow. `for`, `case`, `function` and `time` are not
 /// here: the publish job has none, and the check then refuses them.
 const SHELL_KEYWORDS: [&str; 12] = [
@@ -510,8 +518,12 @@ echo "- Draft release $TAG created with ${#files[@]} files: review it and publis
         "version",
         r##"set -u
 git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-if ! git merge-base --is-ancestor "$GITHUB_SHA^{commit}" refs/remotes/origin/main; then
+if git merge-base --is-ancestor "$GITHUB_SHA^{commit}" refs/remotes/origin/main; then
+echo "the tag's commit $GITHUB_SHA is on main"
+elif [ "$?" -eq 1 ]; then
 echo "the tag's commit is not on main: '$GITHUB_REF_NAME' names $GITHUB_SHA" >&2; exit 1
+else
+echo "cannot tell whether the tag's commit is on main: git failed" >&2; exit 1
 fi
 if [[ ! "$GITHUB_REF_NAME" =~ ^v0\.[0-9]+\.[0-9]+$ ]]; then
 echo "'$GITHUB_REF_NAME' is not v0.N.N: from 1.0.0 on, look at --prerelease and the notes again" >&2; exit 1
@@ -1868,9 +1880,15 @@ fn release_uses(text: &str) -> Vec<String> {
 /// updates them.
 ///
 /// Every command starts a program or a builtin of `PUBLISH_COMMANDS`: so no path, no interpreter,
-/// no `.`, `source` or `eval`, and nothing that starts the program named after it. It stays a test
-/// of the text, with a small reading of the shell, no proof: what a listed program does with its
-/// arguments it knows only for `find`, `awk` and `sed`.
+/// no `.`, `source` or `eval`, and nothing that starts the program named after it. The listed
+/// ones that can start another by their arguments, their environment or a variable they fill are
+/// held to the few forms the job uses (`starts_another`), `${…}` to `PUBLISH_EXPANSIONS`.
+///
+/// It understands of the shell: words, the three plain ways to quote, `$(…)`, backticks,
+/// `<(…)`, redirections, the separators, `SHELL_KEYWORDS` and assignments before a command. What
+/// it knows to be more (`$'…'`, an open quote) it refuses. It does not follow what a variable
+/// holds, a file that is written and read later, or a program it does not name here (`diff`,
+/// `cp`, `grep`). So it is no proof: the real guard is the pin of every line, `RELEASE_SCRIPTS`.
 fn release_runs_no_repository_code(text: &str) -> Vec<String> {
     let named = [
         "scripts/",
@@ -1883,7 +1901,10 @@ fn release_runs_no_repository_code(text: &str) -> Vec<String> {
     for line in shell_lines(&job(text, "publish")) {
         let mut commands = Vec::new();
         let whole = read_commands(&mut line.chars().peekable(), None, &mut commands);
+        let expansion = |part: &str| part.split('}').next().unwrap_or_default().to_string();
+        let mut expansions = line.split("${").skip(1).map(expansion);
         if !whole
+            || expansions.any(|inside| !PUBLISH_EXPANSIONS.contains(&inside.as_str()))
             || named.iter().any(|word| line.contains(word))
             || commands.iter().any(|words| foreign(words))
         {
@@ -1898,36 +1919,69 @@ fn release_runs_no_repository_code(text: &str) -> Vec<String> {
 /// Whether a command, given as its words, starts something that `PUBLISH_COMMANDS` does not list,
 /// or makes a listed program start another one.
 fn foreign(words: &[String]) -> bool {
-    let mut words = words.iter().map(String::as_str).peekable();
-    while let Some(word) = words.peek() {
-        let assigned = word.split_once('=').map(|(name, _)| name);
-        let assigned = assigned.map(|name| name.strip_suffix('+').unwrap_or(name));
-        let plain = |name: &str| name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        match assigned {
-            // These choose what the name of a program means, or run a file before it.
-            Some("PATH" | "BASH_ENV" | "LD_PRELOAD") => return true,
-            Some(name) if plain(name) => {}
-            _ if SHELL_KEYWORDS.contains(word) => {}
-            _ => break,
-        }
-        words.next();
+    /// The name in `name=value` or `name+=value`.
+    fn assigned(word: &str) -> Option<&str> {
+        let (name, _) = word.split_once('=')?;
+        let name = name.strip_suffix('+').unwrap_or(name);
+        let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        (!name.is_empty() && name.chars().all(plain)).then_some(name)
     }
-    let Some(program) = words.next() else {
-        return false;
+    let words: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .skip_while(|word| SHELL_KEYWORDS.contains(word))
+        .collect();
+    let set = words.iter().take_while(|word| assigned(word).is_some());
+    let (set, command) = words.split_at(set.count());
+    let Some((program, arguments)) = command.split_first() else {
+        // The script's own variables have small letters. The others (`PATH`, `BASH_ENV`, `IFS`,
+        // `GIT_…`) say what a name means, or what a program starts.
+        let own = |name: &str| !name.contains(|c: char| c.is_ascii_uppercase());
+        return !set.iter().filter_map(|word| assigned(word)).all(own);
     };
-    !PUBLISH_COMMANDS.contains(&program)
-        || words.any(|word| match program {
-            "find" => word.starts_with("-exec") || word.starts_with("-ok"),
-            // `-f` takes the program from a file; `-v` only sets a variable.
-            "awk" | "sed" => (word.starts_with('-') && word != "-v") || word.contains("system("),
-            _ => false,
-        })
+    set.iter().any(|word| *word != "LC_ALL=C")
+        || !PUBLISH_COMMANDS.contains(program)
+        || starts_another(program, arguments)
+}
+
+/// Whether a program of `PUBLISH_COMMANDS` is used in another way than the publish job does,
+/// where another way could start a program: an option, a script or a remote of its own, a
+/// variable like `PATH` filled, or text read as arithmetic, which can hold a `$(…)`.
+fn starts_another(program: &str, arguments: &[&str]) -> bool {
+    let any = |bad: &dyn Fn(&str) -> bool| arguments.iter().any(|word| bad(word));
+    let allowed = match program {
+        "awk" => matches!(arguments, ["-v", set, script]
+            if set.starts_with("ref=") && *script == PUBLISH_AWK),
+        "sed" => arguments.first() == Some(&PUBLISH_SED) && !any(&|word| word.starts_with('-')),
+        "git" => {
+            matches!(arguments, ["ls-remote", "$GITHUB_SERVER_URL/$GH_REPO", refs @ ..]
+                if refs.iter().all(|word| word.starts_with("refs/")))
+        }
+        "gh" => arguments.first() == Some(&"release"),
+        "sort" => arguments.is_empty(),
+        "mapfile" => arguments == ["-t", "files"],
+        "read" => arguments == ["-r", "sum", "name"],
+        // `-v` fills a variable. After `--`, or a first word that is no option, there is none.
+        "printf" => {
+            matches!(arguments, [first, ..] if *first == "--" || !first.starts_with(['-', '$']))
+        }
+        "find" => !any(&|word| word.starts_with("-exec") || word.starts_with("-ok")),
+        // `-v` reads the index of an array as arithmetic, and `[[` both sides of `-eq` too.
+        "[" | "[[" | "test" => !any(&|word| {
+            word == "-v"
+                || word.contains("$(")
+                || word.contains('`')
+                || (program == "[[" && ["-eq", "-ne", "-lt", "-le", "-gt", "-ge"].contains(&word))
+        }),
+        _ => true,
+    };
+    !allowed
 }
 
 /// Reads shell text up to `end` (or its own end) and adds every simple command in it to `found`,
 /// those inside `$(…)`, `` `…` ``, `<(…)` and `"…"` included. A command is its words without the
-/// quotes, redirections left out. False when a quote or a bracket stays open: that is then not a
-/// line this test reads.
+/// quotes, redirections left out. False when a quote or a bracket stays open, or at a `$'…'` or
+/// `$"…"`: that is then not a line this test reads.
 fn read_commands(
     rest: &mut Peekable<Chars>,
     end: Option<char>,
@@ -1951,6 +2005,10 @@ fn read_commands(
         };
         if !quoted && Some(c) == end {
             break true;
+        }
+        // `$'…'` has escapes, `\'` among them, and `$"…"` is translated: neither is read here.
+        if c == '$' && !quoted && matches!(rest.peek(), Some('\'' | '"')) {
+            break false;
         }
         let inner = match c {
             '`' => Some('`'),
@@ -3459,19 +3517,26 @@ fn the_checkers_bite_on_the_release() {
             ),
             (
                 release_scripts,
-                "          if ! git merge-base --is-ancestor \"$GITHUB_SHA^{commit}\" refs/remotes/origin/main; then\n",
-                "          if false; then\n",
+                "          if git merge-base --is-ancestor \"$GITHUB_SHA^{commit}\" refs/remotes/origin/main; then\n",
+                "          if true; then\n",
             ),
             (
                 release_scripts,
                 "--is-ancestor \"$GITHUB_SHA^{commit}\" refs/remotes/origin/main",
                 "--is-ancestor refs/remotes/origin/main \"$GITHUB_SHA^{commit}\"",
             ),
-            (release_scripts, "if ! git merge-base", "if git merge-base"),
+            (release_scripts, "if git merge-base", "if ! git merge-base"),
             (
                 release_scripts,
                 "names $GITHUB_SHA\" >&2; exit 1\n",
                 "names $GITHUB_SHA\" >&2\n",
+            ),
+            // Git that failed gave no answer: neither a yes nor a no.
+            (release_scripts, "elif [ \"$?\" -eq 1 ]", "elif [ \"$?\" -ge 1 ]"),
+            (
+                release_scripts,
+                "commit is on main: git failed\" >&2; exit 1\n",
+                "commit is on main: git failed\" >&2\n",
             ),
             // Before a script of that commit runs.
             (
@@ -3608,6 +3673,55 @@ fn the_check_of_the_publish_commands_bites() {
         "find . -exec ../x ';'",
         "find . -execdir ../x ';'",
         "find . -ok ../x ';'",
+        // A listed program that starts another one by its arguments or its environment.
+        "awk 'BEGIN { print \"a\" | \"../x\" }'",
+        "awk 'BEGIN { \"../x\" | getline }'",
+        "awk -v ref=a 'BEGIN { \"../x\" | getline }'",
+        "awk -v ref=a -f ../x",
+        "sed '1e ../x'",
+        "sed 's/a/b/e'",
+        "sed 's/a/b/' -f x",
+        "git -c alias.y='!../x' y",
+        "git --exec-path=../x ls-remote y",
+        "git ls-remote --upload-pack=../x \"$GITHUB_SERVER_URL/$GH_REPO\"",
+        "git ls-remote ../x",
+        "git ls-remote ext::../x",
+        "git diff",
+        "GIT_EXTERNAL_DIFF=../x git diff",
+        "GIT_SSH_COMMAND=../x git ls-remote \"$GITHUB_SERVER_URL/$GH_REPO\"",
+        "GIT_SSH_COMMAND=../x",
+        "A=1 cat y",
+        "LC_ALL=C A=1 sort",
+        "gh alias set y '!../x'",
+        "gh y",
+        "sort --compress-program=../x",
+        "sort --compress-program ../x",
+        "mapfile -C ../x",
+        "mapfile -t -C ../x -c 1 files",
+        "mapfile -t PATH < f",
+        "read -r PATH < f",
+        "read -r BASH_ENV < f",
+        "read -r sum IFS < f",
+        "printf -v PATH x",
+        "printf -vPATH x",
+        "ENV=x",
+        "IFS=x",
+        // Text that the shell reads as arithmetic, and in it as a command.
+        "[[ 'a[$(../x)]' -eq 0 ]]",
+        "[[ 0 -lt 'a[`../x`]' ]]",
+        "[[ $y -eq 0 ]]",
+        "[ -v 'a[$(../x)]' ]",
+        "test -v \"$y\"",
+        "echo $(('a[$(../x)]'))",
+        "echo \"${a['$(../x)']}\"",
+        "echo \"${a:'b[$(../x)]'}\"",
+        "echo \"${a@P}\"",
+        // Quotes with escapes: the shell ends them elsewhere than a plain quote.
+        "echo $'\\'' ; ../x # '",
+        "cat ../x; echo $'\\'' ; bash ../x # '",
+        "echo $'a'",
+        "echo $\"a\"",
+        "echo \"$(echo $'\\'' ; ../x # ')\"",
         // Not to be read here: a name the shell makes up, another PATH, an open quote.
         "$x",
         "\"$x\" y",
@@ -3638,11 +3752,13 @@ fn the_check_of_the_publish_commands_bites() {
         "echo '; ../x' \"| ../x (../x) & bash x\" \\; ../x",
         "echo a # ; ../x",
         "echo '`../x`' '$(../x)'",
-        "A=../x cat y",
+        "LC_ALL=C cat ../x",
         "a=../x",
         "if grep -q sh ../x; then cat bash; fi",
         "echo \"$(cat ../x | grep y)\" ../x",
-        "sed 's/a/b/' ../x",
+        "echo \"a$\" 'b$' $ \"$\"",
+        "[[ ! \"$TAG\" =~ ^v0 ]]",
+        "printf -- '-v %s' ../x",
     ]
     .into_iter()
     .filter(|command| refused(command))

@@ -7,8 +7,9 @@
 # page stays private until the owner publishes it by hand. The rest of the run is public, as the
 # repository is: anyone can read its logs, which print every SHA-256 and the release notes, and
 # any signed-in GitHub user can download its artifacts, every built file and the Upgrading text
-# of the notes, until they expire (14 days). The signed build provenance of the last job is public as soon as it is made, draft
-# or not. Nothing here publishes a release, no image is pushed anywhere. See RELEASING.md.
+# of the notes, until they expire (14 days). The signed build provenance of the last job is
+# public as soon as it is made, draft or not. Nothing here publishes a release, no image is
+# pushed anywhere. See RELEASING.md.
 #
 # client/tests/release_files.rs reads this file and fails when anything not listed there appears.
 name: Release
@@ -62,8 +63,13 @@ jobs:
         run: |
           set -u
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          if ! git merge-base --is-ancestor "$GITHUB_SHA^{commit}" refs/remotes/origin/main; then
+          # Git says no with 1; any other code is a failure of its own.
+          if git merge-base --is-ancestor "$GITHUB_SHA^{commit}" refs/remotes/origin/main; then
+            echo "the tag's commit $GITHUB_SHA is on main"
+          elif [ "$?" -eq 1 ]; then
             echo "the tag's commit is not on main: '$GITHUB_REF_NAME' names $GITHUB_SHA" >&2; exit 1
+          else
+            echo "cannot tell whether the tag's commit is on main: git failed" >&2; exit 1
           fi
       - name: Compare the tag with the version
         run: |

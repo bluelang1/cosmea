@@ -2781,6 +2781,35 @@ A first line.
                 "- One.\n- ```sh\n  one\n  two\n  ```\n- 1. ~~~\n     one\n     two\n     ~~~\n",
                 "- One.\n- ```sh\n  one\n  two\n  ```\n- 1. ~~~\n     one\n     two\n     ~~~\n",
             ),
+            // A `#` without a space after it is no heading.
+            (
+                "- Fixed in\n  #123 and\n  elsewhere.\n",
+                "- Fixed in #123 and elsewhere.\n",
+            ),
+            ("- One\n  ##\n  two\n", "- One\n  ##\n  two\n"),
+            // Within a paragraph only the number 1 starts a list.
+            (
+                "- Since\n  2026. Then\n  2027) more,\n  too.\n",
+                "- Since 2026. Then 2027) more, too.\n",
+            ),
+            (
+                "- One\n  1. first\n  2. second,\n     wrapped\n  3) third\n",
+                "- One\n  1. first\n  2. second, wrapped\n  3) third\n",
+            ),
+            (
+                "- One\n\n  7. seventh,\n     wrapped\n  8. eighth\n",
+                "- One\n\n  7. seventh, wrapped\n  8. eighth\n",
+            ),
+            // The mark that closes a block may be up to three spaces deeper than its item's text.
+            (
+                "- One\n  ```\n  two\n     ```\n  three\n  four\n",
+                "- One\n  ```\n  two\n     ```\n  three four\n",
+            ),
+            // Marks in an indented code block, and four spaces deep in a paragraph, start none.
+            (
+                "Run:\n\n    ```\n    one\n\nThen\n",
+                "Run:\n\n    ```\n    one\n\nThen\n",
+            ),
             // Code within a line starts no block.
             (
                 "- One\n  ```two``` is\n  code.\n",
@@ -2844,6 +2873,14 @@ A first line.
             "### Upgrading\n\n````\none\n```\n",
             "### Upgrading\n\n- One:\n  ```sh\n  one\n",
             "### Upgrading\n\n- ```sh\n  one\n",
+            // A mark four spaces deep is code, not the end of the block.
+            "### Upgrading\n\n```\none\n    ```\nstill code\n",
+            "### Upgrading\n\n~~~\none\n\t~~~\nstill code\n",
+            "### Upgrading\n\n- One:\n  ```\n  one\n      ```\n  still code\n",
+            // The item ends at a line that is not indented, and its block with it: the last mark
+            // then opens another one.
+            "### Upgrading\n\n- One:\n  ```\n  one\n```\n",
+            "### Upgrading\n\n- One:\n  ```\n  one\ntwo\n  ```\n",
             // In another subsection: the entry is as broken on its own page.
             "### Upgrading\n\n- One.\n\n### Added\n\n```\none\n",
         ] {
