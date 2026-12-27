@@ -1131,6 +1131,67 @@ async fn a_work_directory_others_can_use_releases_without_sending_its_path() {
     assert!(log.contains("can be used by other users"), "{log}");
 }
 
+/// A repository in which `file` of the git folder is a FIFO: its task is not claimed, no worker
+/// starts, and the log names the file, all within 30 s (a git call would wait for 600).
+async fn assert_fifo_not_claimed(prepare: fn(&Path, &Path), file: &str) {
+    let Some(url) = pg_url() else { return };
+    let fake = Fake::new(Script::Hang);
+    let run = start_with(
+        &url,
+        Arc::new(fake.clone()),
+        Opts {
+            prepare: Some(prepare),
+            ..Opts::default()
+        },
+    )
+    .await;
+    let seq = run.add_task("One", "x").await;
+    let path = std::fs::canonicalize(run.repo.join(".git"))
+        .unwrap()
+        .join(file);
+    let line = format!("{TEAM}#{seq} not started: {} is a FIFO", path.display());
+    tokio::time::timeout(Duration::from_secs(30), run.wait_log(&line))
+        .await
+        .unwrap_or_else(|_| panic!("not within 30 s: {line}\n{}", run.log.text()));
+    assert_eq!(run.task(seq).await["task"]["state"], "open");
+    assert!(run.attempts(seq).await["attempts"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(fake.seen().is_empty());
+    let log = run.stop().await;
+    assert!(!log.contains(&format!("claimed {TEAM}#{seq}")), "{log}");
+}
+
+fn mkfifo(p: &Path) {
+    let st = std::process::Command::new("mkfifo").arg(p).status();
+    assert!(st.unwrap().success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_repository_whose_configuration_is_a_fifo_is_not_claimed() {
+    assert_fifo_not_claimed(
+        |repo, _| {
+            std::fs::remove_file(repo.join(".git/config")).unwrap();
+            mkfifo(&repo.join(".git/config"));
+        },
+        "config",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_repository_whose_worktree_configuration_is_a_fifo_is_not_claimed() {
+    assert_fifo_not_claimed(
+        |repo, _| {
+            git(repo, &["config", "extensions.worktreeConfig", "true"]);
+            mkfifo(&repo.join(".git/config.worktree"));
+        },
+        "config.worktree",
+    )
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_branch_named_agent_blocks_the_repository_once_without_claiming() {
     let Some(url) = pg_url() else { return };
