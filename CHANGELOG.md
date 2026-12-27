@@ -6,6 +6,23 @@ commands, settings, the API and the database schema may change between versions.
 
 ## Unreleased
 
+## 0.1.4 - 2026-12-27
+
+### Upgrading
+
+- **Client only.** The changes are in the runner (`cosmea`) and in the release workflow. The
+  server and the database schema (v26) are as in 0.1.3: no migration.
+- **Runner: repositories it now refuses.** A repository whose git `config`, `config.worktree`
+  or `info/attributes` is a FIFO, a broken link or unreadable is not worked on, and a worktree
+  with no branch is refused. The runner's log names the file; the task stays open and is tried
+  again later.
+- **Runner: included git configuration.** If a repository's git configuration includes a file
+  of your own checkout (`include.path = ../.gitconfig`), do not edit that file or switch that
+  checkout to a branch with another version of it while a task runs there: the result is
+  refused as tampered, and nothing is committed.
+- **gitleaks.** The runner starts gitleaks with `--exit-code 7`; this was run with gitleaks
+  8.30.1.
+
 ### Changed
 
 - **Skill.** The lead skill says that when a task names another lead as its decider, only that
