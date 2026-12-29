@@ -630,6 +630,9 @@ pub struct Runner {
     /// Runs parked on a question, woken by its `question.*` change rows.
     #[cfg(unix)]
     wakes: answers::Wakes,
+    /// The `Read first` refusals already noted on the tasks' threads.
+    #[cfg(unix)]
+    read_first_notes: job::ReadFirstNotes,
     /// When a failed pending read is tried again.
     retry_at: tokio::time::Instant,
     /// Workers (off unless [`Runner::enable_work`] was called).
@@ -806,6 +809,8 @@ impl Runner {
             pending: Pending::default(),
             #[cfg(unix)]
             wakes: answers::Wakes::default(),
+            #[cfg(unix)]
+            read_first_notes: Default::default(),
             retry_at: tokio::time::Instant::now(),
             #[cfg(unix)]
             work: None,
@@ -972,6 +977,7 @@ impl Runner {
                     claimed: Default::default(),
                     owner: owner.clone(),
                     wakes: self.wakes.clone(),
+                    read_first_notes: self.read_first_notes.clone(),
                 };
                 let (stop_tx, stop_rx) = watch::channel(false);
                 let done = self.done_tx.clone();
