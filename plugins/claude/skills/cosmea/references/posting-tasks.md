@@ -9,7 +9,7 @@ and could tell when it is finished.
 1. **Objective.** What should be true at the end, and why it matters. The reason helps the worker choose well when something unexpected turns up.
 2. **Expected output.** What the result must contain, in what form, and how you will judge it.
 3. **Limits.** What to leave alone, and what is outside this task.
-4. **Starting points.** Files, earlier tasks or decisions worth reading first.
+4. **Starting points.** Files, earlier tasks or decisions worth reading first. For a long document, see "Passing a long document".
 
 One task is one deliverable. If the expected output needs "and also", post two tasks and use
 `after` when the second needs the first.
@@ -27,6 +27,29 @@ Never put a secret, password, token, key or credential in a title, body or label
   "body": "Objective: learn why the nightly report finished after 07:00 on three days last week, so that we can choose a fix.\n\nExpected output: the cause of each late day with the evidence for it, and up to two possible fixes with their cost. Say clearly what you could not confirm.\n\nLimits: read only. Do not change the report job or its schedule."
 }
 ```
+
+## Passing a long document
+
+A body holds 8,000 characters. When the worker needs more (an analysis, a design, the state of
+earlier work), put it in a file of the task's repository instead of cutting it down.
+
+1. Write the file in the repository, for example `docs/handover/<topic>.md`. No secrets in it.
+2. Commit it where the task starts: for `local`, in the checkout the runner lists (the task
+   starts from its HEAD); for `git`, pushed to the task's `baseRef`; for `bundle`, in the commit
+   that is uploaded. Check with `git cat-file -e <ref>:<path>`.
+3. Put one line in the body, at the start of a line: `Read first: docs/handover/<topic>.md`.
+   One file only; link further files from it. The path is relative, ASCII letters, digits,
+   `.`, underscore, `-` and `/`. The file may be 1 MiB at most.
+4. Keep the objective and the expected output in the body. The file adds detail; it does not
+   replace them.
+
+The runner checks the file before a worker starts. When it is missing, no worker starts and a
+note on the task says why; commit the file or edit the task, and the runner tries again. A task
+with `workspace` `none` has no repository, so it cannot use this line. Runners older than
+0.1.5 do not check: their workers see the line as plain text.
+
+For a long result, ask for it in "Expected output": a file on the worker's branch, and its
+path in the submit summary.
 
 ## Fields of `task_add`
 

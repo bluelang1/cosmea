@@ -6,6 +6,18 @@ commands, settings, the API and the database schema may change between versions.
 
 ## Unreleased
 
+### Added
+
+- **Read first.** Runner: a task body line "Read first: <path>" names a file of the task's
+  repository; the runner checks it is in the start commit (a regular file of at most 1 MiB)
+  before a worker starts, tells the worker to read it first, and releases the task with a note
+  when it is not there.
+
+### Changed
+
+- **Skill.** Lead skill: how to pass a long document with a `Read first` line, and how to ask for
+  a long result as a file.
+
 ## 0.1.4 - 2026-12-27
 
 ### Upgrading
