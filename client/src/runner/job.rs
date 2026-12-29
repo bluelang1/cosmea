@@ -299,6 +299,9 @@ enum ReadFirstRefusal {
     /// A `none` task.
     NoRepository,
     Missing,
+    /// Missing, and the start commit is an earlier attempt's checkpoint: committing the file
+    /// to the base would not help.
+    MissingInCheckpoint,
     NotAFile,
     TooLarge,
 }
@@ -315,6 +318,7 @@ impl ReadFirstRefusal {
             ReadFirstRefusal::Path => "The path on the task's \"Read first\" line is not accepted: use a relative path of ASCII letters, digits, \".\", \"_\", \"-\" and \"/\", without \"..\" and outside \".git\".".into(),
             ReadFirstRefusal::NoRepository => "The task has a \"Read first\" line but no repository (workspace none): remove the line or give the task a repository.".into(),
             ReadFirstRefusal::Missing => format!("The file on the task's \"Read first\" line is not in the commit this task starts from ({c}): commit it there (and push it for a git task), or edit the task."),
+            ReadFirstRefusal::MissingInCheckpoint => format!("This task continues from an earlier attempt's checkpoint ({c}), which does not have the file on its \"Read first\" line; a push to the base does not add it. Remove the line, or post a new task."),
             ReadFirstRefusal::NotAFile => format!("The path on the task's \"Read first\" line is not a regular file in the commit this task starts from ({c})."),
             ReadFirstRefusal::TooLarge => format!("The file on the task's \"Read first\" line is larger than 1 MiB in the commit this task starts from ({c})."),
         }
@@ -360,24 +364,78 @@ async fn check_read_first(
     .map_err(|_| "the \"Read first\" check did not finish".to_string())?
 }
 
-/// [`check_read_first`] as a step of the preparation; without a path nothing runs.
-async fn read_first_ready(
-    repo: PathBuf,
-    commit: &str,
-    path: Option<&str>,
-    isolated: bool,
-) -> Result<(), Stop> {
-    let Some(path) = path else {
-        return Ok(());
-    };
-    check_read_first(repo, commit.to_string(), path.to_string(), isolated)
-        .await
-        .map_err(rel(Reason::WorkspaceNotPrepared))?
-        .map_err(|r| Stop::ReadFirst(r, commit.to_string(), Some(path.to_string())))
+/// The body's `Read first` line, if it has one.
+struct ReadFirst {
+    path: Option<String>,
+    /// [`RefusedAt::body`].
+    body: u64,
 }
 
-/// A refused `Read first` line and the start commit it was refused at.
-type RefusedAt = (ReadFirstRefusal, String);
+impl ReadFirst {
+    /// Err for a line that no commit can satisfy (`none`: the task has no repository).
+    fn of(body: &str, none: bool) -> Result<ReadFirst, Stop> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        body.hash(&mut h);
+        let mut line = ReadFirst {
+            path: None,
+            body: h.finish(),
+        };
+        match brief::read_first(body) {
+            Ok(p) => line.path = p,
+            Err(brief::ReadFirstError::Many) => {
+                return Err(line.refused(ReadFirstRefusal::Many, ""))
+            }
+            Err(brief::ReadFirstError::Path) => {
+                return Err(line.refused(ReadFirstRefusal::Path, ""))
+            }
+        }
+        if none && line.path.is_some() {
+            return Err(line.refused(ReadFirstRefusal::NoRepository, ""));
+        }
+        Ok(line)
+    }
+
+    fn refused(&self, why: ReadFirstRefusal, commit: &str) -> Stop {
+        let at = RefusedAt {
+            why,
+            commit: commit.to_string(),
+            body: self.body,
+        };
+        Stop::ReadFirst(at, self.path.clone())
+    }
+
+    /// [`check_read_first`] as a step of the preparation; without a path nothing runs.
+    /// `checkpoint`: `commit` is an earlier attempt's checkpoint.
+    async fn ready(
+        &self,
+        repo: PathBuf,
+        commit: &str,
+        isolated: bool,
+        checkpoint: bool,
+    ) -> Result<(), Stop> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        check_read_first(repo, commit.to_string(), path.clone(), isolated)
+            .await
+            .map_err(rel(Reason::WorkspaceNotPrepared))?
+            .map_err(|why| match why {
+                ReadFirstRefusal::Missing if checkpoint => ReadFirstRefusal::MissingInCheckpoint,
+                w => w,
+            })
+            .map_err(|why| self.refused(why, commit))
+    }
+}
+
+/// A refused `Read first` line: the start commit it was refused at (empty when none was
+/// looked at) and a hash of the raw body, so that an edited body's refusal is a new one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RefusedAt {
+    why: ReadFirstRefusal,
+    commit: String,
+    body: u64,
+}
 
 /// The last `Read first` refusal posted on each task's thread by this runner process: the
 /// same one again (the task is tried every `retry_after`) posts no second note.
@@ -440,10 +498,10 @@ enum Stop {
     /// Also one more sentence on the release note, made by the runner from its own numbers
     /// (never agent text or a path).
     Noted(Reason, String, String),
-    /// The body's `Read first` line is refused, with the start commit (empty when none was
-    /// looked at) and the file, for the local log. Released as a [`Stop::Noted`] of
-    /// [`Reason::WorkspaceNotPrepared`] whose note is posted once ([`NoteOnce`]).
-    ReadFirst(ReadFirstRefusal, String, Option<String>),
+    /// The body's `Read first` line is refused, with the file for the local log. Released as a
+    /// [`Stop::Noted`] of [`Reason::WorkspaceNotPrepared`] whose note is posted once
+    /// ([`NoteOnce`]).
+    ReadFirst(RefusedAt, Option<String>),
     LeaseLost,
     /// No confirmed tick for `self_stop`: nothing more is written.
     SelfStopped,
@@ -1953,6 +2011,31 @@ fn remove_scratch_when_idle(
     });
 }
 
+/// Remove the task folder `dir` of a released run that made no worktree in it: the cleanup of a
+/// finished task ([`super::local::clean_final`]), which also drops the ref the task's base was
+/// fetched into. A folder with a worktree is left alone.
+async fn remove_unused_place(ctx: &JobCtx, c: &Claimed, dir: &Path, repo: &Path) {
+    let (work, owner) = (ctx.setup.work_dir.clone(), ctx.owner.clone());
+    let (dir, repos) = (dir.to_path_buf(), vec![repo.to_path_buf()]);
+    let r = tokio::task::spawn_blocking(move || {
+        let ours = super::local::task_dirs(&work, &owner)
+            .into_iter()
+            .find(|d| d.path == dir && !d.has_tree);
+        match ours {
+            Some(d) => super::local::clean_final(&work, &d, &repos).map(|_| ()),
+            None => Ok(()),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| Err("the removal did not finish".into()));
+    if let Err(e) = r {
+        ctx.log.warn(format!(
+            "{}#{}: its empty directory was not removed: {e}",
+            c.team, c.seq
+        ));
+    }
+}
+
 /// How long [`remove_scratch_when_idle`] waits for a step of a check request:
 /// the longest one's own time limit and 5 s. The commit step and the scan end by
 /// `commit_timeout`; the undo (`reset --soft`, one git call) and the pack
@@ -2297,14 +2380,14 @@ async fn run_inner(
     let mut refused: Option<RefusedAt> = None;
     let res = match res {
         Err(Stop::NoChanges(d)) => Err(Stop::Release(Reason::SubmitRefused, d)),
-        Err(Stop::ReadFirst(r, commit, path)) => {
-            let note = r.note(&commit);
+        Err(Stop::ReadFirst(at, path)) => {
+            let note = at.why.note(&at.commit);
             // The path stays in the local log.
             let detail = match path {
                 Some(p) => format!("{note} File: {p}"),
                 None => note.clone(),
             };
-            refused = Some((r, commit));
+            refused = Some(at);
             Err(Stop::Noted(Reason::WorkspaceNotPrepared, detail, note))
         }
         r => r,
@@ -2412,6 +2495,9 @@ async fn run_inner(
                 place.dir.clone(),
                 format!("{}#{}", c.team, c.seq),
             );
+        } else if refused.is_some() && out == Outcome::Released(Reason::WorkspaceNotPrepared) {
+            // Refused before a worktree was made; each try would leave another folder.
+            remove_unused_place(ctx, &c, &place.dir, &repo).await;
         }
     }
     if out == Outcome::LeaseLost {
@@ -2775,15 +2861,7 @@ async fn work(
 
     // The file the body asks the worker to read first (looked up once the start commit is
     // known). A line that no commit can satisfy ends the run here.
-    let read_first = match brief::read_first(&body) {
-        Ok(Some(p)) if take.workspace == Workspace::None => {
-            Err((ReadFirstRefusal::NoRepository, Some(p)))
-        }
-        Ok(p) => Ok(p),
-        Err(brief::ReadFirstError::Many) => Err((ReadFirstRefusal::Many, None)),
-        Err(brief::ReadFirstError::Path) => Err((ReadFirstRefusal::Path, None)),
-    }
-    .map_err(|(r, p)| Stop::ReadFirst(r, String::new(), p))?;
+    let read_first = ReadFirst::of(&body, take.workspace == Workspace::None)?;
 
     // The worktree (a `none` task gets an empty private directory instead).
     let prep = rel(Reason::WorkspaceNotPrepared);
@@ -2801,7 +2879,9 @@ async fn work(
         (String::new(), None)
     } else if bundle {
         let (b, s) = prepare_bundle(ctx, c, &dir, &tree, &branch).await?;
-        read_first_ready(dir.join(BUNDLE_REPO), &b, read_first.as_deref(), true).await?;
+        read_first
+            .ready(dir.join(BUNDLE_REPO), &b, true, false)
+            .await?;
         cps.start = Some(b.clone());
         (b, Some(s))
     } else {
@@ -2899,7 +2979,9 @@ async fn work(
         }
         // Before the worktree is made: a refused task is tried again and again, and an open
         // task's worktrees and branches are not cleaned up.
-        read_first_ready(take.path.clone(), &base, read_first.as_deref(), false).await?;
+        read_first
+            .ready(take.path.clone(), &base, false, continued.is_some())
+            .await?;
         let mut add: Vec<String> = Vec::new();
         if take.remote.is_some() {
             // No line-end conversion from this computer's configuration (only
@@ -3223,7 +3305,7 @@ async fn work(
         brief::brief(&c.team, c.seq, &branch, &title, &body, &tag, summary.shell)
     };
     // Checked to be in the start commit (never set for a `none` task).
-    if let Some(p) = &read_first {
+    if let Some(p) = &read_first.path {
         first.push_str(&brief::read_first_note(p));
     }
     // Another account's task is marked as such.
@@ -6596,12 +6678,16 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         git(&d, &["init", "-q"]).unwrap();
         let commit = "1".repeat(40);
-        let r = read_first_ready(d.clone(), &commit, Some("a.md"), false).await;
+        let line = |body: &str| ReadFirst::of(body, false).unwrap_or_else(|_| panic!("{body}"));
+        let r = line("Read first: a.md")
+            .ready(d.clone(), &commit, false, false)
+            .await;
         assert!(matches!(
             r,
             Err(Stop::Release(Reason::WorkspaceNotPrepared, _))
         ));
-        assert!(read_first_ready(d.clone(), &commit, None, false)
+        assert!(line("x")
+            .ready(d.clone(), &commit, false, false)
             .await
             .is_ok());
         std::fs::remove_dir_all(&d).unwrap();
@@ -6612,8 +6698,17 @@ mod tests {
     fn read_first_notes_keep_the_last_refusal_of_a_bounded_number_of_tasks() {
         let n = ReadFirstNotes::default();
         let t = |i: i64| ("core".to_string(), i);
-        let at = |r, c: &str| (r, c.to_string());
+        let at = |why, c: &str| RefusedAt {
+            why,
+            commit: c.to_string(),
+            body: 7,
+        };
         n.add(t(1), at(ReadFirstRefusal::Missing, "a"));
+        let edited = RefusedAt {
+            body: 8,
+            ..at(ReadFirstRefusal::Missing, "a")
+        };
+        assert!(!n.has(&t(1), &edited));
         assert!(n.has(&t(1), &at(ReadFirstRefusal::Missing, "a")));
         assert!(!n.has(&t(1), &at(ReadFirstRefusal::Missing, "b")));
         assert!(!n.has(&t(1), &at(ReadFirstRefusal::TooLarge, "a")));
@@ -6634,6 +6729,7 @@ mod tests {
             ReadFirstRefusal::Path,
             ReadFirstRefusal::NoRepository,
             ReadFirstRefusal::Missing,
+            ReadFirstRefusal::MissingInCheckpoint,
             ReadFirstRefusal::NotAFile,
             ReadFirstRefusal::TooLarge,
         ] {

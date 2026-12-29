@@ -4055,7 +4055,7 @@ fn assert_read_first(fake: &Fake, i: usize, path: Option<&str>) {
         .unwrap();
     match path {
         Some(p) => assert!(
-            after.contains(&format!("read the file {p} in this worktree")),
+            after.contains(&format!("read the file `{p}` in this worktree")),
             "{first}"
         ),
         None => assert!(
@@ -4154,12 +4154,22 @@ async fn a_read_first_file_in_the_start_commit_is_named_to_the_worker() {
     assert!(first.contains("\nRead first: docs/h.md\n"), "{first}");
     assert!(!first.contains("the long story"), "{first}");
     assert_eq!(run.attempts(seq).await["attempts"][0]["n"], 1);
+    // An executable file is a regular file too.
+    std::fs::write(run.repo.join("run.sh"), "echo\n").unwrap();
+    git(&run.repo, &["add", "run.sh"]);
+    git(&run.repo, &["update-index", "--chmod=+x", "run.sh"]);
+    git(&run.repo, &["commit", "-q", "-m", "executable"]);
+    assert!(git(&run.repo, &["ls-tree", "HEAD", "run.sh"]).starts_with("100755 "));
+    let seq = run.add_task("Executable", "Read first: run.sh").await;
+    run.wait_state(seq, "review").await;
+    assert_read_first(&fake, 1, Some("run.sh"));
     run.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_task_without_a_read_first_line_gets_no_note() {
     let Some(url) = pg_url() else { return };
+    spy_args_on();
     let fake = writing_fake("X.md");
     let run = start(&url, &fake).await;
     // Not at the start of its line: plain text, so nothing is looked up either.
@@ -4168,6 +4178,19 @@ async fn a_task_without_a_read_first_line_gets_no_note() {
         .await;
     run.wait_state(seq, "review").await;
     assert_read_first(&fake, 0, None);
+    // The check's git calls in this test's checkout.
+    let at = run.repo.display().to_string();
+    let checks = || {
+        let spy = cosmea::runner::job::GIT_SPY_ARGS.lock().unwrap();
+        spy.iter()
+            .flatten()
+            .filter(|(a, _)| a.contains(&at) && a.iter().any(|x| x == "--full-tree"))
+            .count()
+    };
+    assert_eq!(checks(), 0);
+    let seq = run.add_task("Named", "Read first: README.md").await;
+    run.wait_state(seq, "review").await;
+    assert_eq!(checks(), 1);
     run.stop().await;
 }
 
@@ -4187,6 +4210,8 @@ async fn a_missing_read_first_file_releases_before_any_worker_starts() {
     // No worktree and no branch stay in the checkout (each try would add one).
     assert_eq!(git(&run.repo, &["worktree", "list"]).lines().count(), 1);
     assert_eq!(git(&run.repo, &["branch", "--list", "agent/*"]), "");
+    // Nor the task's folder, which holds nothing.
+    run.wait_no_task_dir().await;
     // This computer's log says which file.
     let log = run.stop().await;
     assert!(log.contains("docs/h.md"), "{log}");
@@ -4358,6 +4383,13 @@ async fn a_git_task_checks_read_first_in_the_fetched_base() {
     run.released_with_note(seq, NOT_PREPARED, &read_first_missing(&head))
         .await;
     assert!(fake.seen().is_empty(), "a worker was started");
+    // The task's folder goes, and the ref its base was fetched into.
+    run.wait_no_task_dir().await;
+    let refs = refs_of(&run.mirror());
+    assert!(
+        !refs.iter().any(|r| r.contains("refs/cosmea/task/")),
+        "{refs:?}"
+    );
     let seq = run
         .add_task_with(&run.srv.token, "There", "Read first: REMOTE.md", more)
         .await;
@@ -4418,6 +4450,56 @@ async fn a_repeated_read_first_refusal_posts_its_note_once() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_edited_body_with_another_refused_read_first_line_gets_a_new_note() {
+    let Some(url) = pg_url() else { return };
+    let fake = Fake::new(Script::Hang);
+    let run = start_with(
+        &url,
+        Arc::new(fake.clone()),
+        Opts {
+            retry_after: Duration::from_millis(500),
+            ..Opts::default()
+        },
+    )
+    .await;
+    let missing = read_first_missing(&git(&run.repo, &["rev-parse", "HEAD"]));
+    let seq = run.add_task("Edited", "Read first: docs/one.md").await;
+    assert_eq!(run.wait_thread(seq, 1).await, [missing.as_str()]);
+    // The same commit and the same kind of refusal, for another file. An edit may meet the
+    // next try's claim, so it is sent until the board takes it.
+    let end = tokio::time::Instant::now() + Duration::from_secs(WAIT);
+    loop {
+        let r = run
+            .api
+            .post_json_authed(
+                &format!("/v1/teams/{TEAM}/tasks/{seq}/edit"),
+                &run.tok(),
+                &json!({ "body": "Read first: docs/two.md" }),
+            )
+            .await
+            .unwrap();
+        if r.status.is_success() {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < end, "{:?}", r.body);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        run.wait_thread(seq, 2).await,
+        [missing.as_str(), missing.as_str()]
+    );
+    // And that one is posted once too.
+    let n = run.attempts(seq).await["attempts"]
+        .as_array()
+        .unwrap()
+        .len();
+    run.wait_released(seq, n + 2).await;
+    assert_eq!(run.thread(seq).await.len(), 2);
+    assert!(fake.seen().is_empty(), "a worker was started");
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn read_first_is_checked_in_the_checkpoint_a_retry_starts_from() {
     let Some(url) = pg_url() else { return };
     let srv = serve(&url).await;
@@ -4464,8 +4546,12 @@ async fn read_first_is_checked_in_the_checkpoint_a_retry_starts_from() {
         },
     )
     .await;
-    run.released_with_note(seqs[0], NOT_PREPARED, &read_first_missing(&cp))
-        .await;
+    // A push to the base would not help, so the note does not ask for one.
+    let note = read_first_release(&format!(
+        "This task continues from an earlier attempt's checkpoint ({}), which does not have the file on its \"Read first\" line; a push to the base does not add it. Remove the line, or post a new task.",
+        &cp[..12]
+    ));
+    run.released_with_note(seqs[0], NOT_PREPARED, &note).await;
     run.wait_state(seqs[1], "review").await;
     assert_eq!(fake.seen().len(), 1);
     assert_read_first(&fake, 0, Some("W.md"));
