@@ -6,8 +6,12 @@ commands, settings, the API and the database schema may change between versions.
 
 ## Unreleased
 
+## 0.1.5 - 2026-12-30
+
 ### Upgrading
 
+- **Client only.** The changes are in the runner (`cosmea`) and in the lead skill. The server
+  and the database schema (v26) are as in 0.1.4: no migration.
 - **Runner: `Read first` lines.** A task body line that starts with `Read first: ` is now
   checked by the runner. A task whose line is not one accepted path to a file in its start
   commit is released with a note instead of run: reword such a line in bodies written before
