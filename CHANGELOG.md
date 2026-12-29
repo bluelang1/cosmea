@@ -6,12 +6,19 @@ commands, settings, the API and the database schema may change between versions.
 
 ## Unreleased
 
+### Upgrading
+
+- **Runner: `Read first` lines.** A task body line that starts with `Read first: ` is now
+  checked by the runner. A task whose line is not one accepted path to a file in its start
+  commit is released with a note instead of run: reword such a line in bodies written before
+  this version.
+
 ### Added
 
-- **Read first.** Runner: a task body line "Read first: <path>" names a file of the task's
+- **Read first.** Runner: a task body line `Read first: <path>` names a file of the task's
   repository; the runner checks it is in the start commit (a regular file of at most 1 MiB)
   before a worker starts, tells the worker to read it first, and releases the task with a note
-  when it is not there.
+  when the line or the file is refused.
 
 ### Changed
 

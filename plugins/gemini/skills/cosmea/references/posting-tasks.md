@@ -37,16 +37,23 @@ earlier work), put it in a file of the task's repository instead of cutting it d
 2. Commit it where the task starts: for `local`, in the checkout the runner lists (the task
    starts from its HEAD); for `git`, pushed to the task's `baseRef`; for `bundle`, in the commit
    that is uploaded. Check with `git cat-file -e <ref>:<path>`.
-3. Put one line in the body, at the start of a line: `Read first: docs/handover/<topic>.md`.
-   One file only; link further files from it. The path is relative, ASCII letters, digits,
-   `.`, underscore, `-` and `/`. The file may be 1 MiB at most.
+3. Put one line in the body, written exactly so: `Read first: docs/handover/<topic>.md`. No
+   bullet or indent, this capitalisation, one space after the colon, nothing after the path;
+   otherwise it is plain text or refused. One file only; link further files from it. The path
+   is relative, at most 200 characters, ASCII letters, digits, `.`, underscore, `-` and `/`,
+   with no `.` or `..` segment, no segment starting with `-`, and not in `.git`. The file may
+   be 1 MiB at most.
 4. Keep the objective and the expected output in the body. The file adds detail; it does not
    replace them.
 
-The runner checks the file before a worker starts. When it is missing, no worker starts and a
-note on the task says why; commit the file or edit the task, and the runner tries again. A task
-with `workspace` `none` has no repository, so it cannot use this line. Runners older than
-0.1.5 do not check: their workers see the line as plain text.
+The runner checks the line and the file before a worker starts. When either is refused, no
+worker starts and a note on the task says why (once for the same reason); commit the file or
+edit the task, and the same runner tries again about 10 minutes later. A task with `workspace`
+`none` has no repository, so it cannot use this line. Runners older than 0.1.5 do not check:
+their workers see the line as plain text.
+
+A retry of a `git` task may start from an earlier attempt's checkpoint; the file must be in
+that commit, so add the line before the first attempt, or post a new task.
 
 For a long result, ask for it in "Expected output": a file on the worker's branch, and its
 path in the submit summary.
