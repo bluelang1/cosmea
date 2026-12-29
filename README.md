@@ -336,6 +336,11 @@ in it is refused at start, and nothing about access is ever sent to the board. U
 that can create `agent/…` branches and nothing more where the host allows it. Needs git 2.40 or
 newer (older: `git` tasks are not taken, logged at start).
 
+**A file to read first.** A task body can name one file of the task's repository with a line
+`Read first: <path>`. The runner checks that the file is in the commit the work starts from before
+a worker starts, and tells the worker to read it first; when it is missing, the task is released
+with a note.
+
 There are no `max_tasks` / `max_lifetime` keys: every task gets a fresh agent process, so
 nothing is recycled. The runner logs a suggested `pool_max` at start (from cores and free
 memory) and never changes the setting itself.

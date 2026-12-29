@@ -24,6 +24,7 @@
 //!   commit once made; removed when the run ends, kept when the task may still be held) for
 //!   the hand-back after a restart, and `task.json` (the record the cleanup reads, [`super::local`]).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -286,6 +287,195 @@ pub struct JobCtx {
     pub owner: super::local::Owner,
     /// Where the runner's change handler wakes a run parked on a question.
     pub wakes: super::answers::Wakes,
+    /// The `Read first` refusals already on the tasks' threads (one for the whole runner).
+    pub read_first_notes: ReadFirstNotes,
+}
+
+/// Why a task's `Read first` line is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadFirstRefusal {
+    Many,
+    Path,
+    /// A `none` task.
+    NoRepository,
+    Missing,
+    /// Missing, and the start commit is an earlier attempt's checkpoint: committing the file
+    /// to the base would not help.
+    MissingInCheckpoint,
+    NotAFile,
+    TooLarge,
+}
+
+impl ReadFirstRefusal {
+    /// The sentence for the board: fixed words and the start commit's first 12 digits, never
+    /// the path or other text of the task.
+    fn note(self, commit: &str) -> String {
+        let c = &commit[..commit.len().min(12)];
+        match self {
+            ReadFirstRefusal::Many => {
+                "The task's body has more than one \"Read first\" line; keep one.".into()
+            }
+            ReadFirstRefusal::Path => "The path on the task's \"Read first\" line is not accepted: use a relative path of ASCII letters, digits, \".\", \"_\", \"-\" and \"/\", without \"..\" and outside \".git\".".into(),
+            ReadFirstRefusal::NoRepository => "The task has a \"Read first\" line but no repository (workspace none): remove the line or give the task a repository.".into(),
+            ReadFirstRefusal::Missing => format!("The file on the task's \"Read first\" line is not in the commit this task starts from ({c}): commit it there (and push it for a git task), or edit the task."),
+            ReadFirstRefusal::MissingInCheckpoint => format!("This task continues from an earlier attempt's checkpoint ({c}), which does not have the file on its \"Read first\" line; a push to the base does not add it. Remove the line, or post a new task."),
+            ReadFirstRefusal::NotAFile => format!("The path on the task's \"Read first\" line is not a regular file in the commit this task starts from ({c})."),
+            ReadFirstRefusal::TooLarge => format!("The file on the task's \"Read first\" line is larger than 1 MiB in the commit this task starts from ({c})."),
+        }
+    }
+}
+
+/// Whether `path` (from [`brief::read_first`]) is a regular file of at most
+/// [`brief::READ_FIRST_MAX_BYTES`] in `commit` of `repo`, whatever is on disk. `isolated`: a
+/// write-only job's repository ([`IsolatedGit`]). The outer Err is git's own trouble.
+async fn check_read_first(
+    repo: PathBuf,
+    commit: String,
+    path: String,
+    isolated: bool,
+) -> Result<Result<(), ReadFirstRefusal>, String> {
+    tokio::task::spawn_blocking(move || {
+        let _iso = isolated.then(IsolatedGit::on);
+        let out = git(
+            &repo,
+            &["ls-tree", "--full-tree", "-z", &commit, "--", &path],
+        )?;
+        let mut entries = out.split('\0').filter(|e| !e.is_empty());
+        let Some(entry) = entries.next() else {
+            return Ok(Err(ReadFirstRefusal::Missing));
+        };
+        // `<mode> <type> <object>\t<path>`
+        let file = entry.split_once('\t').is_some_and(|(meta, name)| {
+            name == path && (meta.starts_with("100644 blob ") || meta.starts_with("100755 blob "))
+        });
+        if !file || entries.next().is_some() {
+            return Ok(Err(ReadFirstRefusal::NotAFile));
+        }
+        let size: u64 = git(&repo, &["cat-file", "-s", &format!("{commit}:{path}")])?
+            .parse()
+            .map_err(|_| "unreadable cat-file size".to_string())?;
+        Ok(if size > brief::READ_FIRST_MAX_BYTES {
+            Err(ReadFirstRefusal::TooLarge)
+        } else {
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|_| "the \"Read first\" check did not finish".to_string())?
+}
+
+/// The body's `Read first` line, if it has one.
+struct ReadFirst {
+    path: Option<String>,
+    /// [`RefusedAt::body`].
+    body: u64,
+}
+
+impl ReadFirst {
+    /// Err for a line that no commit can satisfy (`none`: the task has no repository).
+    fn of(body: &str, none: bool) -> Result<ReadFirst, Stop> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        body.hash(&mut h);
+        let mut line = ReadFirst {
+            path: None,
+            body: h.finish(),
+        };
+        match brief::read_first(body) {
+            Ok(p) => line.path = p,
+            Err(brief::ReadFirstError::Many) => {
+                return Err(line.refused(ReadFirstRefusal::Many, ""))
+            }
+            Err(brief::ReadFirstError::Path) => {
+                return Err(line.refused(ReadFirstRefusal::Path, ""))
+            }
+        }
+        if none && line.path.is_some() {
+            return Err(line.refused(ReadFirstRefusal::NoRepository, ""));
+        }
+        Ok(line)
+    }
+
+    fn refused(&self, why: ReadFirstRefusal, commit: &str) -> Stop {
+        let at = RefusedAt {
+            why,
+            commit: commit.to_string(),
+            body: self.body,
+        };
+        Stop::ReadFirst(at, self.path.clone())
+    }
+
+    /// [`check_read_first`] as a step of the preparation; without a path nothing runs.
+    /// `checkpoint`: `commit` is an earlier attempt's checkpoint.
+    async fn ready(
+        &self,
+        repo: PathBuf,
+        commit: &str,
+        isolated: bool,
+        checkpoint: bool,
+    ) -> Result<(), Stop> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        check_read_first(repo, commit.to_string(), path.clone(), isolated)
+            .await
+            .map_err(rel(Reason::WorkspaceNotPrepared))?
+            .map_err(|why| match why {
+                ReadFirstRefusal::Missing if checkpoint => ReadFirstRefusal::MissingInCheckpoint,
+                w => w,
+            })
+            .map_err(|why| self.refused(why, commit))
+    }
+}
+
+/// A refused `Read first` line: the start commit it was refused at (empty when none was
+/// looked at) and a hash of the raw body, so that an edited body's refusal is a new one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RefusedAt {
+    why: ReadFirstRefusal,
+    commit: String,
+    body: u64,
+}
+
+/// The last `Read first` refusal posted on each task's thread by this runner process: the
+/// same one again (the task is tried every `retry_after`) posts no second note.
+#[derive(Clone, Default)]
+pub struct ReadFirstNotes(Arc<std::sync::Mutex<HashMap<(String, i64), RefusedAt>>>);
+
+/// The most tasks [`ReadFirstNotes`] remembers; past it everything is forgotten (the cost is
+/// one more note per task).
+const READ_FIRST_NOTES_MAX: usize = 1000;
+
+impl ReadFirstNotes {
+    fn has(&self, task: &(String, i64), refused: &RefusedAt) -> bool {
+        let m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        m.get(task) == Some(refused)
+    }
+
+    fn add(&self, task: (String, i64), refused: RefusedAt) {
+        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if m.len() >= READ_FIRST_NOTES_MAX && !m.contains_key(&task) {
+            m.clear();
+        }
+        m.insert(task, refused);
+    }
+}
+
+/// What a release says on the task's thread.
+#[derive(Clone, Copy)]
+enum ReleaseNote<'a> {
+    /// The fixed reason only.
+    Plain,
+    /// Also one more runner-made sentence.
+    With(&'a str),
+    /// [`ReleaseNote::With`], or no note at all when this refusal's is already there.
+    Once(&'a str, NoteOnce<'a>),
+}
+
+#[derive(Clone, Copy)]
+struct NoteOnce<'a> {
+    notes: &'a ReadFirstNotes,
+    refused: &'a RefusedAt,
 }
 
 fn cap(s: &str, n: usize) -> String {
@@ -308,6 +498,10 @@ enum Stop {
     /// Also one more sentence on the release note, made by the runner from its own numbers
     /// (never agent text or a path).
     Noted(Reason, String, String),
+    /// The body's `Read first` line is refused, with the file for the local log. Released as a
+    /// [`Stop::Noted`] of [`Reason::WorkspaceNotPrepared`] whose note is posted once
+    /// ([`NoteOnce`]).
+    ReadFirst(RefusedAt, Option<String>),
     LeaseLost,
     /// No confirmed tick for `self_stop`: nothing more is written.
     SelfStopped,
@@ -510,23 +704,24 @@ impl JobCtx {
     /// Release with a fixed reason; only when that succeeded, say why on the task's thread
     /// (the store keeps no release reason).
     async fn release(&self, c: &Claimed, reason: Reason, detail: &str) -> Outcome {
-        self.release_noted(c, reason, detail, None).await
+        self.release_noted(c, reason, detail, ReleaseNote::Plain)
+            .await
     }
 
-    /// [`JobCtx::release`] with one more sentence on the note (runner-made numbers only).
+    /// [`JobCtx::release`] with more to say on the note (runner-made text only).
     async fn release_noted(
         &self,
         c: &Claimed,
         reason: Reason,
         detail: &str,
-        extra: Option<&str>,
+        note: ReleaseNote<'_>,
     ) -> Outcome {
-        release_task(&self.api, &self.token, &self.log, c, reason, detail, extra).await
+        release_task(&self.api, &self.token, &self.log, c, reason, detail, note).await
     }
 }
 
 /// Release `c` with a fixed reason; only when that succeeded, say why on the task's thread
-/// (with one more runner-made sentence when given).
+/// (what `note` asks for).
 async fn release_task(
     api: &Api,
     token: &Token,
@@ -534,8 +729,14 @@ async fn release_task(
     c: &Claimed,
     reason: Reason,
     detail: &str,
-    extra: Option<&str>,
+    note: ReleaseNote<'_>,
 ) -> Outcome {
+    let (extra, once) = match note {
+        ReleaseNote::Plain => (None, None),
+        ReleaseNote::With(x) => (Some(x), None),
+        ReleaseNote::Once(x, o) => (Some(x), Some(o)),
+    };
+    let task = || (c.team.clone(), c.seq);
     let post =
         |path: String, body: Value| async move { api.post_json_authed(&path, token, &body).await };
     {
@@ -559,6 +760,9 @@ async fn release_task(
         match call {
             Ok(r) if r.status.is_success() => {
                 log.info(format!("released {}#{}: {}", c.team, c.seq, reason.text()));
+                if once.is_some_and(|o| o.notes.has(&task(), o.refused)) {
+                    return Outcome::Released(reason);
+                }
                 let note = json!({
                     "kind": "note",
                     "task": c.seq,
@@ -577,6 +781,9 @@ async fn release_task(
                         "{}#{}: the release note was not posted",
                         c.team, c.seq
                     ));
+                } else if let Some(o) = once {
+                    // Only a posted note counts: one that failed is tried at the next refusal.
+                    o.notes.add(task(), o.refused.clone());
                 }
                 Outcome::Released(reason)
             }
@@ -1804,6 +2011,31 @@ fn remove_scratch_when_idle(
     });
 }
 
+/// Remove the task folder `dir` of a released run that made no worktree in it: the cleanup of a
+/// finished task ([`super::local::clean_final`]), which also drops the ref the task's base was
+/// fetched into. A folder with a worktree is left alone.
+async fn remove_unused_place(ctx: &JobCtx, c: &Claimed, dir: &Path, repo: &Path) {
+    let (work, owner) = (ctx.setup.work_dir.clone(), ctx.owner.clone());
+    let (dir, repos) = (dir.to_path_buf(), vec![repo.to_path_buf()]);
+    let r = tokio::task::spawn_blocking(move || {
+        let ours = super::local::task_dirs(&work, &owner)
+            .into_iter()
+            .find(|d| d.path == dir && !d.has_tree);
+        match ours {
+            Some(d) => super::local::clean_final(&work, &d, &repos).map(|_| ()),
+            None => Ok(()),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| Err("the removal did not finish".into()));
+    if let Err(e) = r {
+        ctx.log.warn(format!(
+            "{}#{}: its empty directory was not removed: {e}",
+            c.team, c.seq
+        ));
+    }
+}
+
 /// How long [`remove_scratch_when_idle`] waits for a step of a check request:
 /// the longest one's own time limit and 5 s. The commit step and the scan end by
 /// `commit_timeout`; the undo (`reset --soft`, one git call) and the pack
@@ -2144,8 +2376,20 @@ async fn run_inner(
     // alone afterwards (a refusal that persists would otherwise loop). A no-changes submit
     // that the server took is an ordinary submit (review), not this.
     let no_changes = matches!(res, Err(Stop::NoChanges(_)));
+    // A refused `Read first` line: its note is posted once, not at every try.
+    let mut refused: Option<RefusedAt> = None;
     let res = match res {
         Err(Stop::NoChanges(d)) => Err(Stop::Release(Reason::SubmitRefused, d)),
+        Err(Stop::ReadFirst(at, path)) => {
+            let note = at.why.note(&at.commit);
+            // The path stays in the local log.
+            let detail = match path {
+                Some(p) => format!("{note} File: {p}"),
+                None => note.clone(),
+            };
+            refused = Some(at);
+            Err(Stop::Noted(Reason::WorkspaceNotPrepared, detail, note))
+        }
         r => r,
     };
     let out = match res {
@@ -2171,7 +2415,7 @@ async fn run_inner(
             .await
             {
                 Err(Stop::LeaseLost) => Outcome::LeaseLost,
-                _ => release_answered(ctx, &c, reason, &detail, None, stop).await,
+                _ => release_answered(ctx, &c, reason, &detail, ReleaseNote::Plain, stop).await,
             },
         },
         Err(Stop::Noted(reason, detail, note)) => match may_write(&hold, self_stop) {
@@ -2191,7 +2435,19 @@ async fn run_inner(
             .await
             {
                 Err(Stop::LeaseLost) => Outcome::LeaseLost,
-                _ => release_answered(ctx, &c, reason, &detail, Some(&note), stop).await,
+                _ => {
+                    let note = match &refused {
+                        Some(refused) => ReleaseNote::Once(
+                            &note,
+                            NoteOnce {
+                                notes: &ctx.read_first_notes,
+                                refused,
+                            },
+                        ),
+                        None => ReleaseNote::With(&note),
+                    };
+                    release_answered(ctx, &c, reason, &detail, note, stop).await
+                }
             },
         },
         Err(s) => stop_outcome(s),
@@ -2216,7 +2472,7 @@ async fn run_inner(
             &c,
             Reason::LeaseNotRenewed,
             "no lease tick confirmed",
-            None,
+            ReleaseNote::Plain,
             stop,
         )
         .await
@@ -2239,6 +2495,9 @@ async fn run_inner(
                 place.dir.clone(),
                 format!("{}#{}", c.team, c.seq),
             );
+        } else if refused.is_some() && out == Outcome::Released(Reason::WorkspaceNotPrepared) {
+            // Refused before a worktree was made; each try would leave another folder.
+            remove_unused_place(ctx, &c, &place.dir, &repo).await;
         }
     }
     if out == Outcome::LeaseLost {
@@ -2273,13 +2532,13 @@ async fn release_answered(
     c: &Claimed,
     reason: Reason,
     detail: &str,
-    extra: Option<&str>,
+    note: ReleaseNote<'_>,
     stop: &mut watch::Receiver<bool>,
 ) -> Outcome {
     let end = tokio::time::Instant::now() + Duration::from_millis(ctx.setup.lease_ms.max(0) as u64);
     let mut wait = Duration::from_secs(1);
     loop {
-        let out = ctx.release_noted(c, reason, detail, extra).await;
+        let out = ctx.release_noted(c, reason, detail, note).await;
         if !matches!(out, Outcome::Failed(_))
             || *stop.borrow()
             || tokio::time::Instant::now() + wait >= end
@@ -2392,7 +2651,7 @@ pub async fn release_restarted(
         &c,
         Reason::RunnerRestarted,
         "held by the runner before this one",
-        extra,
+        extra.map_or(ReleaseNote::Plain, ReleaseNote::With),
     )
     .await
 }
@@ -2600,6 +2859,10 @@ async fn work(
         return Err(crossed_stop(&x));
     }
 
+    // The file the body asks the worker to read first (looked up once the start commit is
+    // known). A line that no commit can satisfy ends the run here.
+    let read_first = ReadFirst::of(&body, take.workspace == Workspace::None)?;
+
     // The worktree (a `none` task gets an empty private directory instead).
     let prep = rel(Reason::WorkspaceNotPrepared);
     let mut continued: Option<(i64, String)> = None;
@@ -2616,6 +2879,9 @@ async fn work(
         (String::new(), None)
     } else if bundle {
         let (b, s) = prepare_bundle(ctx, c, &dir, &tree, &branch).await?;
+        read_first
+            .ready(dir.join(BUNDLE_REPO), &b, true, false)
+            .await?;
         cps.start = Some(b.clone());
         (b, Some(s))
     } else {
@@ -2711,6 +2977,11 @@ async fn work(
                 ),
             ));
         }
+        // Before the worktree is made: a refused task is tried again and again, and an open
+        // task's worktrees and branches are not cleaned up.
+        read_first
+            .ready(take.path.clone(), &base, false, continued.is_some())
+            .await?;
         let mut add: Vec<String> = Vec::new();
         if take.remote.is_some() {
             // No line-end conversion from this computer's configuration (only
@@ -3033,6 +3304,10 @@ async fn work(
     } else {
         brief::brief(&c.team, c.seq, &branch, &title, &body, &tag, summary.shell)
     };
+    // Checked to be in the start commit (never set for a `none` task).
+    if let Some(p) = &read_first.path {
+        first.push_str(&brief::read_first_note(p));
+    }
     // Another account's task is marked as such.
     if take.foreign {
         first.push_str(brief::FOREIGN_NOTE);
@@ -6393,6 +6668,74 @@ mod tests {
         assert_eq!(parked_awaits(true, false), "a result");
         assert_eq!(parked_awaits(false, true), "a decision");
         assert_eq!(parked_awaits(false, false), "an answer");
+    }
+
+    /// A git that gives no answer about the start commit is not the task's fault: the plain
+    /// release, no sentence about the line.
+    #[tokio::test]
+    async fn a_git_failure_in_the_read_first_check_is_not_a_refusal() {
+        let d = std::env::temp_dir().join(format!("cosmea-rf-{}", random_hex(4).unwrap()));
+        std::fs::create_dir_all(&d).unwrap();
+        git(&d, &["init", "-q"]).unwrap();
+        let commit = "1".repeat(40);
+        let line = |body: &str| ReadFirst::of(body, false).unwrap_or_else(|_| panic!("{body}"));
+        let r = line("Read first: a.md")
+            .ready(d.clone(), &commit, false, false)
+            .await;
+        assert!(matches!(
+            r,
+            Err(Stop::Release(Reason::WorkspaceNotPrepared, _))
+        ));
+        assert!(line("x")
+            .ready(d.clone(), &commit, false, false)
+            .await
+            .is_ok());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The last refusal per task is remembered, and the memory has an end.
+    #[test]
+    fn read_first_notes_keep_the_last_refusal_of_a_bounded_number_of_tasks() {
+        let n = ReadFirstNotes::default();
+        let t = |i: i64| ("core".to_string(), i);
+        let at = |why, c: &str| RefusedAt {
+            why,
+            commit: c.to_string(),
+            body: 7,
+        };
+        n.add(t(1), at(ReadFirstRefusal::Missing, "a"));
+        let edited = RefusedAt {
+            body: 8,
+            ..at(ReadFirstRefusal::Missing, "a")
+        };
+        assert!(!n.has(&t(1), &edited));
+        assert!(n.has(&t(1), &at(ReadFirstRefusal::Missing, "a")));
+        assert!(!n.has(&t(1), &at(ReadFirstRefusal::Missing, "b")));
+        assert!(!n.has(&t(1), &at(ReadFirstRefusal::TooLarge, "a")));
+        assert!(!n.has(&t(2), &at(ReadFirstRefusal::Missing, "a")));
+        for i in 0..3 * READ_FIRST_NOTES_MAX as i64 {
+            n.add(t(i), at(ReadFirstRefusal::Missing, "a"));
+            assert!(n.has(&t(i), &at(ReadFirstRefusal::Missing, "a")));
+        }
+        assert!(n.0.lock().unwrap().len() <= READ_FIRST_NOTES_MAX);
+    }
+
+    /// Every sentence fits the note's limit whole.
+    #[test]
+    fn read_first_sentences_are_not_cut() {
+        let c = "a".repeat(40);
+        for r in [
+            ReadFirstRefusal::Many,
+            ReadFirstRefusal::Path,
+            ReadFirstRefusal::NoRepository,
+            ReadFirstRefusal::Missing,
+            ReadFirstRefusal::MissingInCheckpoint,
+            ReadFirstRefusal::NotAFile,
+            ReadFirstRefusal::TooLarge,
+        ] {
+            assert_eq!(cap(&r.note(&c), 300), r.note(&c));
+            assert!(!r.note(&c).contains(&"a".repeat(13)));
+        }
     }
 
     /// A fresh hold keeps the wait going; one no tick confirmed for

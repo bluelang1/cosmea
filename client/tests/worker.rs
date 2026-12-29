@@ -342,11 +342,14 @@ struct Opts {
     foreign_hold: Duration,
     check_submit_margin: Duration,
     check_min_left: Duration,
+    /// How long a released task waits before this runner tries it again.
+    retry_after: Duration,
 }
 
 impl Default for Opts {
     fn default() -> Opts {
         Opts {
+            retry_after: Duration::from_secs(600),
             turn_timeout: Duration::from_secs(60),
             tick: Duration::from_millis(300),
             repo_name: "repo",
@@ -464,7 +467,7 @@ async fn make_runner(
         tampered_keep_max: o.tampered_keep_max,
         tampered_keep: o.tampered_keep,
         turn_timeout: o.turn_timeout,
-        retry_after: Duration::from_secs(600),
+        retry_after: o.retry_after,
         commit_identity: Some(("Cosmea Test Runner".into(), "runner@example.com".into())),
         deny_dirs: vec![],
         hook: vec![env!("CARGO_BIN_EXE_cosmea").into(), "worker-hook".into()],
@@ -4025,6 +4028,534 @@ async fn two_runners_on_one_work_directory_never_touch_each_others_tasks() {
         .unwrap();
     std::fs::remove_file(&lease).unwrap();
     b.stop().await;
+}
+
+// ── A body's `Read first` line ───────────────────────────────────────────
+
+const NOT_PREPARED: &str = "workspace could not be prepared";
+
+/// The release note of a refused `Read first` line.
+fn read_first_release(sentence: &str) -> String {
+    format!("The runner released this task: {NOT_PREPARED}. {sentence}")
+}
+
+fn read_first_missing(commit: &str) -> String {
+    read_first_release(&format!(
+        "The file on the task's \"Read first\" line is not in the commit this task starts from ({}): commit it there (and push it for a git task), or edit the task.",
+        &commit[..12]
+    ))
+}
+
+/// The first message of the `i`th worker names `path` after the task block (None: no file).
+fn assert_read_first(fake: &Fake, i: usize, path: Option<&str>) {
+    let first = fake.seen()[i].messages[0].clone();
+    let after = first
+        .rsplit("<<<END OF TASK FROM THE BOARD ")
+        .next()
+        .unwrap();
+    match path {
+        Some(p) => assert!(
+            after.contains(&format!("read the file `{p}` in this worktree")),
+            "{first}"
+        ),
+        None => assert!(
+            !first.contains("Read first: before anything else"),
+            "{first}"
+        ),
+    }
+}
+
+impl Run {
+    /// The posts on `seq`'s thread, oldest first.
+    async fn thread(&self, seq: i64) -> Vec<String> {
+        let mut posts = self.posts().await;
+        posts.retain(|p| p["task"] == seq);
+        posts.sort_by_key(|p| p["seq"].as_i64());
+        posts
+            .iter()
+            .map(|p| p["text"].as_str().unwrap_or("").to_string())
+            .collect()
+    }
+
+    /// Wait until `seq`'s thread holds `n` posts.
+    async fn wait_thread(&self, seq: i64, n: usize) -> Vec<String> {
+        let end = tokio::time::Instant::now() + Duration::from_secs(WAIT);
+        loop {
+            let t = self.thread(seq).await;
+            if t.len() >= n {
+                return t;
+            }
+            assert!(
+                tokio::time::Instant::now() < end,
+                "{n} posts wanted: {t:?}\nlog:\n{}",
+                self.log.text()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Wait until `n` attempts of `seq` ended as released.
+    async fn wait_released(&self, seq: i64, n: usize) {
+        let end = tokio::time::Instant::now() + Duration::from_secs(WAIT);
+        loop {
+            let a = self.attempts(seq).await;
+            let released = a["attempts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|a| a["outcome"] == "released")
+                .count();
+            if released >= n {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < end,
+                "{n} released attempts wanted: {a}\nlog:\n{}",
+                self.log.text()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Add a task as `token`: the usual fields with `more` over them.
+    async fn add_task_with(&self, token: &str, title: &str, body: &str, more: Value) -> i64 {
+        let mut t = json!({ "title": title, "body": body, "type": "implement",
+                            "product": "claude", "review": true });
+        for (k, v) in more.as_object().unwrap() {
+            t[k] = v.clone();
+        }
+        let r = self
+            .api
+            .post_json_authed(
+                &format!("/v1/teams/{TEAM}/tasks"),
+                &Token::new(token.to_string()),
+                &t,
+            )
+            .await
+            .unwrap();
+        assert!(r.status.is_success(), "{:?}", r.body);
+        r.body["task"]["seq"].as_i64().unwrap()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_read_first_file_in_the_start_commit_is_named_to_the_worker() {
+    let Some(url) = pg_url() else { return };
+    let fake = writing_fake("X.md");
+    let run = start(&url, &fake).await;
+    commit_in(&run.repo, &[("docs/h.md", Some("the long story\n"))], "h");
+    let seq = run
+        .add_task("Named", "Objective: x\nRead first: docs/h.md")
+        .await;
+    run.wait_state(seq, "review").await;
+    assert_read_first(&fake, 0, Some("docs/h.md"));
+    // The body keeps its line; the file's text is not in the message.
+    let first = fake.seen()[0].messages[0].clone();
+    assert!(first.contains("\nRead first: docs/h.md\n"), "{first}");
+    assert!(!first.contains("the long story"), "{first}");
+    assert_eq!(run.attempts(seq).await["attempts"][0]["n"], 1);
+    // An executable file is a regular file too.
+    std::fs::write(run.repo.join("run.sh"), "echo\n").unwrap();
+    git(&run.repo, &["add", "run.sh"]);
+    git(&run.repo, &["update-index", "--chmod=+x", "run.sh"]);
+    git(&run.repo, &["commit", "-q", "-m", "executable"]);
+    assert!(git(&run.repo, &["ls-tree", "HEAD", "run.sh"]).starts_with("100755 "));
+    let seq = run.add_task("Executable", "Read first: run.sh").await;
+    run.wait_state(seq, "review").await;
+    assert_read_first(&fake, 1, Some("run.sh"));
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_task_without_a_read_first_line_gets_no_note() {
+    let Some(url) = pg_url() else { return };
+    spy_args_on();
+    let fake = writing_fake("X.md");
+    let run = start(&url, &fake).await;
+    // Not at the start of its line: plain text, so nothing is looked up either.
+    let seq = run
+        .add_task("Plain", "Objective: x\n- Read first: docs/none.md")
+        .await;
+    run.wait_state(seq, "review").await;
+    assert_read_first(&fake, 0, None);
+    // The check's git calls in this test's checkout.
+    let at = run.repo.display().to_string();
+    let checks = || {
+        let spy = cosmea::runner::job::GIT_SPY_ARGS.lock().unwrap();
+        spy.iter()
+            .flatten()
+            .filter(|(a, _)| a.contains(&at) && a.iter().any(|x| x == "--full-tree"))
+            .count()
+    };
+    assert_eq!(checks(), 0);
+    let seq = run.add_task("Named", "Read first: README.md").await;
+    run.wait_state(seq, "review").await;
+    assert_eq!(checks(), 1);
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_missing_read_first_file_releases_before_any_worker_starts() {
+    let Some(url) = pg_url() else { return };
+    let fake = Fake::new(Script::Hang);
+    let run = start(&url, &fake).await;
+    let head = git(&run.repo, &["rev-parse", "HEAD"]);
+    let seq = run
+        .add_task("Missing", "Objective: x\nRead first: docs/h.md")
+        .await;
+    run.released_with_note(seq, NOT_PREPARED, &read_first_missing(&head))
+        .await;
+    assert!(fake.seen().is_empty(), "a worker was started");
+    assert!(!format!("{:?}", run.posts().await).contains("docs/h.md"));
+    // No worktree and no branch stay in the checkout (each try would add one).
+    assert_eq!(git(&run.repo, &["worktree", "list"]).lines().count(), 1);
+    assert_eq!(git(&run.repo, &["branch", "--list", "agent/*"]), "");
+    // Nor the task's folder, which holds nothing.
+    run.wait_no_task_dir().await;
+    // This computer's log says which file.
+    let log = run.stop().await;
+    assert!(log.contains("docs/h.md"), "{log}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_uncommitted_read_first_file_is_missing() {
+    let Some(url) = pg_url() else { return };
+    let fake = Fake::new(Script::Hang);
+    let run = start(&url, &fake).await;
+    // Untracked in the user's checkout; staged is not committed either.
+    assert!(run.repo.join("notes.txt").is_file());
+    std::fs::write(run.repo.join("staged.md"), "staged\n").unwrap();
+    git(&run.repo, &["add", "staged.md"]);
+    let head = git(&run.repo, &["rev-parse", "HEAD"]);
+    for file in ["notes.txt", "staged.md"] {
+        let seq = run
+            .add_task("Uncommitted", &format!("Read first: {file}"))
+            .await;
+        run.released_with_note(seq, NOT_PREPARED, &read_first_missing(&head))
+            .await;
+    }
+    assert!(fake.seen().is_empty(), "a worker was started");
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_read_first_symlink_directory_or_submodule_is_not_a_file() {
+    let Some(url) = pg_url() else { return };
+    let fake = Fake::new(Script::Hang);
+    let run = start(&url, &fake).await;
+    std::os::unix::fs::symlink("README.md", run.repo.join("link.md")).unwrap();
+    git(&run.repo, &["add", "link.md"]);
+    let first = git(&run.repo, &["rev-parse", "HEAD"]);
+    git(
+        &run.repo,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{first},sub"),
+        ],
+    );
+    let head = commit_in(&run.repo, &[("docs/h.md", Some("h\n"))], "odd entries");
+    let note = read_first_release(&format!(
+        "The path on the task's \"Read first\" line is not a regular file in the commit this task starts from ({}).",
+        &head[..12]
+    ));
+    for path in ["link.md", "docs", "sub"] {
+        let seq = run.add_task(path, &format!("Read first: {path}")).await;
+        run.released_with_note(seq, NOT_PREPARED, &note).await;
+    }
+    assert!(fake.seen().is_empty(), "a worker was started");
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_read_first_file_over_1_mib_is_refused() {
+    let Some(url) = pg_url() else { return };
+    let fake = writing_fake("X.md");
+    let run = start(&url, &fake).await;
+    let head = commit_in(
+        &run.repo,
+        &[
+            ("over.md", Some(&"a".repeat(1_048_577))),
+            ("full.md", Some(&"a".repeat(1_048_576))),
+        ],
+        "large",
+    );
+    let seq = run.add_task("Over", "Read first: over.md").await;
+    let note = read_first_release(&format!(
+        "The file on the task's \"Read first\" line is larger than 1 MiB in the commit this task starts from ({}).",
+        &head[..12]
+    ));
+    run.released_with_note(seq, NOT_PREPARED, &note).await;
+    assert!(fake.seen().is_empty(), "a worker was started");
+    let seq = run.add_task("Full", "Read first: full.md").await;
+    run.wait_state(seq, "review").await;
+    assert_read_first(&fake, 0, Some("full.md"));
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_read_first_lines_or_a_bad_path_release_with_the_form_note() {
+    let Some(url) = pg_url() else { return };
+    let fake = Fake::new(Script::Hang);
+    let run = start(&url, &fake).await;
+    let seq = run
+        .add_task("Two", "Read first: README.md\nRead first: README.md")
+        .await;
+    let note =
+        read_first_release("The task's body has more than one \"Read first\" line; keep one.");
+    run.released_with_note(seq, NOT_PREPARED, &note).await;
+    let seq = run.add_task("Bad", "Read first: ../secret").await;
+    let note = read_first_release(
+        "The path on the task's \"Read first\" line is not accepted: use a relative path of ASCII letters, digits, \".\", \"_\", \"-\" and \"/\", without \"..\" and outside \".git\".",
+    );
+    run.released_with_note(seq, NOT_PREPARED, &note).await;
+    assert!(!format!("{:?}", run.posts().await).contains("../secret"));
+    assert!(fake.seen().is_empty(), "a worker was started");
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_none_task_with_a_read_first_line_is_released() {
+    let Some(url) = pg_url() else { return };
+    let fake = Fake::new(Script::Hang);
+    let run = start_with(&url, Arc::new(fake.clone()), none_opts()).await;
+    let seq = run
+        .add_none_task("Compare", "Read first: docs/h.md", "research")
+        .await;
+    let note = read_first_release(
+        "The task has a \"Read first\" line but no repository (workspace none): remove the line or give the task a repository.",
+    );
+    run.released_with_note(seq, NOT_PREPARED, &note).await;
+    run.wait_no_task_dir().await;
+    assert!(fake.seen().is_empty(), "a worker was started");
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bundle_task_checks_read_first_in_the_imported_commit() {
+    let Some(url) = pg_url() else { return };
+    let fake = writing_fake("X.md");
+    let bin = scratch();
+    let run = start_with(&url, Arc::new(fake.clone()), bundle_opts(&bin)).await;
+    let (issuer, base) = issuer_repo(&bin);
+    let bundle = bundle_of(&issuer, &["refs/cosmea/base/main"], &bin.join("b.bundle"));
+    let more = json!({ "workspace": "bundle", "repository": "demo", "scope": "any",
+                       "capability": "code" });
+    let seq = run
+        .add_task_with(
+            &run.srv.other,
+            "Gone",
+            "Read first: docs/h.md",
+            more.clone(),
+        )
+        .await;
+    run.upload_base(seq, bundle.clone()).await;
+    run.released_with_note(seq, NOT_PREPARED, &read_first_missing(&base))
+        .await;
+    run.wait_no_task_dir().await;
+    assert!(fake.seen().is_empty(), "a worker was started");
+    let seq = run
+        .add_task_with(&run.srv.other, "There", "Read first: README.md", more)
+        .await;
+    run.upload_base(seq, bundle).await;
+    run.wait_state(seq, "review").await;
+    assert_read_first(&fake, 0, Some("README.md"));
+    run.stop().await;
+    remove_scratch(&bin);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_git_task_checks_read_first_in_the_fetched_base() {
+    let Some(url) = pg_url() else { return };
+    let fake = writing_fake("X.md");
+    let (run, _, head) = git_run(&url, Arc::new(fake.clone()), |_| {}, Opts::default()).await;
+    let more = json!({ "workspace": "git", "repository": REMOTE_URL, "baseRef": "main" });
+    // In the listed local checkout only.
+    let seq = run
+        .add_task_with(
+            &run.srv.token,
+            "Gone",
+            "Read first: README.md",
+            more.clone(),
+        )
+        .await;
+    run.released_with_note(seq, NOT_PREPARED, &read_first_missing(&head))
+        .await;
+    assert!(fake.seen().is_empty(), "a worker was started");
+    // The task's folder goes, and the ref its base was fetched into.
+    run.wait_no_task_dir().await;
+    let refs = refs_of(&run.mirror());
+    assert!(
+        !refs.iter().any(|r| r.contains("refs/cosmea/task/")),
+        "{refs:?}"
+    );
+    let seq = run
+        .add_task_with(&run.srv.token, "There", "Read first: REMOTE.md", more)
+        .await;
+    run.wait_state(seq, "review").await;
+    assert_read_first(&fake, 0, Some("REMOTE.md"));
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn read_first_passes_after_the_file_is_committed() {
+    let Some(url) = pg_url() else { return };
+    let fake = writing_fake("X.md");
+    let run = start_with(
+        &url,
+        Arc::new(fake.clone()),
+        Opts {
+            retry_after: Duration::from_millis(500),
+            ..Opts::default()
+        },
+    )
+    .await;
+    let head = git(&run.repo, &["rev-parse", "HEAD"]);
+    let seq = run.add_task("Later", "Read first: docs/h.md").await;
+    assert_eq!(run.wait_thread(seq, 1).await, [read_first_missing(&head)]);
+    assert!(fake.seen().is_empty(), "a worker was started");
+    commit_in(&run.repo, &[("docs/h.md", Some("h\n"))], "h");
+    run.wait_state(seq, "review").await;
+    assert_read_first(&fake, 0, Some("docs/h.md"));
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_repeated_read_first_refusal_posts_its_note_once() {
+    let Some(url) = pg_url() else { return };
+    let fake = Fake::new(Script::Hang);
+    let run = start_with(
+        &url,
+        Arc::new(fake.clone()),
+        Opts {
+            retry_after: Duration::from_millis(500),
+            ..Opts::default()
+        },
+    )
+    .await;
+    let head = git(&run.repo, &["rev-parse", "HEAD"]);
+    let seq = run.add_task("Still", "Read first: docs/h.md").await;
+    // With the third release the second run is over, its note (if any) posted.
+    run.wait_released(seq, 3).await;
+    assert_eq!(run.thread(seq).await, [read_first_missing(&head)]);
+    // Another start commit is news.
+    let next = commit_in(&run.repo, &[("other.md", Some("o\n"))], "other");
+    assert_eq!(
+        run.wait_thread(seq, 2).await,
+        [read_first_missing(&head), read_first_missing(&next)]
+    );
+    assert!(fake.seen().is_empty(), "a worker was started");
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_edited_body_with_another_refused_read_first_line_gets_a_new_note() {
+    let Some(url) = pg_url() else { return };
+    let fake = Fake::new(Script::Hang);
+    let run = start_with(
+        &url,
+        Arc::new(fake.clone()),
+        Opts {
+            retry_after: Duration::from_millis(500),
+            ..Opts::default()
+        },
+    )
+    .await;
+    let missing = read_first_missing(&git(&run.repo, &["rev-parse", "HEAD"]));
+    let seq = run.add_task("Edited", "Read first: docs/one.md").await;
+    assert_eq!(run.wait_thread(seq, 1).await, [missing.as_str()]);
+    // The same commit and the same kind of refusal, for another file. An edit may meet the
+    // next try's claim, so it is sent until the board takes it.
+    let end = tokio::time::Instant::now() + Duration::from_secs(WAIT);
+    loop {
+        let r = run
+            .api
+            .post_json_authed(
+                &format!("/v1/teams/{TEAM}/tasks/{seq}/edit"),
+                &run.tok(),
+                &json!({ "body": "Read first: docs/two.md" }),
+            )
+            .await
+            .unwrap();
+        if r.status.is_success() {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < end, "{:?}", r.body);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        run.wait_thread(seq, 2).await,
+        [missing.as_str(), missing.as_str()]
+    );
+    // And that one is posted once too.
+    let n = run.attempts(seq).await["attempts"]
+        .as_array()
+        .unwrap()
+        .len();
+    run.wait_released(seq, n + 2).await;
+    assert_eq!(run.thread(seq).await.len(), 2);
+    assert!(fake.seen().is_empty(), "a worker was started");
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn read_first_is_checked_in_the_checkpoint_a_retry_starts_from() {
+    let Some(url) = pg_url() else { return };
+    let srv = serve(&url).await;
+    let dir = scratch();
+    let (bare, _) = bare_remote(&dir);
+    let api = Api::new(&srv.origin).unwrap();
+    let tok = Token::new(srv.token.clone());
+    // The base has REMOTE.md; the checkpoint dropped it and added W.md.
+    let src = dir.join("remote-src");
+    git(&src, &["checkout", "-q", "-b", "agent/core-0-early"]);
+    let cp = commit_in(&src, &[("REMOTE.md", None), ("W.md", Some("w\n"))], "work");
+    git(
+        &src,
+        &["push", "-q", bare.to_str().unwrap(), "agent/core-0-early"],
+    );
+    let mut seqs = Vec::new();
+    for path in ["REMOTE.md", "W.md"] {
+        let r = api
+            .post_json_authed(
+                &format!("/v1/teams/{TEAM}/tasks"),
+                &tok,
+                &json!({ "title": path, "body": format!("Read first: {path}"),
+                         "type": "implement", "product": "claude", "workspace": "git",
+                         "repository": REMOTE_URL, "baseRef": "main", "review": true }),
+            )
+            .await
+            .unwrap();
+        let seq = r.body["task"]["seq"].as_i64().unwrap();
+        plant_checkpoint(&api, &tok, seq, "agent/core-0-early", &cp).await;
+        seqs.push(seq);
+    }
+    let fake = writing_fake("X.md");
+    let repo = repo_in(&dir, "repo");
+    let run = launch(
+        srv,
+        dir,
+        repo,
+        Arc::new(fake.clone()),
+        &Opts {
+            remotes: vec![cosmea::runner::remote::RemoteEntry::for_tests(
+                REMOTE_URL, &bare,
+            )],
+            ..Opts::default()
+        },
+    )
+    .await;
+    // A push to the base would not help, so the note does not ask for one.
+    let note = read_first_release(&format!(
+        "This task continues from an earlier attempt's checkpoint ({}), which does not have the file on its \"Read first\" line; a push to the base does not add it. Remove the line, or post a new task.",
+        &cp[..12]
+    ));
+    run.released_with_note(seqs[0], NOT_PREPARED, &note).await;
+    run.wait_state(seqs[1], "review").await;
+    assert_eq!(fake.seen().len(), 1);
+    assert_read_first(&fake, 0, Some("W.md"));
+    run.stop().await;
 }
 
 // ── The git workspace ────────────────────────────────────────────────────
