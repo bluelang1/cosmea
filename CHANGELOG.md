@@ -6,6 +6,26 @@ commands, settings, the API and the database schema may change between versions.
 
 ## Unreleased
 
+### Upgrading
+
+- **Database schema v27.** Run the migration before you start the new server.
+- **Runner: one repository in two `[[remote]]` entries.** Settings in which two entries name the
+  same repository in two spellings (with and without `.git`, ssh and https, upper and lower case,
+  the default port) no longer load: keep one of the entries.
+- **Runner: no way back with held tasks.** Do not go back to 0.1.5 or older while the runner holds
+  `git` or `fork` tasks: an older runner cannot read the task folders this version writes, so it
+  would not hand those tasks back.
+- **Older clients.** A client of 0.1.5 or older never takes a `fork` task: update the computers
+  that should.
+
+### Added
+
+- **Fork workspace.** Server and runner: a task with `workspace` `fork` is fetched from its
+  repository, and its `agent/…` branches and checkpoints are pushed only to the `push_url` of the
+  runner's own `[[remote]]` entry. Only runners of the account that posted the task take it. Its
+  result names the fork, the branch and the commit; a person opens the pull request. Never give a
+  private repository a `push_url` that is more public than it: the push sends its history too.
+
 ## 0.1.5 - 2026-12-30
 
 ### Upgrading

@@ -136,7 +136,7 @@ fn git_serves_remotes(log: &Log) -> bool {
         Some(v) if v >= remote::MIN_GIT => true,
         v => {
             log.error(format!(
-                "git {} is older than {}.{} (or did not run): tasks with a git workspace are not taken",
+                "git {} is older than {}.{} (or did not run): tasks with a git or fork workspace are not taken",
                 v.map(|(a, b)| format!("{a}.{b}")).unwrap_or_else(|| "?".into()),
                 remote::MIN_GIT.0,
                 remote::MIN_GIT.1
