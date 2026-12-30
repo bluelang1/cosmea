@@ -308,14 +308,14 @@ the kind of pattern, never the text). This is a safety net, not a guarantee. Wit
 
 **What `push_url` means.** It is for work on a repository you do not push to: `url` is the
 original (upstream), `push_url` is your fork of it. An entry with `push_url` serves only tasks
-with a `fork` workspace whose repository is exactly its `url`; an entry without it serves only
-`git` tasks. The runner fetches from `url` and pushes the `agent/…` branches and checkpoints only to
-`push_url`, never to `url`. The task does not say where to push: only these settings do. Only
-runners of the account that posted the task take it. The task's result names the fork
-(`remote`), the branch and the commit; without a commit it names no remote. The runner never
-opens a pull request: a person does. `push_url` follows the rules of `url` (`allow_internal`
-covers both), needs `push = true`, does not go with `bundle = true`, and must not be the same
-repository as `url` or as an address of another entry, in any spelling.
+with a `fork` workspace whose repository is exactly its `url`; an entry without it serves `git`
+tasks, and bundle tasks too with `bundle = true`. The runner fetches from `url` and pushes the
+`agent/…` branches and checkpoints only to `push_url`, never to `url`. The task does not say where
+to push: only these settings do. Only runners of the account that posted the task take it. The
+task's result names the fork (`remote`), the branch and the commit; without a commit it names no
+remote. The runner never opens a pull request: a person does. `push_url` follows the rules of `url`
+(`allow_internal` covers both), needs `push = true`, does not go with `bundle = true`, and must not
+be the same repository as `url` or as an address of another entry, in any spelling.
 
 Know this before you set it:
 
@@ -324,12 +324,16 @@ Know this before you set it:
   the task's own work. The runner cannot tell which of the two is public.
 - On a public fork the work is public before a person has looked at it, as with `push = true` on
   a public repository.
-- A wrong `push_url` (not a fork, no write access) shows only at the first push: the task is
-  then released with `work could not be pushed` and the branch stays on this computer.
+- A wrong `push_url` (not a fork, no write access) shows only at the first push. If that is a
+  checkpoint, the agent is told that it was not pushed and goes on. At the final push the task is
+  released with `work could not be pushed` and the branch stays on this computer.
 - The first push to a fork far behind the original can be large and run into `git_timeout_secs`.
   Bring the fork up to date first.
-- A second name for the same repository on its host (an alias, a rename) cannot be detected: do not
-  give one as `push_url`.
+- The same repository is recognised in its https and ssh addresses whatever their ports, at
+  `ssh.github.com`, `altssh.gitlab.com` and `altssh.bitbucket.org`, and with or without the `scm/`
+  of a Bitbucket Server https address. Any other second name (a `www.` host, a `~user` path, a host
+  alias of your ssh configuration, a rename on the host) is not detected: do not give one as
+  `push_url`.
 
 The push address is recorded when a `git` or `fork` task is claimed. If the settings no longer
 give that address (`push_url` added, changed or removed, or the entry gone), nothing of that task

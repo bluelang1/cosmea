@@ -10,8 +10,11 @@ commands, settings, the API and the database schema may change between versions.
 
 - **Database schema v27.** Run the migration before you start the new server.
 - **Runner: one repository in two `[[remote]]` entries.** Settings in which two entries name the
-  same repository in two spellings (with and without `.git`, ssh and https, upper and lower case,
-  the default port) no longer load: keep one of the entries.
+  same repository in two spellings no longer load: keep one of the entries. The same are: with and
+  without `.git`, upper and lower case, with and without the default port; the https and the ssh
+  address of one host and path, whatever their ports; `ssh.github.com` and `github.com`,
+  `altssh.gitlab.com` and `gitlab.com`, `altssh.bitbucket.org` and `bitbucket.org`; and an https
+  path with and without a leading `scm/` (Bitbucket Server).
 - **Runner: no way back with held tasks.** Do not go back to 0.1.5 or older while the runner holds
   `git` or `fork` tasks: an older runner cannot read the task folders this version writes, so it
   would not hand those tasks back.
