@@ -259,7 +259,7 @@ FSL-1.1-ALv2에 따른 소스 공개(source-available)이며, `plugins/`와 `ski
 삭제됩니다. 그렇지 않으면 작업의 유일한 사본으로 남겨 두고, 사람이 삭제할 때까지 `runner status`에
 표시합니다.
 
-`git` 작업 공간이 있는 작업. 러너는 그 저장소가 `[[remote]]` 항목의 `url`과 **정확히** 같을 때만
+`git`(또는 `fork`, 아래 `push_url` 참고) 작업 공간이 있는 작업. 러너는 그 저장소가 `[[remote]]` 항목의 `url`과 **정확히** 같을 때만
 (허용 목록. 같은 원격을 다르게 적은 것은 인정하지 않음) 그 작업을 가져가며, 그 저장소의 로컬
 체크아웃을 사용하는 일은 절대 없습니다:
 
@@ -271,7 +271,11 @@ push = true                  # 필수, 기본값 없음 (아래 참고)
 products = ["claude"]        # 선택: 이 제품들만 이 저장소에서 작업
 allow_internal = false       # 루프백, 링크 로컬, 메타데이터, IP 주소로 적은 호스트일 때만 true
 commands = ["cargo test"]    # [[repositories]] 항목과 같은 권한 키
+# push_url = "https://git.example.com/you/example-repo.git"  # 선택: 내 포크 (아래 참고)
 ```
+
+같은 저장소를 두 항목에 적을 수 없습니다. 표기가 달라도(`.git` 유무, ssh와 https, 대소문자, 기본
+포트) 마찬가지이며, 그런 설정으로는 러너가 시작하지 않습니다.
 
 | 키 | 기본값 | 내용 |
 |---|---|---|
@@ -292,6 +296,37 @@ commands = ["cargo test"]    # [[repositories]] 항목과 같은 권한 키
 보장이 아닙니다. `push = false`이면 커밋은 이 컴퓨터에 남고 무엇을 push할지는 사람이 정합니다.
 모든 `[[remote]]`는 둘 중 하나를 명시해야 합니다.
 
+**`push_url`의 의미.** 직접 push하지 않는 저장소에서 작업할 때 씁니다. `url`은 원본(upstream),
+`push_url`은 그 저장소의 내 포크입니다. `push_url`이 있는 항목은 작업 공간이 `fork`이고 저장소가
+그 `url`과 정확히 같은 작업만 맡고, 없는 항목은 `git` 작업만 맡습니다. 러너는 `url`에서 fetch하고
+`agent/…` 브랜치와 체크포인트는 `push_url`에만 push하며 `url`에는 절대 push하지 않습니다. 어디로
+push할지는 작업에 적히지 않고 이 설정만 정합니다. 작업을 올린 계정의 러너만 그 작업을 가져갑니다.
+작업의 결과에는 포크(`remote`), 브랜치, 커밋이 나오며, 커밋이 없으면 `remote`도 없습니다. 러너는
+pull request를 절대 열지 않습니다. 그것은 사람이 합니다. `push_url`에는 `url`과 같은 규칙이
+적용되고(`allow_internal`은 둘 다에 적용), `push = true`가 필요하며, `bundle = true`와 함께 쓸 수
+없습니다. 표기가 다르더라도 `url`이나 다른 항목의 주소와 같은 저장소이면 안 됩니다.
+
+설정하기 전에 알아 두세요.
+
+- **비공개 저장소에 그보다 더 공개된 `push_url`을 절대 지정하지 마세요.** push는 원본의 이력을
+  포함해 포크에 없는 모든 커밋을 보내며, 비밀 검사는 그 작업이 만든 내용만 봅니다. 러너는 둘 중
+  어느 쪽이 공개인지 알 수 없습니다.
+- 공개 포크에서는 사람이 보기 전에 작업이 공개됩니다. 공개 저장소에 `push = true`를 쓸 때와
+  같습니다.
+- 잘못된 `push_url`(포크가 아님, 쓰기 권한 없음)은 첫 push에서야 드러납니다. 그러면 작업은
+  `work could not be pushed`로 반환되고 브랜치는 이 컴퓨터에 남습니다.
+- 원본보다 많이 뒤처진 포크로 하는 첫 push는 클 수 있어 `git_timeout_secs`에 걸릴 수 있습니다. 먼저
+  포크를 최신 상태로 맞추세요.
+- 호스트에서 같은 저장소를 가리키는 다른 이름(별칭, 이름 변경)은 알아낼 수 없습니다. 그런 이름을
+  `push_url`로 쓰지 마세요.
+
+push 주소는 `git`이나 `fork` 작업을 가져올 때 기록됩니다. 설정이 더 이상 그 주소를 주지 않으면
+(`push_url`을 추가, 변경, 삭제했거나 항목이 없어짐) 그 작업의 어떤 것도 push하지 않습니다.
+브랜치는 이 컴퓨터에 남고 로그에 `nothing is pushed: the [[remote]] settings no longer give the push
+address this task was claimed with; its branch stays on this computer`가 나옵니다. 0.1.5 이하의
+클라이언트는 이 기록을 읽지 못합니다. 러너가 `git`이나 `fork` 작업을 맡고 있는 동안에는 그 버전으로
+되돌리지 마세요. 그 버전은 `fork` 작업을 가져가지 않습니다.
+
 **체크포인트와 이어서 하기.** `push = true`일 때 에이전트가 `checkpoint` 도구를 쓰면 러너는
 워크트리를 현재 상태 그대로 커밋하고(작업 끝에 거치는 것과 같은 검사를 하는 커밋 단계), 보낼 모든 커밋에서 비밀을
 찾아보고(보류된 커밋은 브랜치에서 빠짐), 작업 전용 `agent/…` 브랜치에 push한 뒤(fast-forward만,
@@ -302,7 +337,8 @@ commands = ["cargo test"]    # [[repositories]] 항목과 같은 권한 키
 작업을 가져가면, 보드의 `lastCheckpoint`(허용 목록의 정확한 URL, 끝이 여전히 보고된 커밋이고
 기준을 포함하는 `agent/…` 브랜치)를 확인하고, 그 브랜치를 fetch한 뒤 거기서 자기 새 브랜치로
 워크트리를 시작합니다. 브리프는 에이전트에게 이전 시도를 알려 주고 그 체크포인트 메모를 보드
-데이터로 인용합니다. 대화는 이어지지 않습니다. `push = false`이거나 로컬 저장소이면
+데이터로 인용합니다. 대화는 이어지지 않습니다. `fork` 작업의 체크포인트는 포크에 있습니다. 다른
+컴퓨터는 자기 항목의 `push_url`이 같을 때만 거기서 이어서 하고, 아니면 기준에서 시작합니다. `push = false`이거나 로컬 저장소이면
 `checkpoint`는 시간과 메모만 기록합니다.
 
 허용 목록의 URL을 다른 곳으로 보내게 만드는 이 컴퓨터의 git 설정(`url.<…>.insteadOf`,
@@ -321,8 +357,9 @@ ssh 에이전트에 올라가 있지 않은 암호(passphrase) 걸린 키이면 
 브랜치를 만들 수 있는지 확인하세요: `git push <url> HEAD:refs/heads/agent/cosmea-check`(나중에
 `git push <url> :refs/heads/agent/cosmea-check`로 삭제). 비밀번호나 토큰이 들어간 URL은 시작할 때
 거부되며, 접근에 관한 어떤 것도 보드로 보내지 않습니다. 호스트가 허용한다면 `agent/…` 브랜치를 만들
-수 있고 그 이상은 못 하는 접근 권한을 쓰세요. git 2.40 이상이 필요합니다(더 낮으면 `git` 작업을
-가져가지 않으며, 시작할 때 로그에 남음).
+수 있고 그 이상은 못 하는 접근 권한을 쓰세요. git 2.40 이상이 필요합니다(더 낮으면 `git`과 `fork` 작업을
+가져가지 않으며, 시작할 때 로그에 남음). `push_url`이 있는 항목은 ref 나열을 두 주소 모두로, 브랜치
+만들기를 `push_url`로 확인하세요.
 
 **먼저 읽을 파일.** 작업 본문에 `Read first: <path>` 줄을 넣어 그 작업의 저장소에 있는 파일 하나를
 지정할 수 있습니다. 러너는 워커를 시작하기 전에 작업이 시작하는 커밋에 그 파일이 있는지 확인하고,
@@ -380,13 +417,13 @@ ssh 에이전트에 올라가 있지 않은 암호(passphrase) 걸린 키이면 
   `leaseFilesOtherTeams`(더 이상 지켜보지 않는 팀의 리스 파일의 `team#n`).
 - `remotes`(`[{url, name, push, mirrorBytes, lastFetch, lastPush}]`, 뒤의 두 개는
   `{at, result}`이며 `result`는 `ok`, `ref missing`, `timed out`, `too large`, `failed` 중 하나,
-  또는 `null`), `mirrorsRemoved`. 워커 상태에 `fetching`과 `pushing`이 추가됩니다.
+  또는 `null`. `push_url`이 있는 항목에는 `pushUrl`도 있음), `mirrorsRemoved`. 워커 상태에 `fetching`과 `pushing`이 추가됩니다.
 - 워커별 `checkpoints`(`{count, lastAt, lastPushed}` 또는 `null`)와 `continuedFrom`(워크트리가
   시작한 체크포인트의 시도, 또는 `null`). 워커 상태에 `checkpoint`가 추가됩니다.
 - 워커별 `question`(워커가 자기 질문의 답을 기다리는 동안 `{id, waitingSince, waitSecs}`, 아니면
   `null`). 워커 상태에 `waiting_answer`가 추가되며, 텍스트 출력에는 "waiting for the answer to
   question N since …"가 나옵니다.
-- 워커별 `workspace`(실행이 준비한 뒤에는 `local`, `git`, `none`, 그 전에는 없음). `none`이면
+- 워커별 `workspace`(실행이 준비한 뒤에는 `local`, `git`, `fork`, `none`, 그 전에는 없음). `none`이면
   `branch`는 `null`, `worktree`는 전용 디렉터리, `profile.shell`은 `false`이며, 텍스트 출력에는
   "workspace none: empty private directory … (no repository, no shell)"이 나옵니다.
 

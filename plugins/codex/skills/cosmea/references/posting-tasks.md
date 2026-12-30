@@ -35,7 +35,8 @@ earlier work), put it in a file of the task's repository instead of cutting it d
 
 1. Write the file in the repository, for example `docs/handover/<topic>.md`. No secrets in it.
 2. Commit it where the task starts: for `local`, in the checkout the runner lists (the task
-   starts from its HEAD); for `git`, pushed to the task's `baseRef`; for `bundle`, in the commit
+   starts from its HEAD); for `git` and `fork`, on the task's `baseRef` in the task's
+   `repository` (for `fork` the original one, not the fork); for `bundle`, in the commit
    that is uploaded. Check with `git cat-file -e <ref>:<path>`.
 3. Put one line in the body, written exactly so: `Read first: docs/handover/<topic>.md`. No
    bullet or indent, this capitalisation, one space after the colon, nothing after the path;
@@ -52,8 +53,8 @@ edit the task, and the same runner tries again about 10 minutes later. A task wi
 `none` has no repository, so it cannot use this line. Runners older than 0.1.5 do not check:
 their workers see the line as plain text.
 
-A retry of a `git` task may start from an earlier attempt's checkpoint; the file must be in
-that commit, so add the line before the first attempt, or post a new task.
+A retry of a `git` or `fork` task may start from an earlier attempt's checkpoint; the file must
+be in that commit, so add the line before the first attempt, or post a new task.
 
 For a long result, ask for it in "Expected output": a file on the worker's branch, and its
 path in the submit summary.
@@ -70,7 +71,8 @@ Only `team` and `title` are required, but a task without a body is rarely worth 
 - `capability`: what running it needs. `read` makes no writes, `code` (the default) changes files in a worktree.
 - `capability` can also be `secrets`, for work that needs credentials. Such a task never runs on another account's runner.
 - `repository` and `baseRef`: the repository the work is in, by name, and the branch or tag it starts from.
-- `workspace`: where the work happens. `local` (the default), `git`, `none` (no repository) or `bundle`.
+- `workspace`: where the work happens. `local` (the default), `git`, `fork`, `none` (no repository) or `bundle`.
+- A `git` task is fetched from its `repository`, and its branch is pushed there. A `fork` task is fetched from its `repository` too, but its branch is pushed only to a fork that the runner's own settings name. Both need the remote's address in `repository`, exactly as the runner's settings write it: no other spelling counts.
 - A `local` task needs a `repository` that a runner lists under `[[repositories]]` in its settings. Without one the board still adds it, with a `warning` in the reply, but no runner takes it. Work that needs no files goes with `none`.
 - `budget`: limits for each attempt, `maxTokens` and `maxCostUsd`. A task does not have a budget of its own unless you give it one.
 - `labels`, `priority` (higher first), `parent` and `maxAttempts`: for sorting and for limiting repeated attempts.
@@ -79,6 +81,7 @@ Only `team` and `title` are required, but a task without a body is rarely worth 
 
 - **Capability.** Give the least the work needs. Research that writes nothing is `read`.
 - **Scope.** `any` lets other members' computers and agents do the work. Ask the person before you use it.
+- **Work on somebody else's repository.** Pick `fork` when the person contributes to a repository they cannot or should not push to, such as an open source project. Name the original in `repository`. The fork's address never goes in the task: if no runner has one set up, the person adds it to the runner's settings. Only runners of your own account take such a task, whatever its `scope`. The worker pushes a branch and nothing more; a person opens the pull request. On a public fork the work is public before anyone has looked at it, so ask the person first.
 - **Reading for other accounts.** With `scope` `any` and `capability` `read`, another account's runner takes the task only when `workspace` is `none` and the task names no `repository` and no `baseRef`. The worker then has the task's text and nothing else, so put what it needs in the body.
 - **Code for other accounts.** With `scope` `any` and `capability` `code`, another account's runner takes the task only when `workspace` is `bundle` and `review` is true. The runner on the issuer's computer first uploads the code to the board's server, and until then nobody can take the task. Ask the person first: the code leaves this computer.
 - **Review.** Set `review` to true when a wrong result would cost something. Your own account cannot approve work its own runner did, so with `scope` `own` a member with another account has to review it. If there is nobody, leave `review` out and read the finished result yourself.
