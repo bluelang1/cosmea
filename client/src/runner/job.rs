@@ -5751,7 +5751,12 @@ async fn continue_checked(
         ctx,
         &g.entry.url,
         false,
-        if fetched.is_ok() { "ok" } else { "failed" },
+        // The row is named by `url`; a fork's checkpoint is fetched from its `push_url`.
+        match (&fetched, g.entry.is_fork()) {
+            (Ok(_), _) => "ok",
+            (Err(_), false) => "failed",
+            (Err(_), true) => "failed at pushUrl",
+        },
     );
     let tip = match fetched {
         Ok(t) => t.to_ascii_lowercase(),

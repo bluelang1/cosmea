@@ -432,7 +432,7 @@ pub struct RemoteStatus {
 }
 
 /// When a network git call ended and how: `ok`, `ref missing`, `timed out`, `too large`,
-/// `failed`.
+/// `failed`, or `failed at pushUrl` (a fetch of a checkpoint from the row's `push_url`).
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct NetResult {
@@ -2523,6 +2523,18 @@ impl Runner {
         commit: &str,
     ) {
         let Some(w) = self.work.as_ref() else { return };
+        // Pushed before the restart: nothing is left to push, wherever the entry points now.
+        let (m, b) = (mirror.to_path_buf(), remote::pushed_ref(&d.branch));
+        let pushed = tokio::task::spawn_blocking(move || {
+            job::git(&m, &["rev-parse", "--verify", "--quiet", &b]).ok()
+        })
+        .await
+        .ok()
+        .flatten()
+        .map(|s| s.trim().to_string());
+        if pushed.as_deref() == Some(commit) {
+            return;
+        }
         let claimed = d.record.push_target.as_ref();
         let Some(to) = remote::push_allowed(claimed, Some(entry)) else {
             // `push = false` with the same target is no change: nothing was to be pushed.
@@ -2546,15 +2558,6 @@ impl Runner {
             if local::branch_head(&m, &b).as_deref() != Some(h.as_str()) {
                 return Ok(false);
             }
-            let prev = job::git(
-                &m,
-                &["rev-parse", "--verify", "--quiet", &remote::pushed_ref(&b)],
-            )
-            .ok()
-            .map(|s| s.trim().to_string());
-            if prev.as_deref() == Some(h.as_str()) {
-                return Ok(false);
-            }
             let start_ref = remote::task_ref(&dir_name)?;
             let start = job::git(
                 &m,
@@ -2569,7 +2572,7 @@ impl Runner {
             .map_err(|_| "the task's start is not known".to_string())?;
             // Every commit that would go, each with its own message:
             // nothing from before the restart is trusted.
-            let from = prev.clone().unwrap_or_else(|| start.trim().to_string());
+            let from = pushed.clone().unwrap_or_else(|| start.trim().to_string());
             let deadline = std::time::Instant::now() + scan_limit;
             if let Some((file, pattern)) = remote::scan_range(&m, &from, &h, deadline)? {
                 return Err(format!(
@@ -2577,7 +2580,7 @@ impl Runner {
                     file.chars().take(200).collect::<String>()
                 ));
             }
-            remote::push_branch_after(&m, &to, &b, &h, prev.as_deref(), &limits)
+            remote::push_branch_after(&m, &to, &b, &h, pushed.as_deref(), &limits)
                 .map_err(|x| format!("{x:?}").chars().take(300).collect::<String>())?;
             Ok(true)
         })

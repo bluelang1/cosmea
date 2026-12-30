@@ -2164,9 +2164,9 @@ esac"#,
         ] {
             fs::write(&f, &text).unwrap();
             chmod(&f, 0o600);
-            // The message itself does quote it.
+            // The parser's message does not quote it; that of a refused value can.
             let raw = Settings::load(&f).unwrap_err();
-            assert!(raw.contains("FAKEMARKER"), "{text}: {raw}");
+            assert_eq!(raw.contains("FAKEMARKER"), line.is_none(), "{text}: {raw}");
             let c = settings_check(&f, true, &load_settings(&f));
             assert_eq!(c.state, State::Failed);
             let all = format!("{c:?}");

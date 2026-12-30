@@ -6060,6 +6060,16 @@ async fn restarted(
     workspace: &str,
     entries: impl Fn(&Path, &Path, &Path) -> [Option<cosmea::runner::remote::RemoteEntry>; 2],
 ) -> Restarted {
+    restarted_after(url, workspace, false, entries).await
+}
+
+/// `pushed`: the first runner's checkpoint reached its push target before the runner died.
+async fn restarted_after(
+    url: &str,
+    workspace: &str,
+    pushed: bool,
+    entries: impl Fn(&Path, &Path, &Path) -> [Option<cosmea::runner::remote::RemoteEntry>; 2],
+) -> Restarted {
     let srv = serve(url).await;
     let dir = scratch();
     let repo = repo_in(&dir, "repo");
@@ -6068,9 +6078,10 @@ async fn restarted(
     let fork = bare_fork(&dir, "fork.git");
     let other = bare_fork(&dir, "other.git");
     let [first, second] = entries(&bare, &fork, &other);
-    // No repository takes a pack while the first runner works.
+    // No repository takes a pack while the first runner works (0: no limit).
+    let limit = if pushed { "0" } else { "1" };
     for r in [&bare, &fork, &other] {
-        git(r, &["config", "receive.maxInputSize", "1"]);
+        git(r, &["config", "receive.maxInputSize", limit]);
     }
     let answers: Answers = Default::default();
     let fake = stepping_fake(
@@ -6095,7 +6106,8 @@ async fn restarted(
         .as_str()
         .unwrap()
         .to_string();
-    assert!(text.starts_with("saved locally, not pushed"), "{text}");
+    let local = text.starts_with("saved locally, not pushed");
+    assert_eq!(local, !pushed, "{text}");
     a.kill();
     // Every one of them would take a push now.
     for r in [&bare, &fork, &other] {
@@ -6196,6 +6208,28 @@ async fn a_restart_after_push_url_was_added_does_not_push_a_held_git_task_to_it(
     .await
     .nothing_was_pushed()
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_after_push_url_was_changed_says_nothing_of_a_fork_commit_already_pushed() {
+    let Some(url) = pg_url() else { return };
+    let r = restarted_after(&url, "fork", true, |bare, fork, other| {
+        [
+            Some(fork_entry(bare, FORK_URL, fork)),
+            Some(fork_entry(bare, OTHER_FORK_URL, other)),
+        ]
+    })
+    .await;
+    assert_eq!(agent_heads(&r.fork), vec![r.held.clone()]);
+    assert!(refs_of(&r.other).is_empty(), "pushed to the other fork");
+    let log = r.run.log.text();
+    assert!(
+        !log.contains(cosmea::runner::remote::PUSH_TARGET_CHANGED),
+        "{log}"
+    );
+    let posts = format!("{:?}", r.run.posts().await);
+    assert!(posts.contains("was pushed to the fork"), "{posts}");
+    r.run.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

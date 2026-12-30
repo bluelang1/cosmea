@@ -522,27 +522,63 @@ pub fn host_of(url: &str) -> Option<String> {
 /// the same host and path in the form of [`super::matching::normalize_repository`] (no scheme,
 /// user, `.git` or case; `host:path` as `host/path`), a dot after the host dropped. Ports
 /// decide only between two remotes of one scheme (two servers on one host); https and ssh of
-/// one host are the same place whatever port ssh is on. A second name of a host, or a renamed
-/// repository, is not seen here.
+/// one host are the same place whatever port ssh is on. Two second addresses are known: the
+/// hosts of [`SSH_HOSTS`], and `scm/` before the path of an https address (Bitbucket Server;
+/// its ssh addresses have none). Any other second name of a host, or a renamed repository, is
+/// not seen here.
 pub fn same_remote(a: &str, b: &str) -> bool {
-    let key = |url: &str| -> Option<(String, bool, u32)> {
+    struct Key {
+        place: String,
+        /// The place without `scm/` (https only).
+        bare: Option<String>,
+        https: bool,
+        port: u32,
+    }
+    let key = |url: &str| -> Option<Key> {
         let p = split_remote(url)?;
         let host = match p.host {
             Host::Name(h) => h.trim_end_matches('.'),
             Host::V6(h) => h,
             Host::Bad(_) => return None,
-        };
+        }
+        .to_ascii_lowercase();
+        let second = SSH_HOSTS.iter().find(|(h, _)| *h == host);
+        let host = second.map_or(host.as_str(), |(_, first)| first);
         let https = url.starts_with("https://");
         let default = if https { 443 } else { 22 };
-        let port = p.port.and_then(|p| p.parse().ok()).unwrap_or(default);
-        let place = format!("https://{host}/{}", p.path).to_ascii_lowercase();
-        Some((super::matching::normalize_repository(&place), https, port))
+        // A second ssh host is on a port of its own (443): the same server all the same.
+        let port = match p.port.and_then(|p| p.parse().ok()) {
+            Some(n) if https || second.is_none() => n,
+            _ => default,
+        };
+        let path = p.path.to_ascii_lowercase();
+        let place =
+            |path: &str| super::matching::normalize_repository(&format!("https://{host}/{path}"));
+        Some(Key {
+            place: place(&path),
+            bare: path.strip_prefix("scm/").filter(|_| https).map(place),
+            https,
+            port,
+        })
     };
     match (key(a), key(b)) {
-        (Some((pa, ha, na)), Some((pb, hb, nb))) => pa == pb && (ha != hb || na == nb),
+        (Some(a), Some(b)) => {
+            (a.place == b.place
+                || a.bare.as_ref() == Some(&b.place)
+                || b.bare.as_ref() == Some(&a.place))
+                && (a.https != b.https || a.port == b.port)
+        }
         _ => a == b,
     }
 }
+
+/// The second hosts on which the large services answer SSH on port 443, each with the host it
+/// stands for.
+const SSH_HOSTS: [(&str, &str); 3] = [
+    ("ssh.github.com", "github.com"),
+    ("altssh.gitlab.com", "gitlab.com"),
+    ("altssh.bitbucket.org", "bitbucket.org"),
+];
 
 /// The client's own rule on top of the server's: a host that is loopback, link-local, a cloud
 /// metadata service or any bare IP address (every spelling the resolver accepts: `127.0.0.1`,
@@ -2225,6 +2261,54 @@ mod tests {
             (URL, "https://git.example.com/me/repo.git", false),
             (URL, "https://other.example.com/org/repo.git", false),
             (URL, "https://git.example.com/org/repo2.git", false),
+            // The hosts that answer SSH on port 443.
+            (
+                "https://github.com/org/repo.git",
+                "ssh://git@ssh.github.com:443/org/repo.git",
+                true,
+            ),
+            (
+                "git@github.com:org/repo.git",
+                "ssh://git@ssh.github.com:443/org/repo.git",
+                true,
+            ),
+            (
+                "https://gitlab.com/org/repo.git",
+                "ssh://git@altssh.gitlab.com:443/org/repo.git",
+                true,
+            ),
+            (
+                "https://bitbucket.org/org/repo.git",
+                "ssh://git@altssh.bitbucket.org:443/org/repo.git",
+                true,
+            ),
+            (
+                "https://github.com/org/repo.git",
+                "ssh://git@ssh.github.com:443/me/repo.git",
+                false,
+            ),
+            (URL, "ssh://git@ssh.git.example.com/org/repo.git", false),
+            // Bitbucket Server: `scm/` in its https addresses only.
+            (
+                "https://git.example.com/scm/proj/repo.git",
+                "ssh://git@git.example.com:7999/proj/repo.git",
+                true,
+            ),
+            (
+                "https://git.example.com/scm/proj/repo.git",
+                "ssh://git@git.example.com:7999/me/repo.git",
+                false,
+            ),
+            (
+                "https://git.example.com/proj/repo.git",
+                "ssh://git@git.example.com/scm/proj/repo.git",
+                false,
+            ),
+            (
+                "https://git.example.com/scm/repo.git",
+                "ssh://git@git.example.com/scm/repo.git",
+                true,
+            ),
         ] {
             assert_eq!(same_remote(a, b), same, "{a} {b}");
             assert_eq!(same_remote(b, a), same, "{b} {a}");

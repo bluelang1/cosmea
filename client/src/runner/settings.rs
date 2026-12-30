@@ -1719,7 +1719,8 @@ impl Settings {
 
     /// Check settings text (the repository paths are looked at, not opened).
     pub fn parse(text: &str) -> Result<Settings, String> {
-        let raw: Raw = toml::from_str(text).map_err(|e| format!("not valid settings: {e}"))?;
+        let raw: Raw = toml::from_str(text)
+            .map_err(|e| format!("not valid settings: {}", parse_error(text, &e)))?;
         let server = raw
             .server
             .as_deref()
@@ -2118,6 +2119,25 @@ impl Settings {
     /// The repository names and remotes this computer has now (what presence reports).
     pub fn served_repositories(&self) -> Vec<String> {
         served_names(&self.repositories)
+    }
+}
+
+/// The parser's message and where it stopped, without the line it stopped at (toml's own text
+/// quotes that): the line can hold a password. A wrong value inside the message
+/// (`invalid type: string "…"`) is left out too.
+fn parse_error(text: &str, e: &toml::de::Error) -> String {
+    let m = e.message();
+    let said = match (m.find('"'), m.rfind('"')) {
+        (Some(a), Some(b)) if a < b => format!("{}\"…\"{}", &m[..a], &m[b + 1..]),
+        _ => m.to_string(),
+    };
+    match e.span().and_then(|s| text.get(..s.start)) {
+        Some(before) => format!(
+            "TOML parse error at line {}, column {}\n{said}",
+            before.matches('\n').count() + 1,
+            before.rsplit('\n').next().unwrap_or("").chars().count() + 1
+        ),
+        None => said,
     }
 }
 
@@ -3005,6 +3025,52 @@ mod remote_allowlist_tests {
     const UP: &str = "url = \"https://git.example.com/org/repo.git\"\npush = true";
 
     #[test]
+    fn a_settings_error_never_quotes_the_file() {
+        for (entry, said) in [
+            (
+                "pushurl = \"https://bob:hunter2@host/x\"".to_string(),
+                "unknown field `pushurl`",
+            ),
+            (
+                "bundle = \"https://bob:hunter2@host/x\"".to_string(),
+                "invalid type: string",
+            ),
+            (
+                "push_url = \"https://bob:hunter2@host/x".to_string(),
+                "TOML parse error",
+            ),
+        ] {
+            let text = format!("{BASE}[[remote]]\n{UP}\n{entry}\n");
+            let line = text.lines().position(|l| l == entry).unwrap() + 1;
+            let e = Settings::parse(&text).unwrap_err();
+            assert!(!e.contains("hunter2"), "{e}");
+            assert!(e.contains(said), "{e}");
+            let at = format!("not valid settings: TOML parse error at line {line}, column ");
+            assert!(e.starts_with(&at), "{e}");
+        }
+    }
+
+    /// One repository behind two hosts, or at two paths of one host.
+    #[test]
+    fn a_push_url_that_is_the_url_at_a_known_second_address_is_refused() {
+        for (url, push_url) in [
+            (
+                "https://github.com/org/repo.git",
+                "ssh://git@ssh.github.com:443/org/repo.git",
+            ),
+            (
+                "https://git.example.com/scm/proj/repo.git",
+                "ssh://git@git.example.com:7999/proj/repo.git",
+            ),
+        ] {
+            for (a, b) in [(url, push_url), (push_url, url)] {
+                let e = with(&format!("url = {a:?}\npush = true\npush_url = {b:?}")).unwrap_err();
+                assert!(e.contains("push_url is the same repository as url"), "{e}");
+            }
+        }
+    }
+
+    #[test]
     fn a_push_url_is_read_and_absent_by_default() {
         let s = with(&format!(
             "{UP}\npush_url = \"git@git.example.com:me/repo.git\""
@@ -3491,14 +3557,15 @@ mod isolation_settings_tests {
         ))
         .unwrap();
         assert_eq!(set.workers.isolation.cache_mb, 256);
-        for bad in [
-            "cache_mb = 0",
-            "cache_mb = 15",
-            "cache_mb = 65537",
-            "cache_mb = -1",
+        for (bad, said) in [
+            ("cache_mb = 0", "cache_mb"),
+            ("cache_mb = 15", "cache_mb"),
+            ("cache_mb = 65537", "cache_mb"),
+            // Refused by the TOML parser, which says the line.
+            ("cache_mb = -1", "at line 7, column 12\n"),
         ] {
             let e = with(&format!("mode = \"host\"\n{bad}")).unwrap_err();
-            assert!(e.contains("cache_mb"), "{bad}: {e}");
+            assert!(e.contains(said), "{bad}: {e}");
         }
         let dev = with(&format!(
             "mode = \"container\"\nimage = \"ghcr.io/x/w@sha256:{digest}\"\nallow_unreleased_image = true"

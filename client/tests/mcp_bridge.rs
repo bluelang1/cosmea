@@ -669,7 +669,7 @@ async fn task_checkout_errors_are_the_commands_texts() {
         (
             200,
             json!({ "repository": "elsewhere" }),
-            "names the repository \"elsewhere\", which is not in this computer's runner settings",
+            "names the repository \"elsewhere\", which has no [[repositories]] entry in this computer's runner settings",
         ),
         (404, json!({}), "is not on http://127.0.0.1:"),
     ];

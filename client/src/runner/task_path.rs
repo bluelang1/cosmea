@@ -141,11 +141,11 @@ pub fn find(
                 };
                 format!("no local checkout belongs to it. A fork task's work is on the remote its result names{remote}")
             }
-            Some("git") => "the work was not done on this computer, or the settings no longer name it. A git task's work is on its remote, under the result's branch.".into(),
+            Some("git") => "no local checkout belongs to it. A git task's work is on its remote, under the result's branch.".into(),
             _ => "the work was not done on this computer, or the settings no longer name it.".to_string(),
         };
         return Err(format!(
-            "task {task_ref} names the repository {repository:?}, which is not in this computer's runner settings ({}): {why}",
+            "task {task_ref} names the repository {repository:?}, which has no [[repositories]] entry in this computer's runner settings ({}): {why}",
             clean(&settings.to_string_lossy())
         ));
     };
@@ -431,7 +431,9 @@ mod tests {
         let e = of(json!({ "task": { "repository": "other\u{7}" } })).unwrap_err();
         assert!(e.contains("\"other\""), "{e}");
         assert!(
-            e.contains("not in this computer's runner settings (/cfg/runner.toml)"),
+            e.contains(
+                "no [[repositories]] entry in this computer's runner settings (/cfg/runner.toml)"
+            ),
             "{e}"
         );
         // No other repository of the settings is shown.
@@ -441,7 +443,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            e.ends_with("A git task's work is on its remote, under the result's branch."),
+            e.ends_with(": no local checkout belongs to it. A git task's work is on its remote, under the result's branch."),
             "{e}"
         );
     }
@@ -458,7 +460,7 @@ mod tests {
             )
             .unwrap_err()
         };
-        let head = "task core#12 names the repository \"https://x.example.com/o/r\", which is not in this computer's runner settings (/cfg/runner.toml): ";
+        let head = "task core#12 names the repository \"https://x.example.com/o/r\", which has no [[repositories]] entry in this computer's runner settings (/cfg/runner.toml): ";
         assert_eq!(
             e(json!({ "branch": "agent/core-12-0a1b2c3d", "commit": "0123abcd", "remote": FORK })),
             format!("{head}no local checkout belongs to it. A fork task's work is on the remote its result names, under the result's branch: {FORK}")

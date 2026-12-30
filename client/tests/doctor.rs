@@ -1640,7 +1640,7 @@ async fn runner_status_task_says_when_the_repository_is_not_here_or_not_named() 
     for (repository, said) in [
         (
             json!("elsewhere"),
-            "\"elsewhere\", which is not in this computer's runner settings",
+            "\"elsewhere\", which has no [[repositories]] entry in this computer's runner settings",
         ),
         (Value::Null, "names no repository"),
     ] {
