@@ -441,7 +441,8 @@ ssh エージェントに読み込まれていないパスフレーズ付きの�
   `[{task, ageSecs}]`、`keptBranches`: `[{task, branch, ageSecs}]`、古い順)、
   `leaseFilesOtherTeams`(もう監視していないチームのリースファイルの `team#n`)。
 - `remotes`(`[{url, name, push, mirrorBytes, lastFetch, lastPush}]`、後ろの 2 つは
-  `{at, result}` で、`result` は `ok`、`ref missing`、`timed out`、`too large`、`failed` の
+  `{at, result}` で、`result` は `ok`、`ref missing`、`timed out`、`too large`、`failed`、
+  `failed at pushUrl`(`push_url` からチェックポイントを取得できなかった)の
   いずれか、または `null`。`push_url` のあるエントリには `pushUrl` もあります)、`mirrorsRemoved`。ワーカーの状態に `fetching` と `pushing` が加わります。
 - ワーカーごとの `checkpoints`(`{count, lastAt, lastPushed}` または `null`)と `continuedFrom`
   (ワークツリーの開始点になったチェックポイントの試行、または `null`)。ワーカーの状態に

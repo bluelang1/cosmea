@@ -437,6 +437,7 @@ prints one JSON object (text fields without control characters):
   first), `leaseFilesOtherTeams` (`team#n` of lease files of teams no longer watched).
 - `remotes` (`[{url, name, push, mirrorBytes, lastFetch, lastPush}]`, the last two
   `{at, result}` with `result` one of `ok`, `ref missing`, `timed out`, `too large`, `failed`,
+  `failed at pushUrl` (a checkpoint could not be fetched from the `push_url`),
   or `null`; an entry with a `push_url` also has `pushUrl`), `mirrorsRemoved`. Worker states add `fetching` and `pushing`.
 - per worker `checkpoints` (`{count, lastAt, lastPushed}` or `null`) and
   `continuedFrom` (the attempt whose checkpoint the worktree started at, or `null`). Worker

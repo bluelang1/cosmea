@@ -420,7 +420,8 @@ ssh 에이전트에 올라가 있지 않은 암호(passphrase) 걸린 키이면 
   `[{task, ageSecs}]`, `keptBranches`: `[{task, branch, ageSecs}]`, 오래된 순),
   `leaseFilesOtherTeams`(더 이상 지켜보지 않는 팀의 리스 파일의 `team#n`).
 - `remotes`(`[{url, name, push, mirrorBytes, lastFetch, lastPush}]`, 뒤의 두 개는
-  `{at, result}`이며 `result`는 `ok`, `ref missing`, `timed out`, `too large`, `failed` 중 하나,
+  `{at, result}`이며 `result`는 `ok`, `ref missing`, `timed out`, `too large`, `failed`,
+  `failed at pushUrl`(`push_url`에서 체크포인트를 가져오지 못함) 중 하나,
   또는 `null`. `push_url`이 있는 항목에는 `pushUrl`도 있음), `mirrorsRemoved`. 워커 상태에 `fetching`과 `pushing`이 추가됩니다.
 - 워커별 `checkpoints`(`{count, lastAt, lastPushed}` 또는 `null`)와 `continuedFrom`(워크트리가
   시작한 체크포인트의 시도, 또는 `null`). 워커 상태에 `checkpoint`가 추가됩니다.
