@@ -1156,6 +1156,12 @@ async fn a_git_checkpoint_must_still_name_the_tasks_own_repository() {
     let body = json!({ "leaseEpoch": e, "checkpoint": { "remote": FORK, "branch": "agent/a", "commit": SHA1_A } });
     let r = report(app, ta, tm, local, body).await;
     assert_eq!(r.status, 422, "{}", r.body);
+    assert!(
+        r.body
+            .contains("checkpoint.remote goes with a git or fork workspace only"),
+        "{}",
+        r.body
+    );
     // A fork's checkpoint is not a git task's: it hides when the task becomes a git task.
     let fork = add(
         app,
@@ -1332,7 +1338,7 @@ async fn a_fork_result_carries_its_remote_and_other_kinds_refuse_one() {
         assert_eq!(r.status, 200, "{}", r.body);
         assert!(r.json()["task"]["result"].get("remote").is_none());
     }
-    // A fork task: checked like the attempt report's.
+    // A fork task: checked like `repository`.
     let n = add(
         app,
         ta,
@@ -1349,10 +1355,14 @@ async fn a_fork_result_carries_its_remote_and_other_kinds_refuse_one() {
         "has space",
         "",
         long.as_str(),
+        "--upload-pack=x",
+        "/srv/x",
     ] {
-        let r = op(app, ta, tm, n, "submit", result(e, Some(bad))).await;
-        assert_eq!(r.status, 422, "{bad}: {}", r.body);
-        assert!(r.body.contains("result.remote"), "{bad}: {}", r.body);
+        for name in ["submit", "done"] {
+            let r = op(app, ta, tm, n, name, result(e, Some(bad))).await;
+            assert_eq!(r.status, 422, "{name} {bad}: {}", r.body);
+            assert!(r.body.contains("result.remote"), "{name} {bad}: {}", r.body);
+        }
     }
     let r = op(app, ta, tm, n, "submit", result(e, Some(FORK))).await;
     assert_eq!(r.status, 200, "{}", r.body);
@@ -1374,6 +1384,17 @@ async fn a_fork_result_carries_its_remote_and_other_kinds_refuse_one() {
     assert!(res.to_string().contains(FORK), "{res}");
     // A second result replaces it, and one without a remote leaves none behind.
     let r = op(app, tc, tm, n, "reject", json!({ "reason": "again" })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(show(app, ta, tm, n).await["result"]["remote"], FORK);
+    // Edited to a git task it says nothing of a remote; as a fork task again it does.
+    let r = op(app, ta, tm, n, "edit", json!({ "workspace": "git" })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let v = show(app, ta, tm, n).await;
+    assert_eq!(v["result"]["branch"], "agent/a");
+    assert!(v["result"].get("remote").is_none(), "{v}");
+    let list = call(app, ta, "GET", &path, None).await.json();
+    assert!(of(&list)["result"].get("remote").is_none());
+    let r = op(app, ta, tm, n, "edit", json!({ "workspace": "fork" })).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(show(app, ta, tm, n).await["result"]["remote"], FORK);
     let e = claim(app, ta, tm, n).await;

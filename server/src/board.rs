@@ -3258,12 +3258,14 @@ impl TaskBody {
                 "result.noChanges goes with submit only",
             ));
         }
-        // The rule of the attempt report's `result.remote`; the task's kind is checked with the
-        // task, before the store's write.
-        let result_remote = self.result.as_ref().and_then(|r| r.remote.clone());
-        if let Some(remote) = &result_remote {
-            meta::check_remote(remote).map_err(BoardError::invalid)?;
-        }
+        // The rule of `repository` and `checkpoint.remote`: a reader gives it to git. The
+        // task's kind is checked with the task, before the store's write.
+        let result_remote = self
+            .result
+            .as_ref()
+            .and_then(|r| r.remote.as_deref())
+            .map(|r| meta::check_git_remote("result.remote", r).map_err(BoardError::invalid))
+            .transpose()?;
         let allowed_paths = match &self.allowed_paths {
             Some(list) => {
                 routing("allowedPaths")?;

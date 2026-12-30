@@ -387,7 +387,7 @@ pub struct TaskExt {
     /// (another account's bundle attempt only; see [`no_changes_refusal`]).
     pub no_changes: bool,
     /// done / submit: `result.remote`, where the result's branch was pushed (a `fork` task
-    /// only; checked with [`check_remote`]). Kept in `task_meta`: the store's result has no
+    /// only; checked with [`check_git_remote`]). Kept in `task_meta`: the store's result has no
     /// such field.
     pub result_remote: Option<String>,
     /// add / edit: where another account's work may write (checked patterns; `[]`
@@ -4150,8 +4150,9 @@ pub async fn report(
             }
         }
     }
-    // A checkpoint's remote is the task's own repository (a `git` workspace) or
-    // nothing; a `local` or `none` workspace has no remote to continue from.
+    // A checkpoint's remote is the task's own repository (a `git` workspace), the runner's
+    // fork (a `fork` workspace) or nothing; a `local` or `none` workspace has no remote to
+    // continue from.
     if let Some(remote) = b
         .checkpoint
         .location
@@ -4172,7 +4173,7 @@ pub async fn report(
         let fork = ws.as_deref() == Some("fork");
         if !fork && ws.as_deref() != Some("git") {
             return Err(StoreError::Invalid(format!(
-                "#{n}: checkpoint.remote goes with a git workspace only (this task's is {}): leave it out",
+                "#{n}: checkpoint.remote goes with a git or fork workspace only (this task's is {}): leave it out",
                 ws.as_deref().unwrap_or("local")
             )));
         }
@@ -4663,7 +4664,7 @@ pub async fn decorate_tasks(
            EXISTS (SELECT 1 FROM @@.artifacts ba WHERE ba.task_uid = m.task_uid AND ba.kind = 'base' AND ba.state = 'stored'),
            (SELECT nx.no_changes FROM @@.task_attempts nx WHERE nx.task_uid = m.task_uid
               AND nx.outcome IN ('submitted','done','rejected') ORDER BY nx.n DESC LIMIT 1),
-           m.allowed_paths, m.result_remote
+           m.allowed_paths, CASE WHEN m.workspace = 'fork' THEN m.result_remote END AS result_remote
          FROM @@.task_meta m LEFT JOIN @@.accounts a ON a.uid = m.issuer_account_uid
          LEFT JOIN @@.runners r ON r.uid = m.issuer_runner_uid
          LEFT JOIN @@.accounts sa ON sa.uid = m.supervisor_uid
@@ -4692,7 +4693,8 @@ pub async fn decorate_tasks(
     .await
     .map_err(|e| db_err(db, e))?;
     let mut by_id = std::collections::HashMap::new();
-    // Where a `fork` task's result was pushed, shown inside `result` beside branch and commit.
+    // Where a `fork` task's result was pushed, shown inside `result` beside branch and commit
+    // (not selected for another workspace: an edit may have left one behind).
     let mut result_remotes = std::collections::HashMap::new();
     for r in &rows {
         let f = || -> Result<(String, Map<String, Value>), sqlx::Error> {
