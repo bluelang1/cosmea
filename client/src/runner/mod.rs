@@ -417,6 +417,9 @@ fn apply_plan(
 #[serde(rename_all = "camelCase")]
 pub struct RemoteStatus {
     pub url: String,
+    /// Where `fork` tasks of `url` are pushed (left out for an entry that serves `git` tasks).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub push_url: Option<String>,
     pub name: Option<String>,
     pub push: bool,
     /// This runner relays its account's bundle tasks for this remote
@@ -782,6 +785,7 @@ impl Runner {
                 .iter()
                 .map(|r| RemoteStatus {
                     url: r.url.clone(),
+                    push_url: r.push_url.clone(),
                     name: r.name.clone(),
                     push: r.push,
                     bundle: r.bundle,
@@ -2491,7 +2495,8 @@ impl Runner {
         Ok(out)
     }
 
-    /// The allowlisted remote whose mirror is `repo` (a `git` task's repository).
+    /// The allowlisted remote whose mirror is `repo` (a `git` or `fork` task's repository). It
+    /// says nothing about where the task's work may go: [`remote::push_allowed`] does.
     #[cfg(unix)]
     fn remote_of_mirror(&self, repo: &std::path::Path) -> Option<remote::RemoteEntry> {
         let w = self.work.as_ref()?;
@@ -2500,7 +2505,6 @@ impl Runner {
             .remotes
             .iter()
             .find(|e| cache.join(e.mirror_name()) == repo)
-            .filter(|e| e.push)
             .cloned()
     }
 
@@ -2508,7 +2512,8 @@ impl Runner {
     /// (recorded in the lease file, still the branch's head) when it is not on the remote yet:
     /// the push scan from the task's start (its `refs/cosmea/task/<dir>` ref; none: no push),
     /// the same push (a fast-forward of the runner's own branch), then the location on the
-    /// attempt, fenced by the epoch the server says this runner still holds.
+    /// attempt, fenced by the epoch the server says this runner still holds. Only to the push
+    /// target recorded at the claim, while `entry` still gives it ([`remote::push_allowed`]).
     #[cfg(unix)]
     async fn push_at_restart(
         &self,
@@ -2519,12 +2524,16 @@ impl Runner {
         commit: &str,
     ) {
         let Some(w) = self.work.as_ref() else { return };
-        let (m, e, b, h) = (
-            mirror.to_path_buf(),
-            entry.clone(),
-            d.branch.clone(),
-            commit.to_string(),
-        );
+        let claimed = d.record.push_target.as_ref();
+        let Some(to) = remote::push_allowed(claimed, Some(entry)) else {
+            // `push = false` with the same target is no change: nothing was to be pushed.
+            if entry.push || claimed.is_some_and(|t| *t != entry.push_target()) {
+                self.log
+                    .warn(format!("{}: {}", d.task(), remote::PUSH_TARGET_CHANGED));
+            }
+            return;
+        };
+        let (m, b, h) = (mirror.to_path_buf(), d.branch.clone(), commit.to_string());
         let dir_name = d
             .path
             .file_name()
@@ -2569,7 +2578,7 @@ impl Runner {
                     file.chars().take(200).collect::<String>()
                 ));
             }
-            remote::push_branch_after(&m, &e, &b, &h, prev.as_deref(), &limits)
+            remote::push_branch_after(&m, &to, &b, &h, prev.as_deref(), &limits)
                 .map_err(|x| format!("{x:?}").chars().take(300).collect::<String>())?;
             Ok(true)
         })
@@ -2586,7 +2595,7 @@ impl Runner {
                 ));
                 let body = serde_json::json!({
                     "leaseEpoch": epoch,
-                    "checkpoint": { "remote": entry.url, "branch": d.branch, "commit": commit },
+                    "checkpoint": { "remote": entry.push_address(), "branch": d.branch, "commit": commit },
                 });
                 let path = format!("/v1/teams/{}/tasks/{}/attempt", d.team, d.seq);
                 match self.api.post_json_authed(&path, &self.token, &body).await {
@@ -2645,8 +2654,8 @@ impl Runner {
                 Some(epoch) if epoch == l.epoch => {
                     let extra = match (l.commit.clone(), local::known_repo(&d.record, &repos)) {
                         (Some(c), Some(r)) => {
-                            // The runner's own commit, already made, goes to the
-                            // task's repository before the release (never a new commit).
+                            // The runner's own commit, already made, goes to the task's
+                            // push target before the release (never a new commit).
                             if let Some(e) = self.remote_of_mirror(r) {
                                 self.push_at_restart(d, l.epoch, r, &e, &c).await;
                             }
@@ -2671,14 +2680,26 @@ impl Runner {
                             })
                             .await
                             .unwrap_or((None, false));
+                            let place = match &d.record.push_target {
+                                _ if !pushed => "not pushed".to_string(),
+                                Some(t) if t.workspace == remote::PushKind::Fork => {
+                                    format!("and was pushed to the fork {}", t.address)
+                                }
+                                _ => "and was pushed to the task's repository".to_string(),
+                            };
                             (head.as_deref() == Some(c.as_str())).then(|| {
                                 format!(
-                                    "The runner's commit {} made before the restart is kept on branch {} on its computer ({}).",
+                                    "The runner's commit {} made before the restart is kept on branch {} on its computer ({place}).",
                                     &c[..c.len().min(12)],
                                     d.branch,
-                                    if pushed { "and was pushed to the task's repository" } else { "not pushed" }
                                 )
                             })
+                        }
+                        // The entry is gone from the settings: no push, and no git there.
+                        (Some(_), None) if d.record.push_target.is_some() => {
+                            self.log
+                                .warn(format!("{}: {}", d.task(), remote::PUSH_TARGET_CHANGED));
+                            None
                         }
                         _ => None,
                     };

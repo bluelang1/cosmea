@@ -3836,6 +3836,7 @@ fn plant_tampered(work: &Path, owner: &cosmea::runner::local::Owner, repo: &Path
         branch: format!("agent/{TEAM}-{seq}-0a1b2c3d"),
         repository: repo.to_path_buf(),
         owner: o.clone(),
+        push_target: None,
     };
     // A task the server does not have (404): left as it is. One of another runner: never ours.
     for (seq, o) in [
