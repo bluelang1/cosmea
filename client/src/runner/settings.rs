@@ -133,6 +133,11 @@
 //! name = "example-repo"
 //! push = true     # required: true = the runner pushes the agent's commits there by itself
 //! commands = ["cargo test"]
+//! # With `push_url` the entry serves `fork` tasks instead of `git` tasks: fetched from `url`,
+//! # which is never pushed to; the `agent/…` branches go to `push_url`, your own fork. The same
+//! # rules as `url` (`allow_internal` covers both); needs `push = true`, not with `bundle`. No
+//! # repository may be in two entries, or be both `url` and `push_url`, in any spelling.
+//! # push_url = "https://git.example.com/you/example-repo.git"
 //! # Relay this account's write-only (`bundle`) tasks whose repository is this
 //! # entry's `name`: export their base from the mirror and land each result as a new branch
 //! # `agent/<team>-<n>-<hex>` in the mirror (local only: nothing is pushed, nothing runs).
@@ -514,6 +519,8 @@ fn one_gib_in_mib() -> u64 {
 #[serde(deny_unknown_fields)]
 struct RawRemote {
     url: String,
+    /// Where the work of `fork` tasks is pushed; with it the entry serves no `git` task.
+    push_url: Option<String>,
     name: Option<String>,
     /// No default: every entry says whether the runner's commits leave this computer.
     push: Option<bool>,
@@ -2115,13 +2122,14 @@ impl Settings {
 }
 
 /// The `[[remote]]` entries, checked: the strict remote rule and the internal-host
-/// rule ([`super::remote::check_entry_url`]; the credential rules are part of it), no two
-/// entries for one URL (or one mirror), products among those offered, the permission keys as
-/// for a repository.
+/// rule ([`super::remote::check_entry_url`]; the credential rules are part of it) for `url` and
+/// `push_url`, no repository in two places ([`super::remote::same_remote`]), products among
+/// those offered, the permission keys as for a repository.
 fn remotes_of(
     raw: &[RawRemote],
     offered: &BTreeSet<String>,
 ) -> Result<Vec<super::remote::RemoteEntry>, String> {
+    use super::remote::same_remote;
     if raw.len() > MAX_REMOTES {
         return Err(format!("remote: at most {MAX_REMOTES} entries"));
     }
@@ -2134,6 +2142,34 @@ fn remotes_of(
             .any(|o| o.url == url || o.mirror_name() == super::remote::mirror_name(&url))
         {
             return Err(format!("remote: {url} is listed twice"));
+        }
+        // The message never repeats the value: it could hold a credential.
+        let push_url = match &r.push_url {
+            None => None,
+            Some(p) => Some(
+                super::remote::check_entry_url(p, r.allow_internal)
+                    .map_err(|e| format!("remote: {url}: push_url: {e}"))?,
+            ),
+        };
+        if push_url.as_deref().is_some_and(|p| same_remote(p, &url)) {
+            return Err(format!(
+                "remote: {url}: push_url is the same repository as url: name your own fork, or leave push_url out"
+            ));
+        }
+        // No repository is in two entries, as `url` or `push_url`, in any spelling: one place
+        // would be both what is only read and what is pushed to.
+        for o in &out {
+            for (mine, address) in [("url", Some(&url)), ("push_url", push_url.as_ref())] {
+                for (theirs, other) in [("url", Some(&o.url)), ("push_url", o.push_url.as_ref())] {
+                    if let (Some(a), Some(b)) = (address, other) {
+                        if same_remote(a, b) {
+                            return Err(format!(
+                                "remote: {url}: {mine} is the same repository as the {theirs} of another entry"
+                            ));
+                        }
+                    }
+                }
+            }
         }
         if let Some(n) = &r.name {
             if !team_ok(n) || n.len() > 64 {
@@ -2160,6 +2196,14 @@ fn remotes_of(
                 "remote: {url}: say push = true (the runner pushes its commits there by itself, before any person looks) or push = false (commits stay on this computer)"
             ));
         };
+        if push_url.is_some() && !push {
+            return Err(format!("remote: {url}: push_url goes with push = true"));
+        }
+        if push_url.is_some() && r.bundle {
+            return Err(format!(
+                "remote: {url}: push_url and bundle = true do not go together"
+            ));
+        }
         // The relay of this account's bundle tasks (opt-in, local landing).
         match r.land.as_deref() {
             None | Some("local") => {}
@@ -2244,6 +2288,8 @@ fn remotes_of(
             check,
             scans: r.scans,
             test_path: None,
+            push_url,
+            test_push_path: None,
         });
     }
     Ok(out)
@@ -2954,6 +3000,149 @@ mod remote_allowlist_tests {
         assert!(Settings::parse(&format!("{BASE}git_timeout_secs = 1\n")).is_err());
         assert!(Settings::parse(&format!("{BASE}mirror_max_mb = 0\n")).is_err());
         assert!(Settings::parse(&format!("{BASE}mirror_keep_days = 0\n")).is_err());
+    }
+
+    const UP: &str = "url = \"https://git.example.com/org/repo.git\"\npush = true";
+
+    #[test]
+    fn a_push_url_is_read_and_absent_by_default() {
+        let s = with(&format!(
+            "{UP}\npush_url = \"git@git.example.com:me/repo.git\""
+        ))
+        .unwrap();
+        let r = &s.remotes[0];
+        assert_eq!(
+            r.push_url.as_deref(),
+            Some("git@git.example.com:me/repo.git")
+        );
+        assert!(r.is_fork());
+        assert_eq!(r.test_push_path, None);
+        let s = with(UP).unwrap();
+        assert_eq!(s.remotes[0].push_url, None);
+        // `allow_internal` covers both addresses.
+        assert!(with(
+            "url = \"https://git.example.com/org/repo.git\"\npush = true\nallow_internal = true\npush_url = \"https://localhost/me/repo.git\""
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn a_push_url_that_is_the_url_in_any_spelling_is_refused() {
+        for same in [
+            "https://git.example.com/org/repo.git",
+            "https://git.example.com/org/repo",
+            "https://git.example.com/org/repo.GIT",
+            "https://Git.Example.COM/org/repo.git",
+            "https://git.example.com./org/repo.git",
+            "https://git.example.com:443/org/repo.git",
+            "https://me@git.example.com/org/repo.git",
+            "ssh://git@git.example.com/org/repo.git",
+            "ssh://git@git.example.com:22/org/repo",
+            "ssh://git@git.example.com:2222/org/repo.git",
+            "git@git.example.com:org/repo.git",
+            "git@git.example.com:Org/Repo",
+        ] {
+            let e = with(&format!("{UP}\npush_url = {same:?}")).unwrap_err();
+            assert_eq!(
+                e,
+                "remote: https://git.example.com/org/repo.git: push_url is the same repository as url: name your own fork, or leave push_url out",
+                "{same}"
+            );
+        }
+        // A trailing slash is refused by the remote rule itself.
+        let e = with(&format!(
+            "{UP}\npush_url = \"https://git.example.com/org/repo.git/\""
+        ))
+        .unwrap_err();
+        assert!(e.contains(": push_url: "), "{e}");
+    }
+
+    #[test]
+    fn a_push_url_follows_the_rules_of_url() {
+        let pass = concat!("https://bob:", "hunter2", "@git.example.com/me/repo.git");
+        for bad in [
+            pass,
+            "file:///srv/git/repo.git",
+            "/srv/git/repo.git",
+            "--upload-pack=touch",
+            "",
+            "http://git.example.com/me/repo.git",
+            "https://localhost/me/repo.git",
+            "https://10.0.0.8/me/repo.git",
+        ] {
+            let e = with(&format!("{UP}\npush_url = {bad:?}")).unwrap_err();
+            assert!(
+                e.starts_with("remote: https://git.example.com/org/repo.git: push_url: "),
+                "{bad}: {e}"
+            );
+            assert!(!e.contains("hunter2"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_push_url_needs_push_and_no_bundle() {
+        let e = with("url = \"https://git.example.com/org/repo.git\"\npush = false\npush_url = \"https://git.example.com/me/repo.git\"").unwrap_err();
+        assert_eq!(
+            e,
+            "remote: https://git.example.com/org/repo.git: push_url goes with push = true"
+        );
+        let e = with(&format!(
+            "{UP}\nname = \"repo\"\nbundle = true\npush_url = \"https://git.example.com/me/repo.git\""
+        ))
+        .unwrap_err();
+        assert_eq!(
+            e,
+            "remote: https://git.example.com/org/repo.git: push_url and bundle = true do not go together"
+        );
+    }
+
+    #[test]
+    fn no_address_is_in_two_entries_in_any_spelling() {
+        let two = |a: &str, b: &str| {
+            Settings::parse(&format!(
+                "{BASE}[[remote]]\npush = true\n{a}\n[[remote]]\npush = true\n{b}\n"
+            ))
+        };
+        let up = "url = \"https://git.example.com/org/repo.git\"";
+        let up_fork = "url = \"https://git.example.com/org/repo.git\"\npush_url = \"https://git.example.com/me/repo.git\"";
+        // Two entries of one URL in two spellings.
+        for b in [
+            "url = \"https://git.example.com/org/repo\"",
+            "url = \"git@git.example.com:org/repo.git\"",
+            "url = \"https://GIT.example.com/org/repo.git\"\npush_url = \"https://git.example.com/me/repo.git\"",
+        ] {
+            let e = two(up, b).unwrap_err();
+            assert!(
+                e.ends_with(": url is the same repository as the url of another entry"),
+                "{b}: {e}"
+            );
+        }
+        assert!(two(up, up).unwrap_err().ends_with("is listed twice"));
+        // A push_url that is another entry's url (either order) or push_url.
+        let mine = "url = \"git@git.example.com:me/repo\"";
+        let e = two(mine, up_fork).unwrap_err();
+        assert_eq!(
+            e,
+            "remote: https://git.example.com/org/repo.git: push_url is the same repository as the url of another entry"
+        );
+        let e = two(up_fork, mine).unwrap_err();
+        assert_eq!(
+            e,
+            "remote: git@git.example.com:me/repo: url is the same repository as the push_url of another entry"
+        );
+        let other = "url = \"https://git.example.com/other/repo.git\"\npush_url = \"ssh://git@git.example.com/me/repo\"";
+        let e = two(up_fork, other).unwrap_err();
+        assert_eq!(
+            e,
+            "remote: https://git.example.com/other/repo.git: push_url is the same repository as the push_url of another entry"
+        );
+        // Different repositories, and two servers on two ports of one host, stay allowed.
+        assert!(two(up_fork, "url = \"https://git.example.com/org/two.git\"").is_ok());
+        assert!(two(
+            "url = \"https://git.example.com:8443/org/repo.git\"",
+            "url = \"https://git.example.com:9443/org/repo.git\""
+        )
+        .is_ok());
     }
 
     /// `[review] timeout_secs`: 10 minutes by default, 1 to 86400 seconds.

@@ -2073,6 +2073,7 @@ impl Runner {
     fn evaluate(&mut self, v: TaskView) {
         let key = (v.team.clone(), v.seq);
         let d = matching::decide_with(&v, &self.serves, &self.foreign, matching::BUNDLE_JOBS_BUILT);
+        let d = matching::without_fork_jobs(d);
         let prev = self.decisions.get(&key);
         if prev == Some(&d) {
             if v.state == "open" {

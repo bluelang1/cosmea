@@ -161,9 +161,49 @@ pub struct RemoteEntry {
     /// ([`RemoteEntry::for_tests`]) can.
     #[doc(hidden)]
     pub test_path: Option<PathBuf>,
+    /// `push_url`: this entry serves `fork` tasks (fetched from `url`, pushed only here), and
+    /// no `git` task. None: it serves `git` tasks, fetched from and pushed to `url`. Never the
+    /// same repository as `url` ([`same_remote`]).
+    pub push_url: Option<String>,
+    /// Tests only: the local bare repository that stands in for `push_url`, as `test_path`
+    /// does for `url` ([`RemoteEntry::fork_for_tests`]).
+    #[doc(hidden)]
+    pub test_push_path: Option<PathBuf>,
 }
 
 impl RemoteEntry {
+    /// Whether this entry serves `fork` tasks (it has a `push_url`) and not `git` tasks.
+    pub fn is_fork(&self) -> bool {
+        self.push_url.is_some()
+    }
+
+    /// The configured address every push goes to, for reports and comparisons: `push_url`, or
+    /// `url` when there is none.
+    pub fn push_address(&self) -> &str {
+        self.push_url.as_deref().unwrap_or(&self.url)
+    }
+
+    /// What git is given as the remote of a push. For an entry with a `push_url` it is never
+    /// the place `url` stands for.
+    pub fn push_git_url(&self) -> String {
+        match (&self.push_url, &self.test_push_path) {
+            (None, _) => self.git_url(),
+            (Some(_), Some(p)) => format!("file://{}", p.display()),
+            (Some(u), None) => u.clone(),
+        }
+    }
+
+    /// Tests only: an entry with a `push_url` whose git calls go to two local bare
+    /// repositories: `bare` for `url`, `push_bare` for `push_url`.
+    #[doc(hidden)]
+    pub fn fork_for_tests(url: &str, bare: &Path, push_url: &str, push_bare: &Path) -> RemoteEntry {
+        RemoteEntry {
+            push_url: Some(push_url.to_string()),
+            test_push_path: Some(push_bare.to_path_buf()),
+            ..RemoteEntry::for_tests(url, bare)
+        }
+    }
+
     /// The mirror's directory name: `<16 hex>.git`, a 64-bit FNV-1a hash of the URL.
     pub fn mirror_name(&self) -> String {
         mirror_name(&self.url)
@@ -192,6 +232,8 @@ impl RemoteEntry {
             check: None,
             scans: true,
             test_path: Some(bare.to_path_buf()),
+            push_url: None,
+            test_push_path: None,
         }
     }
 
@@ -390,6 +432,32 @@ pub fn host_of(url: &str) -> Option<String> {
     match split_remote(url)?.host {
         Host::Name(h) | Host::V6(h) => Some(h.to_ascii_lowercase()),
         Host::Bad(_) => None,
+    }
+}
+
+/// Whether two remotes that passed [`check_git_remote`] are one repository in two spellings:
+/// the same host and path in the form of [`super::matching::normalize_repository`] (no scheme,
+/// user, `.git` or case; `host:path` as `host/path`), a dot after the host dropped. Ports
+/// decide only between two remotes of one scheme (two servers on one host); https and ssh of
+/// one host are the same place whatever port ssh is on. A second name of a host, or a renamed
+/// repository, is not seen here.
+pub fn same_remote(a: &str, b: &str) -> bool {
+    let key = |url: &str| -> Option<(String, bool, u32)> {
+        let p = split_remote(url)?;
+        let host = match p.host {
+            Host::Name(h) => h.trim_end_matches('.'),
+            Host::V6(h) => h,
+            Host::Bad(_) => return None,
+        };
+        let https = url.starts_with("https://");
+        let default = if https { 443 } else { 22 };
+        let port = p.port.and_then(|p| p.parse().ok()).unwrap_or(default);
+        let place = format!("https://{host}/{}", p.path).to_ascii_lowercase();
+        Some((super::matching::normalize_repository(&place), https, port))
+    };
+    match (key(a), key(b)) {
+        (Some((pa, ha, na)), Some((pb, hb, nb))) => pa == pb && (ha != hb || na == nb),
+        _ => a == b,
     }
 }
 
@@ -1931,6 +1999,46 @@ mod tests {
     }
 
     const URL: &str = "https://git.example.com/org/repo.git";
+
+    #[test]
+    fn a_fork_entry_fetches_from_url_and_pushes_to_push_url_only() {
+        const FORK: &str = "git@git.example.com:me/repo.git";
+        let e = RemoteEntry::for_tests(URL, Path::new("/up"));
+        assert!(!e.is_fork());
+        assert_eq!(e.push_address(), URL);
+        assert_eq!(e.push_git_url(), e.git_url());
+        let mut f = RemoteEntry::fork_for_tests(URL, Path::new("/up"), FORK, Path::new("/fork"));
+        assert!(f.is_fork());
+        assert_eq!(f.push_address(), FORK);
+        assert_eq!(f.git_url(), "file:///up");
+        assert_eq!(f.push_git_url(), "file:///fork");
+        // The mirror is the one of `url`.
+        assert_eq!(f.mirror_name(), e.mirror_name());
+        // A missing test path never falls back to the place of `url`.
+        f.test_push_path = None;
+        assert_eq!(f.push_git_url(), FORK);
+        f.test_path = None;
+        assert_eq!((f.git_url(), f.push_git_url()), (URL.into(), FORK.into()));
+    }
+
+    #[test]
+    fn one_repository_is_recognised_in_every_spelling() {
+        for (a, b, same) in [
+            (URL, "https://git.example.com/org/repo", true),
+            (URL, "git@GIT.example.com:Org/Repo.GIT", true),
+            (URL, "ssh://git@git.example.com:2222/org/repo.git", true),
+            (URL, "https://git.example.com.:443/org/repo", true),
+            (URL, "https://git.example.com:8443/org/repo.git", false),
+            ("ssh://git@[fe80::1]:22/r.git", "ssh://[fe80::1]/r", true),
+            ("ssh://git@[fe80::1]/r.git", "ssh://git@[fe80::2]/r", false),
+            (URL, "https://git.example.com/me/repo.git", false),
+            (URL, "https://other.example.com/org/repo.git", false),
+            (URL, "https://git.example.com/org/repo2.git", false),
+        ] {
+            assert_eq!(same_remote(a, b), same, "{a} {b}");
+            assert_eq!(same_remote(b, a), same, "{b} {a}");
+        }
+    }
 
     #[test]
     fn production_entries_never_reach_a_local_path() {
