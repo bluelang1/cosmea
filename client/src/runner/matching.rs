@@ -320,18 +320,6 @@ impl Take {
 
 pub type Decision = Result<Take, Skip>;
 
-/// `d`, with a `fork` task held back: its jobs are not built yet, and the code of a `git` job
-/// would push the work to the task's repository. The runner applies it to every decision, so
-/// no `fork` task is claimed.
-pub fn without_fork_jobs(d: Decision) -> Decision {
-    match d {
-        Ok(t) if t.workspace == Workspace::Fork => Err(Skip::WorkspaceNotServed(
-            "fork (fork jobs are not built yet)".into(),
-        )),
-        d => d,
-    }
-}
-
 /// A repository name or remote reduced for comparison: no scheme, no user, no `.git`, no
 /// trailing slash, scp-like `host:path` as `host/path`, lower case.
 /// `https://Git.Example.com/Org/Repo.git` and `git@git.example.com:org/repo` are the same.
@@ -914,24 +902,6 @@ mod tests {
             assert_eq!(decide(&t, &s), Err(Skip::NotOwnTask), "{class:?}");
             let d = decide_with(&t, &s, &all, true);
             assert!(matches!(d, Err(Skip::Foreign(_))), "{class:?}: {d:?}");
-        }
-    }
-
-    #[test]
-    fn a_fork_task_is_held_back_before_the_claim_while_its_jobs_are_not_built() {
-        let d = without_fork_jobs(decide(&fork_task(REMOTE), &serves_fork()));
-        let e = d.unwrap_err();
-        assert_eq!(
-            e.to_string(),
-            "workspace fork (fork jobs are not built yet) is not served here"
-        );
-        // Every other decision passes unchanged.
-        for d in [
-            decide(&task(), &serves()),
-            decide(&git_task(REMOTE), &serves()),
-            decide(&fork_task(REMOTE), &serves()),
-        ] {
-            assert_eq!(without_fork_jobs(d.clone()), d);
         }
     }
 

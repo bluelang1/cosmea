@@ -5803,6 +5803,506 @@ async fn a_runner_stopping_pushes_its_unpushed_checkpoint_before_the_release() {
     remove_scratch(&rdir);
 }
 
+// ── The fork workspace: fetched from the repository, pushed only to `push_url` ──
+
+/// The runner's own fork of REMOTE_URL, and somebody's other fork.
+const FORK_URL: &str = "git@git.example.com:example-me/remote-repo.git";
+const OTHER_FORK_URL: &str = "https://git.example.com/example-you/remote-repo.git";
+
+/// An empty bare repository under `dir` standing in for a fork.
+fn bare_fork(dir: &Path, name: &str) -> PathBuf {
+    git(dir, &["init", "-q", "--bare", name]);
+    dir.join(name)
+}
+
+fn fork_entry(bare: &Path, url: &str, fork: &Path) -> cosmea::runner::remote::RemoteEntry {
+    cosmea::runner::remote::RemoteEntry::fork_for_tests(REMOTE_URL, bare, url, fork)
+}
+
+fn git_entry(bare: &Path) -> cosmea::runner::remote::RemoteEntry {
+    cosmea::runner::remote::RemoteEntry::for_tests(REMOTE_URL, bare)
+}
+
+/// A task of REMOTE_URL in `workspace` (`git` or `fork`).
+async fn add_remote_task(origin: &str, token: &str, workspace: &str, review: bool) -> i64 {
+    let r = Api::new(origin)
+        .unwrap()
+        .post_json_authed(
+            &format!("/v1/teams/{TEAM}/tasks"),
+            &Token::new(token.to_string()),
+            &json!({ "title": "Contribute", "body": "work", "type": "implement", "product": "claude",
+                     "workspace": workspace, "repository": REMOTE_URL, "baseRef": "main", "review": review }),
+        )
+        .await
+        .unwrap();
+    assert!(r.status.is_success(), "{:?}", r.body);
+    r.body["task"]["seq"].as_i64().unwrap()
+}
+
+/// A runner whose entry fetches from a fresh bare repository and pushes to an empty fork:
+/// (run, upstream, fork, upstream's main).
+async fn fork_run(url: &str, fake: Fake, o: Opts) -> (Run, PathBuf, PathBuf, String) {
+    let srv = serve(url).await;
+    let dir = scratch();
+    let repo = repo_in(&dir, o.repo_name);
+    let (bare, head) = bare_remote(&dir);
+    let fork = bare_fork(&dir, "fork.git");
+    let o = Opts {
+        remotes: vec![fork_entry(&bare, FORK_URL, &fork)],
+        ..o
+    };
+    (
+        launch(srv, dir, repo, Arc::new(fake), &o).await,
+        bare,
+        fork,
+        head,
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fork_task_is_fetched_from_upstream_and_pushed_only_to_the_fork() {
+    let Some(url) = pg_url() else { return };
+    let answers: Answers = Default::default();
+    let fake = stepping_fake(
+        answers.clone(),
+        vec![
+            (
+                "ONE.md",
+                "1\n",
+                call("checkpoint", json!({ "note": "one" })),
+            ),
+            (
+                "TWO.md",
+                "2\n",
+                call("submit", json!({ "summary": "Both." })),
+            ),
+        ],
+        Duration::ZERO,
+    );
+    let (run, bare, fork, head) = fork_run(&url, fake, Opts::default()).await;
+    let before = refs_of(&bare);
+    let (origin, token) = (run.srv.origin.clone(), run.srv.token.clone());
+    let seq = add_remote_task(&origin, &token, "fork", false).await;
+    let t = run.wait_state(seq, "done").await;
+    let result = &t["task"]["result"];
+    let branch = result["branch"].as_str().unwrap().to_string();
+    let commit = result["commit"].as_str().unwrap().to_string();
+    // Upstream has exactly the refs it had; the fork has exactly the agent branch, with the
+    // checkpoint below the result on upstream's main.
+    assert_eq!(refs_of(&bare), before, "something was pushed upstream");
+    assert_eq!(
+        refs_of(&fork),
+        vec![format!("refs/heads/{branch} {commit}")]
+    );
+    assert!(
+        answers.lock().unwrap()[0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("checkpoint saved and pushed"),
+        "{answers:?}"
+    );
+    assert_eq!(
+        git(&fork, &["rev-parse", &format!("{commit}^^")]).trim(),
+        head
+    );
+    // The task's result, the attempt and the last checkpoint name the fork.
+    assert_eq!(result["remote"], FORK_URL, "{t}");
+    assert_eq!(t["task"]["lastCheckpoint"]["remote"], FORK_URL, "{t}");
+    let a = run.attempts(seq).await;
+    for part in ["checkpoint", "result"] {
+        assert_eq!(a["attempts"][0][part]["remote"], FORK_URL, "{a}");
+        assert_eq!(a["attempts"][0][part]["commit"], commit.as_str(), "{a}");
+    }
+    // Status: the entry's row, with the fork's address and both network results.
+    let st = run.status.lock().unwrap().clone();
+    let r = &st.remotes[0];
+    assert_eq!(r.url, REMOTE_URL);
+    assert_eq!(r.push_url.as_deref(), Some(FORK_URL));
+    assert_eq!(r.last_fetch.as_ref().unwrap().result, "ok");
+    assert_eq!(r.last_push.as_ref().unwrap().result, "ok");
+    // The fork's address is nowhere in the mirror's configuration.
+    let config = std::fs::read_to_string(run.mirror().join("config")).unwrap();
+    assert!(
+        !config.contains("example-me")
+            && !config.contains("fork.git")
+            && !config.contains("remote"),
+        "{config}"
+    );
+    run.no_path_on_the_board(seq).await;
+    run.stop().await;
+}
+
+/// A first runner checkpoints a `fork` task to its fork and dies; the task is given back; a
+/// second runner whose `push_url` is `second` finishes it. Whether that one started from the
+/// checkpoint.
+async fn fork_handover(url: &str, second: &str) -> bool {
+    let srv = serve(url).await;
+    let dir = scratch();
+    let (bare, head) = bare_remote(&dir);
+    let before = refs_of(&bare);
+    let fork = bare_fork(&dir, "fork.git");
+    let other = bare_fork(&dir, "other.git");
+    let api = Api::new(&srv.origin).unwrap();
+    let tok = Token::new(srv.token.clone());
+    let answers: Answers = Default::default();
+    let fake_a = stepping_fake(
+        answers.clone(),
+        vec![("A.md", "a\n", call("checkpoint", json!({ "note": "half" })))],
+        Duration::from_secs(600),
+    );
+    let dir_a = dir.join("a");
+    std::fs::create_dir_all(&dir_a).unwrap();
+    let repo_a = repo_in(&dir_a, "repo");
+    let a = doomed_with(
+        &srv,
+        &dir_a,
+        &repo_a,
+        Arc::new(fake_a),
+        vec![fork_entry(&bare, FORK_URL, &fork)],
+    );
+    let seq = add_remote_task(&srv.origin, &srv.token, "fork", false).await;
+    let end = tokio::time::Instant::now() + Duration::from_secs(WAIT);
+    while answers.lock().unwrap().is_empty() {
+        assert!(tokio::time::Instant::now() < end, "{}", a.log.text());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    a.kill();
+    let first = agent_heads(&fork);
+    assert_eq!(first.len(), 1, "{first:?}");
+    let at = api
+        .get_authed(&format!("/v1/teams/{TEAM}/tasks/{seq}/attempts"), &tok)
+        .await
+        .unwrap()
+        .body;
+    let at = &at["attempts"][0];
+    assert_eq!(at["checkpoint"]["remote"], FORK_URL, "{at}");
+    let r = api
+        .post_json_authed(
+            &format!("/v1/teams/{TEAM}/tasks/{seq}/release"),
+            &tok,
+            &json!({ "leaseEpoch": at["leaseEpoch"] }),
+        )
+        .await
+        .unwrap();
+    assert!(r.status.is_success(), "{:?}", r.body);
+
+    let target = if second == FORK_URL { &fork } else { &other };
+    let repo_b = repo_in(&dir, "repo");
+    let run = launch(
+        srv,
+        dir.clone(),
+        repo_b,
+        Arc::new(writing_fake("B.md")),
+        &Opts {
+            remotes: vec![fork_entry(&bare, second, target)],
+            ..Opts::default()
+        },
+    )
+    .await;
+    let t = run.wait_state(seq, "done").await;
+    let result = &t["task"]["result"];
+    assert_eq!(result["remote"], second, "{t}");
+    let (branch, commit) = (
+        result["branch"].as_str().unwrap().to_string(),
+        result["commit"].as_str().unwrap().to_string(),
+    );
+    assert!(
+        agent_heads(target).contains(&(branch, commit.clone())),
+        "{t}"
+    );
+    // The first runner's branch is as it was, and nothing else went anywhere.
+    assert!(agent_heads(&fork).contains(&first[0]));
+    assert_eq!(
+        agent_heads(&fork).len() + agent_heads(&other).len(),
+        2,
+        "one branch per attempt"
+    );
+    assert_eq!(refs_of(&bare), before, "something was pushed upstream");
+    let parent = git(target, &["rev-parse", &format!("{commit}^")])
+        .trim()
+        .to_string();
+    let continued = parent == first[0].1;
+    assert!(continued || parent == head, "started from {parent}");
+    let ignored = run.log.text().contains("the last checkpoint is ignored");
+    assert_eq!(ignored, !continued, "{}", run.log.text());
+    run.stop().await;
+    continued
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_second_runner_with_the_same_push_url_continues_from_the_forks_checkpoint() {
+    let Some(url) = pg_url() else { return };
+    assert!(fork_handover(&url, FORK_URL).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_runner_with_another_push_url_starts_from_the_base() {
+    let Some(url) = pg_url() else { return };
+    assert!(!fork_handover(&url, OTHER_FORK_URL).await);
+}
+
+/// A runner holding a `workspace` task with a commit that could not be pushed dies and starts
+/// again with other settings.
+struct Restarted {
+    run: Run,
+    seq: i64,
+    /// The upstream repository, what it held at the start, and the two forks.
+    bare: PathBuf,
+    before: Vec<String>,
+    fork: PathBuf,
+    other: PathBuf,
+    /// The held branch and its commit.
+    held: (String, String),
+}
+
+async fn restarted(
+    url: &str,
+    workspace: &str,
+    entries: impl Fn(&Path, &Path, &Path) -> [Option<cosmea::runner::remote::RemoteEntry>; 2],
+) -> Restarted {
+    let srv = serve(url).await;
+    let dir = scratch();
+    let repo = repo_in(&dir, "repo");
+    let (bare, _) = bare_remote(&dir);
+    let before = refs_of(&bare);
+    let fork = bare_fork(&dir, "fork.git");
+    let other = bare_fork(&dir, "other.git");
+    let [first, second] = entries(&bare, &fork, &other);
+    // No repository takes a pack while the first runner works.
+    for r in [&bare, &fork, &other] {
+        git(r, &["config", "receive.maxInputSize", "1"]);
+    }
+    let answers: Answers = Default::default();
+    let fake = stepping_fake(
+        answers.clone(),
+        vec![("R.md", "r\n", call("checkpoint", json!({ "note": "held" })))],
+        Duration::from_secs(600),
+    );
+    let a = doomed_with(
+        &srv,
+        &dir,
+        &repo,
+        Arc::new(fake),
+        first.into_iter().collect(),
+    );
+    let seq = add_remote_task(&srv.origin, &srv.token, workspace, true).await;
+    let end = tokio::time::Instant::now() + Duration::from_secs(WAIT);
+    while answers.lock().unwrap().is_empty() {
+        assert!(tokio::time::Instant::now() < end, "{}", a.log.text());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let text = answers.lock().unwrap()[0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(text.starts_with("saved locally, not pushed"), "{text}");
+    a.kill();
+    // Every one of them would take a push now.
+    for r in [&bare, &fork, &other] {
+        git(r, &["config", "--unset", "receive.maxInputSize"]);
+    }
+    let run = launch(
+        srv,
+        dir,
+        repo,
+        Arc::new(Fake::new(Script::Hang)),
+        &Opts {
+            remotes: second.into_iter().collect(),
+            ..Opts::default()
+        },
+    )
+    .await;
+    run.wait_log(&format!("released {TEAM}#{seq}: runner restarted"))
+        .await;
+    let held = agent_heads(&run.mirror());
+    assert_eq!(held.len(), 1, "the branch is not kept: {held:?}");
+    Restarted {
+        run,
+        seq,
+        bare,
+        before,
+        fork,
+        other,
+        held: held[0].clone(),
+    }
+}
+
+impl Restarted {
+    /// Nothing went anywhere, the log says why, and the board does not claim a push.
+    async fn nothing_was_pushed(self) {
+        assert_eq!(refs_of(&self.bare), self.before, "pushed upstream");
+        assert!(refs_of(&self.fork).is_empty(), "pushed to the fork");
+        assert!(refs_of(&self.other).is_empty(), "pushed to the other fork");
+        let log = self.run.log.text();
+        assert!(
+            log.contains(&format!(
+                "{TEAM}#{}: {}",
+                self.seq,
+                cosmea::runner::remote::PUSH_TARGET_CHANGED
+            )),
+            "{log}"
+        );
+        let at = self.run.attempts(self.seq).await;
+        assert!(at["attempts"][0]["checkpoint"].is_null(), "{at}");
+        let posts = format!("{:?}", self.run.posts().await);
+        assert!(!posts.contains("was pushed to"), "{posts}");
+        self.run.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_after_push_url_was_removed_pushes_nothing_and_keeps_the_branch() {
+    let Some(url) = pg_url() else { return };
+    restarted(&url, "fork", |bare, fork, _| {
+        [
+            Some(fork_entry(bare, FORK_URL, fork)),
+            Some(git_entry(bare)),
+        ]
+    })
+    .await
+    .nothing_was_pushed()
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_after_push_url_was_changed_or_its_entry_removed_pushes_nothing() {
+    let Some(url) = pg_url() else { return };
+    restarted(&url, "fork", |bare, fork, other| {
+        [
+            Some(fork_entry(bare, FORK_URL, fork)),
+            Some(fork_entry(bare, OTHER_FORK_URL, other)),
+        ]
+    })
+    .await
+    .nothing_was_pushed()
+    .await;
+    restarted(&url, "fork", |bare, fork, _| {
+        [Some(fork_entry(bare, FORK_URL, fork)), None]
+    })
+    .await
+    .nothing_was_pushed()
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_after_push_url_was_added_does_not_push_a_held_git_task_to_it() {
+    let Some(url) = pg_url() else { return };
+    restarted(&url, "git", |bare, fork, _| {
+        [
+            Some(git_entry(bare)),
+            Some(fork_entry(bare, FORK_URL, fork)),
+        ]
+    })
+    .await
+    .nothing_was_pushed()
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_with_the_same_push_url_pushes_the_held_commit_to_the_fork_only() {
+    let Some(url) = pg_url() else { return };
+    let r = restarted(&url, "fork", |bare, fork, _| {
+        let e = fork_entry(bare, FORK_URL, fork);
+        [Some(e.clone()), Some(e)]
+    })
+    .await;
+    assert_eq!(refs_of(&r.bare), r.before, "pushed upstream");
+    assert_eq!(agent_heads(&r.fork), vec![r.held.clone()]);
+    let at = r.run.attempts(r.seq).await;
+    let cp = &at["attempts"][0]["checkpoint"];
+    assert_eq!(cp["remote"], FORK_URL, "{at}");
+    assert_eq!(cp["commit"], r.held.1.as_str(), "{at}");
+    // The note says where it went.
+    let posts = format!("{:?}", r.run.posts().await);
+    assert!(posts.contains("was pushed to the fork"), "{posts}");
+    assert!(!posts.contains("the task's repository"), "{posts}");
+    r.run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stopping_runner_pushes_a_fork_tasks_kept_checkpoint_to_the_fork_only() {
+    let Some(url) = pg_url() else { return };
+    let srv = serve(&url).await;
+    let dir = scratch();
+    let repo = repo_in(&dir, "repo");
+    // Outside the runner's scratch directory (that one goes with the stop).
+    let rdir = scratch();
+    let (bare, _) = bare_remote(&rdir);
+    let before = refs_of(&bare);
+    let fork = bare_fork(&rdir, "fork.git");
+    git(&fork, &["config", "receive.maxInputSize", "1"]);
+    let fake = stepping_fake(
+        Default::default(),
+        vec![("S.md", "s\n", call("checkpoint", json!({ "note": "half" })))],
+        Duration::from_secs(600),
+    );
+    let (origin, token) = (srv.origin.clone(), srv.token.clone());
+    let run = launch(
+        srv,
+        dir,
+        repo,
+        Arc::new(fake),
+        &Opts {
+            remotes: vec![fork_entry(&bare, FORK_URL, &fork)],
+            ..Opts::default()
+        },
+    )
+    .await;
+    let seq = add_remote_task(&origin, &token, "fork", true).await;
+    // The listing names the kind.
+    run.wait_status("a local checkpoint of a fork task", |s| {
+        s.workers.iter().any(|w| {
+            w.workspace.as_deref() == Some("fork")
+                && w.checkpoints.as_ref().is_some_and(|c| !c.last_pushed)
+        })
+    })
+    .await;
+    git(&fork, &["config", "--unset", "receive.maxInputSize"]);
+    let (log, _srv) = run.stop_keep().await;
+    let pushed = agent_heads(&fork);
+    assert_eq!(pushed.len(), 1, "{pushed:?}\n{log}");
+    assert_eq!(refs_of(&bare), before, "something was pushed upstream");
+    let at = Api::new(&origin)
+        .unwrap()
+        .get_authed(
+            &format!("/v1/teams/{TEAM}/tasks/{seq}/attempts"),
+            &Token::new(token),
+        )
+        .await
+        .unwrap()
+        .body;
+    let cp = &at["attempts"][0]["checkpoint"];
+    assert_eq!(cp["remote"], FORK_URL, "{at}");
+    assert_eq!(cp["commit"], pushed[0].1.as_str(), "{at}");
+    remove_scratch(&rdir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_secret_in_a_fork_tasks_work_withholds_the_push() {
+    let Some(url) = pg_url() else { return };
+    let fake = stepping_fake(
+        Default::default(),
+        vec![(
+            "deploy_notes.md",
+            KEY,
+            call("submit", json!({ "summary": "Notes." })),
+        )],
+        Duration::ZERO,
+    );
+    let (run, bare, fork, _) = fork_run(&url, fake, Opts::default()).await;
+    let before = refs_of(&bare);
+    let (origin, token) = (run.srv.origin.clone(), run.srv.token.clone());
+    let seq = add_remote_task(&origin, &token, "fork", true).await;
+    run.released_with(seq, "push withheld: possible secret in the work")
+        .await;
+    assert_eq!(refs_of(&bare), before, "something was pushed upstream");
+    assert!(refs_of(&fork).is_empty(), "something was pushed");
+    assert_eq!(agent_heads(&run.mirror()).len(), 1);
+    let st = run.status.lock().unwrap().clone();
+    assert_eq!(st.remotes[0].last_push.as_ref().unwrap().result, "withheld");
+    run.stop().await;
+}
+
 /// Nothing in the remote's whole history (every commit's message and diff) holds the marker.
 fn history_has_no_secret(bare: &Path) {
     let all = git(bare, &["log", "--all", "-p", "--format=%H%n%B"]);
