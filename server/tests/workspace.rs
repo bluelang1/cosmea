@@ -259,8 +259,8 @@ async fn every_workspace_refusal_on_add() {
         ),
         (json!({ "workspace": "none", "baseRef": "main" }), "baseRef"),
         (
-            json!({ "workspace": "fork", "repository": "cosmea" }),
-            "workspace",
+            json!({ "workspace": "clone", "repository": "cosmea" }),
+            "invalid workspace",
         ),
         (
             json!({ "workspace": "git", "repository": pass }),
@@ -888,7 +888,7 @@ async fn a_version_13_database_migrates_to_14_with_local_tasks_and_no_checkpoint
     let plan = barycenter::migrate::plan(&mdb).await.unwrap();
     assert_eq!(
         plan.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
-        vec![14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
+        vec![14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
     );
     barycenter::migrate::apply(&mdb).await.unwrap();
     assert!(barycenter::migrate::apply(&mdb).await.unwrap().up_to_date());
@@ -908,7 +908,8 @@ async fn a_version_13_database_migrates_to_14_with_local_tasks_and_no_checkpoint
     assert_eq!(row, (None, None, json!({})));
     // The columns hold the rules too.
     for bad in [
-        "UPDATE @@.task_meta SET workspace = 'fork'",
+        "UPDATE @@.task_meta SET workspace = 'clone'",
+        "UPDATE @@.task_meta SET workspace = 'fork', repository = NULL",
         "UPDATE @@.task_meta SET workspace = 'none'",
         "UPDATE @@.task_meta SET workspace = 'git', repository = NULL",
         "UPDATE @@.task_meta SET budget_max_tokens = 0",
@@ -937,7 +938,470 @@ async fn a_version_13_database_migrates_to_14_with_local_tasks_and_no_checkpoint
     .unwrap();
 }
 
-// ── 7. More cases ──────────────────────────────────────────────────────
+#[tokio::test]
+async fn a_version_26_database_migrates_to_27_keeping_its_rows_and_allowing_fork() {
+    let Some(url) = pg_url() else { return };
+    let schema_guard = support::fresh_schema(&url, "fork_v26");
+    let schema = schema_guard.name.clone();
+    let cfg = config(&url, &schema, "");
+    let mdb = Db::connect_lazy(&cfg, barycenter::db::Mode::Migrate);
+    barycenter::migrate::apply_to(&mdb, 26).await.unwrap();
+    let a = account(&mdb, "alice", false).await;
+    sqlx::query(&mdb.s(
+        "INSERT INTO @@.task_meta (task_uid, team, seq, type, decider, issuer_account_uid, written_by, created_at, lease_epoch, repository, workspace)
+         VALUES ('t-1', 'alpha', 1, 'implement', 'issuer', $1, 'agent', clock_timestamp(), 1, 'https://git.example.com/org/repo.git', 'git')",
+    ))
+    .bind(a.uid)
+    .execute(&mdb.pool)
+    .await
+    .unwrap();
+    sqlx::query(&mdb.s(
+        "INSERT INTO @@.task_attempts (task_uid, n, account_uid, lease_epoch, task_type, claimed_at,
+           tokens_input, tokens_output, tokens_cache_read, tokens_cache_write,
+           checkpoint_remote, checkpoint_branch, checkpoint_commit, checkpoint_at)
+         VALUES ('t-1', 1, $1, 1, 'implement', clock_timestamp(), 0, 0, 0, 0,
+           'https://git.example.com/org/repo.git', 'agent/x', '0123456789abcdef0123456789abcdef01234567', clock_timestamp())",
+    ))
+    .bind(a.uid)
+    .execute(&mdb.pool)
+    .await
+    .unwrap();
+    // Version 26 knows no fork.
+    let fork = "UPDATE @@.task_meta SET workspace = 'fork'";
+    assert!(sqlx::query(&mdb.s(fork)).execute(&mdb.pool).await.is_err());
+    let done = barycenter::migrate::apply(&mdb).await.unwrap();
+    assert_eq!(
+        done.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
+        vec![27]
+    );
+    assert!(barycenter::migrate::apply(&mdb).await.unwrap().up_to_date());
+    let row: (Option<String>, Option<String>, Option<String>) =
+        sqlx::query_as(&mdb.s("SELECT workspace, repository, result_remote FROM @@.task_meta"))
+            .fetch_one(&mdb.pool)
+            .await
+            .unwrap();
+    assert_eq!(row, (Some("git".into()), Some(REMOTE.into()), None));
+    let row: (Option<String>, Option<String>, Option<String>) = sqlx::query_as(&mdb.s(
+        "SELECT checkpoint_remote, checkpoint_commit, checkpoint_repository FROM @@.task_attempts",
+    ))
+    .fetch_one(&mdb.pool)
+    .await
+    .unwrap();
+    assert_eq!(row, (Some(REMOTE.into()), Some(SHA1_A.into()), None));
+    for bad in [
+        "UPDATE @@.task_meta SET workspace = 'fork', repository = NULL",
+        "UPDATE @@.task_meta SET workspace = 'git', repository = NULL",
+        "UPDATE @@.task_meta SET workspace = 'none'",
+        "UPDATE @@.task_meta SET workspace = 'clone'",
+        "UPDATE @@.task_meta SET result_remote = ''",
+    ] {
+        let r = sqlx::query(&mdb.s(bad)).execute(&mdb.pool).await;
+        assert!(r.is_err(), "{bad}");
+    }
+    for good in [
+        fork,
+        "UPDATE @@.task_meta SET workspace = 'local', repository = NULL",
+        "UPDATE @@.task_meta SET workspace = NULL, repository = NULL",
+        "UPDATE @@.task_meta SET workspace = 'bundle', repository = 'cosmea'",
+    ] {
+        let r = sqlx::query(&mdb.s(good)).execute(&mdb.pool).await;
+        assert!(r.is_ok(), "{good}: {r:?}");
+    }
+}
+
+// ── 7. The fork workspace ──────────────────────────────────────────────
+
+/// Where a runner pushes a fork task's branches: never the task's repository.
+const FORK: &str = "git@git.example.com:me/repo.git";
+const FORK_2: &str = "https://git.example.com/other/repo.git";
+
+#[tokio::test]
+async fn a_fork_task_needs_a_repository_and_takes_a_base_ref() {
+    let Some(url) = pg_url() else { return };
+    let t = setup_f(&url).await;
+    let [alice, _, _] = three(&t).await;
+    let (app, ta) = (&t.app, &alice.1);
+    let tm = "fk";
+    for body in [
+        json!({ "title": "x", "workspace": "fork" }),
+        json!({ "title": "x", "workspace": "fork", "baseRef": "main" }),
+    ] {
+        let r = add_res(app, ta, tm, body.clone()).await;
+        assert_eq!(r.status, 422, "{body}: {}", r.body);
+        assert!(
+            r.body.contains("workspace fork needs a repository"),
+            "{body}: {}",
+            r.body
+        );
+    }
+    // The strict remote rule of git, on add and on edit.
+    for bad in UNSAFE_REMOTES {
+        let r = add_res(
+            app,
+            ta,
+            tm,
+            json!({ "title": "x", "workspace": "fork", "repository": bad }),
+        )
+        .await;
+        assert_eq!(r.status, 422, "{bad}: {}", r.body);
+        assert!(!r.body.contains("invalid workspace"), "{bad}: {}", r.body);
+    }
+    let n = add(
+        app,
+        ta,
+        tm,
+        json!({ "title": "f", "workspace": "fork", "repository": REMOTE, "baseRef": "main" }),
+    )
+    .await;
+    let v = show(app, ta, tm, n).await;
+    assert_eq!(
+        (&v["workspace"], &v["repository"], &v["baseRef"]),
+        (&json!("fork"), &json!(REMOTE), &json!("main"))
+    );
+    for bad in ["", "cosmea", "ext::sh"] {
+        let r = op(app, ta, tm, n, "edit", json!({ "repository": bad })).await;
+        assert_eq!(r.status, 422, "{bad}: {}", r.body);
+    }
+    // To fork by an edit: checked with the stored repository.
+    let local = add(app, ta, tm, json!({ "title": "l", "repository": "cosmea" })).await;
+    let r = op(app, ta, tm, local, "edit", json!({ "workspace": "fork" })).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    let body = json!({ "workspace": "fork", "repository": REMOTE });
+    let r = op(app, ta, tm, local, "edit", body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(show(app, ta, tm, local).await["workspace"], "fork");
+    // The MCP tool knows the kind.
+    let args = json!({ "team": tm, "title": "m", "workspace": "fork", "repository": REMOTE });
+    let res = tool(app, ta, "task_add", args).await;
+    assert_ne!(res["isError"], true, "{res}");
+}
+
+#[tokio::test]
+async fn a_fork_checkpoint_may_name_another_remote_and_comes_back_as_last_checkpoint() {
+    let Some(url) = pg_url() else { return };
+    let t = setup_f(&url).await;
+    let [alice, _, _] = three(&t).await;
+    let (_, second) = runner(&t.db, &alice.0, "tower").await;
+    let (app, ta) = (&t.app, &alice.1);
+    let tm = "fkcp";
+    let n = add(
+        app,
+        ta,
+        tm,
+        json!({ "title": "f", "workspace": "fork", "repository": REMOTE }),
+    )
+    .await;
+    let e = claim(app, ta, tm, n).await;
+    // The form check stays, and nothing is stored on a refusal.
+    for bad in UNSAFE_REMOTES {
+        let body = json!({ "leaseEpoch": e, "checkpoint": { "remote": bad, "branch": "agent/a", "commit": SHA1_A } });
+        let r = report(app, ta, tm, n, body).await;
+        assert_eq!(r.status, 422, "{bad}: {}", r.body);
+    }
+    assert!(show(app, ta, tm, n).await["lastCheckpoint"].is_null());
+    let body = json!({ "leaseEpoch": e, "checkpoint": { "remote": FORK, "branch": "agent/a", "commit": SHA1_A } });
+    let r = report(app, ta, tm, n, body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    release(app, ta, tm, n, e, "runner stopping").await;
+    let v = show(app, ta, tm, n).await;
+    let mut cp = v["lastCheckpoint"].clone();
+    assert!(cp["at"].is_string(), "{cp}");
+    cp.as_object_mut().unwrap().remove("at");
+    // The shape is the one a git task has.
+    assert_eq!(
+        cp,
+        json!({ "attempt": 1, "remote": FORK, "branch": "agent/a", "commit": SHA1_A })
+    );
+    // The newest one wins, whichever fork it is on.
+    let e = claim(app, &second, tm, n).await;
+    let body = json!({ "leaseEpoch": e, "checkpoint": { "remote": FORK_2, "branch": "agent/b", "commit": SHA1_B } });
+    let r = report(app, &second, tm, n, body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    release(app, &second, tm, n, e, "runner stopping").await;
+    let cp = show(app, ta, tm, n).await["lastCheckpoint"].clone();
+    assert_eq!((&cp["remote"], &cp["attempt"]), (&json!(FORK_2), &json!(2)));
+}
+
+#[tokio::test]
+async fn a_git_checkpoint_must_still_name_the_tasks_own_repository() {
+    let Some(url) = pg_url() else { return };
+    let t = setup_f(&url).await;
+    let [alice, _, _] = three(&t).await;
+    let (app, ta) = (&t.app, &alice.1);
+    let tm = "gtcp";
+    let n = add(
+        app,
+        ta,
+        tm,
+        json!({ "title": "g", "workspace": "git", "repository": REMOTE }),
+    )
+    .await;
+    let e = claim(app, ta, tm, n).await;
+    let cp = |remote: &str| json!({ "leaseEpoch": e, "checkpoint": { "remote": remote, "branch": "agent/a", "commit": SHA1_A } });
+    let r = report(app, ta, tm, n, cp(FORK)).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert!(
+        r.body
+            .contains("checkpoint.remote must be the task's repository exactly"),
+        "{}",
+        r.body
+    );
+    assert!(show(app, ta, tm, n).await["lastCheckpoint"].is_null());
+    let r = report(app, ta, tm, n, cp(REMOTE)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    release(app, ta, tm, n, e, "runner stopping").await;
+    let r = add_res(app, ta, tm, json!({ "title": "l", "repository": "cosmea" })).await;
+    let local = r.json()["task"]["seq"].as_i64().unwrap();
+    let e = claim(app, ta, tm, local).await;
+    let body = json!({ "leaseEpoch": e, "checkpoint": { "remote": FORK, "branch": "agent/a", "commit": SHA1_A } });
+    let r = report(app, ta, tm, local, body).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    // A fork's checkpoint is not a git task's: it hides when the task becomes a git task.
+    let fork = add(
+        app,
+        ta,
+        tm,
+        json!({ "title": "f", "workspace": "fork", "repository": REMOTE }),
+    )
+    .await;
+    let e = claim(app, ta, tm, fork).await;
+    let body = json!({ "leaseEpoch": e, "checkpoint": { "remote": FORK, "branch": "agent/a", "commit": SHA1_A } });
+    let r = report(app, ta, tm, fork, body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    release(app, ta, tm, fork, e, "runner stopping").await;
+    let r = op(app, ta, tm, fork, "edit", json!({ "workspace": "git" })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(show(app, ta, tm, fork).await["lastCheckpoint"].is_null());
+}
+
+#[tokio::test]
+async fn a_fork_checkpoint_is_not_offered_after_the_repository_changed_and_is_again_when_changed_back(
+) {
+    let Some(url) = pg_url() else { return };
+    let t = setup_f(&url).await;
+    let [alice, _, _] = three(&t).await;
+    let (app, ta) = (&t.app, &alice.1);
+    let tm = "fkrp";
+    const OTHER: &str = "https://git.example.com/org/other.git";
+    let n = add(
+        app,
+        ta,
+        tm,
+        json!({ "title": "f", "workspace": "fork", "repository": REMOTE, "baseRef": "main" }),
+    )
+    .await;
+    let e = claim(app, ta, tm, n).await;
+    let body = json!({ "leaseEpoch": e, "checkpoint": { "remote": FORK, "branch": "agent/a", "commit": SHA1_A } });
+    let r = report(app, ta, tm, n, body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    // Held by the issuer's own runner: the repository cannot change.
+    let r = op(app, ta, tm, n, "edit", json!({ "repository": OTHER })).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    release(app, ta, tm, n, e, "runner stopping").await;
+    // Another base ref keeps it; another repository hides it.
+    let r = op(app, ta, tm, n, "edit", json!({ "baseRef": "dev" })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        show(app, ta, tm, n).await["lastCheckpoint"]["commit"],
+        SHA1_A
+    );
+    let r = op(app, ta, tm, n, "edit", json!({ "repository": OTHER })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(show(app, ta, tm, n).await["lastCheckpoint"].is_null());
+    // The same attempt remotes, made from the other repository: that one shows there only.
+    let e = claim(app, ta, tm, n).await;
+    let body = json!({ "leaseEpoch": e, "checkpoint": { "remote": FORK, "branch": "agent/b", "commit": SHA1_B } });
+    let r = report(app, ta, tm, n, body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    release(app, ta, tm, n, e, "runner stopping").await;
+    assert_eq!(
+        show(app, ta, tm, n).await["lastCheckpoint"]["commit"],
+        SHA1_B
+    );
+    let r = op(app, ta, tm, n, "edit", json!({ "repository": REMOTE })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        show(app, ta, tm, n).await["lastCheckpoint"]["commit"],
+        SHA1_A
+    );
+}
+
+#[tokio::test]
+async fn another_accounts_runner_is_refused_a_fork_task_of_every_capability() {
+    let Some(url) = pg_url() else { return };
+    let t = setup_with(&url, "bc_fork", "", |_| {}).await;
+    let [alice, bob, _] = three(&t).await;
+    let (app, ta, tb) = (&t.app, &alice.1, &bob.1);
+    // Bob's runner takes everything a runner may take from other accounts.
+    let presence = json!({
+        "products": ["claude"], "types": ["implement"], "poolMin": 0, "poolMax": 4,
+        "clientVersion": "0.1.0", "isolation": "container",
+        "accepts": { "scope": "any", "classes": ["read", "code"], "writeOnly": true },
+    });
+    let r = call(app, tb, "PUT", "/v1/runner/presence", Some(presence)).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let tm = "fkof";
+    let mut forks = Vec::new();
+    for cap in ["read", "code", "secrets"] {
+        let n = add(
+            app,
+            ta,
+            tm,
+            json!({ "title": cap, "workspace": "fork", "repository": REMOTE, "scope": "any",
+                    "capability": cap, "priority": 3 }),
+        )
+        .await;
+        let r = op(app, tb, tm, n, "claim", json!({})).await;
+        assert_eq!(st(&r), (403, "not_in_scope".into()), "{cap}: {}", r.body);
+        assert!(
+            r.body.contains(barycenter::board_meta::FORK_OWN_ONLY),
+            "{cap}: {}",
+            r.body
+        );
+        forks.push(n);
+    }
+    // claim-next never offers one; it passes over them to a task Bob may take.
+    let next = format!("/v1/teams/{tm}/tasks/claim-next");
+    let r = call(app, tb, "POST", &next, Some(json!({}))).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.json()["task"].is_null(), "{}", r.body);
+    let git = add(
+        app,
+        ta,
+        tm,
+        json!({ "title": "g", "workspace": "git", "repository": REMOTE, "scope": "any",
+                "capability": "read" }),
+    )
+    .await;
+    let r = call(app, tb, "POST", &next, Some(json!({}))).await;
+    assert_eq!(r.json()["task"]["seq"], git, "{}", r.body);
+    // The issuer's own runner takes them, by number and by claim-next.
+    claim(app, ta, tm, forks[2]).await;
+    let r = call(app, ta, "POST", &next, Some(json!({}))).await;
+    assert_eq!(r.json()["task"]["seq"], forks[0], "{}", r.body);
+}
+
+#[tokio::test]
+async fn a_fork_result_carries_its_remote_and_other_kinds_refuse_one() {
+    let Some(url) = pg_url() else { return };
+    let t = setup_f(&url).await;
+    let [alice, _, carol] = three(&t).await;
+    let (app, ta, tc) = (&t.app, &alice.1, &carol.1);
+    let tm = "fkrs";
+    let result = |e: i64, remote: Option<&str>| {
+        let mut r = json!({ "summary": "did it", "branch": "agent/a", "commit": SHA1_A });
+        if let Some(x) = remote {
+            r["remote"] = json!(x);
+        }
+        json!({ "leaseEpoch": e, "result": r })
+    };
+    // Other kinds: one fixed sentence, for submit and done, over HTTP and MCP.
+    for (ws, repo) in [
+        (Some("git"), Some(REMOTE)),
+        (Some("local"), Some("cosmea")),
+        (None, Some("cosmea")),
+        (Some("none"), None),
+    ] {
+        let mut body = json!({ "title": "x", "review": true });
+        if let Some(w) = ws {
+            body["workspace"] = json!(w);
+        }
+        if let Some(r) = repo {
+            body["repository"] = json!(r);
+        }
+        let n = add(app, ta, tm, body).await;
+        let e = claim(app, ta, tm, n).await;
+        for name in ["submit", "done"] {
+            let r = op(app, ta, tm, n, name, result(e, Some(FORK))).await;
+            assert_eq!(r.status, 422, "{ws:?} {name}: {}", r.body);
+            assert!(
+                r.body
+                    .contains("result.remote goes with a fork workspace only"),
+                "{ws:?} {name}: {}",
+                r.body
+            );
+        }
+        let mut args = result(e, Some(FORK));
+        args["team"] = json!(tm);
+        args["seq"] = json!(n);
+        let res = tool(app, ta, "task_submit", args).await;
+        assert_eq!(res["isError"], true, "{res}");
+        assert_eq!(show(app, ta, tm, n).await["state"], "claimed");
+        // Without a remote the answer is as before: no such key.
+        let r = op(app, ta, tm, n, "submit", result(e, None)).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(r.json()["task"]["result"].get("remote").is_none());
+    }
+    // A fork task: checked like the attempt report's.
+    let n = add(
+        app,
+        ta,
+        tm,
+        json!({ "title": "f", "workspace": "fork", "repository": REMOTE, "review": true,
+                "decider": "any_lead" }),
+    )
+    .await;
+    let e = claim(app, ta, tm, n).await;
+    let long = format!("https://git.example.com/{}", "a".repeat(500));
+    for bad in [
+        concat!("https://bob:", "hunter2", "@git.example.com/r.git"),
+        concat!("https://git.example.com/r.git?private", "_token=abc"),
+        "has space",
+        "",
+        long.as_str(),
+    ] {
+        let r = op(app, ta, tm, n, "submit", result(e, Some(bad))).await;
+        assert_eq!(r.status, 422, "{bad}: {}", r.body);
+        assert!(r.body.contains("result.remote"), "{bad}: {}", r.body);
+    }
+    let r = op(app, ta, tm, n, "submit", result(e, Some(FORK))).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    // The answer, the task, the list and the MCP tool all show it beside branch and commit.
+    let r = r.json()["task"]["result"].clone();
+    assert_eq!(
+        (&r["remote"], &r["branch"], &r["commit"]),
+        (&json!(FORK), &json!("agent/a"), &json!(SHA1_A))
+    );
+    assert_eq!(show(app, tc, tm, n).await["result"], r);
+    let path = format!("/v1/teams/{tm}/tasks?all=true");
+    let list = call(app, ta, "GET", &path, None).await.json();
+    let of = |v: &Value| {
+        let tasks = v["tasks"].as_array().unwrap();
+        tasks.iter().find(|x| x["seq"] == n).unwrap().clone()
+    };
+    assert_eq!(of(&list)["result"]["remote"], FORK);
+    let res = tool(app, ta, "task_show", json!({ "team": tm, "seq": n })).await;
+    assert!(res.to_string().contains(FORK), "{res}");
+    // A second result replaces it, and one without a remote leaves none behind.
+    let r = op(app, tc, tm, n, "reject", json!({ "reason": "again" })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(show(app, ta, tm, n).await["result"]["remote"], FORK);
+    let e = claim(app, ta, tm, n).await;
+    let r = op(app, ta, tm, n, "submit", result(e, None)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(show(app, ta, tm, n).await["result"].get("remote").is_none());
+    // done takes one too, through the MCP tool.
+    let n = add(
+        app,
+        ta,
+        tm,
+        json!({ "title": "d", "workspace": "fork", "repository": REMOTE }),
+    )
+    .await;
+    let e = claim(app, ta, tm, n).await;
+    let mut args = result(e, Some(FORK_2));
+    args["team"] = json!(tm);
+    args["seq"] = json!(n);
+    let res = tool(app, ta, "task_done", args).await;
+    assert_ne!(res["isError"], true, "{res}");
+    let v = show(app, ta, tm, n).await;
+    assert_eq!(
+        (&v["state"], &v["result"]["remote"]),
+        (&json!("done"), &json!(FORK_2))
+    );
+}
+
+// ── 8. More cases ──────────────────────────────────────────────────────
 
 /// Values a runner's git on another computer would run or read.
 const UNSAFE_REMOTES: [&str; 12] = [

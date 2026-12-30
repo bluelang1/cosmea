@@ -14,7 +14,7 @@ use crate::clock::DB_NOW;
 use crate::db::Db;
 
 /// The version of Barycenter's own tables this binary knows.
-pub const SCHEMA_VERSION: i64 = 26;
+pub const SCHEMA_VERSION: i64 = 27;
 /// The board tables' version this binary needs (the imported store's).
 pub const BOARD_SCHEMA_VERSION: i64 = board_store::pg::SCHEMA_VERSION;
 /// PostgreSQL 14 or newer (`server_version_num`).
@@ -1233,6 +1233,36 @@ fn v26(db_schema: &str) -> Step {
     }
 }
 
+/// Version 27: the `fork` workspace (fetched from the task's repository, pushed to an address of
+/// the runner's own settings): `fork` among the workspace kinds, with a repository as `git`
+/// has; the task's repository when a checkpoint was reported (`checkpoint_repository`: a fork's
+/// checkpoint names another remote, so this says which repository it was made from; existing
+/// attempts get none); and the remote of the task's result (`result_remote`).
+fn v27(db_schema: &str) -> Step {
+    let q = board_store::config::quote_ident(db_schema);
+    Step {
+        version: 27,
+        description: "Fork workspace: the kind, a checkpoint's repository, a result's remote",
+        sql: vec![
+            format!("ALTER TABLE {q}.task_meta DROP CONSTRAINT task_meta_workspace_check"),
+            format!(
+                "ALTER TABLE {q}.task_meta ADD CONSTRAINT task_meta_workspace_check CHECK (workspace IN ('local','git','none','bundle','fork'))"
+            ),
+            format!("ALTER TABLE {q}.task_meta DROP CONSTRAINT task_meta_workspace_fields"),
+            format!(
+                "ALTER TABLE {q}.task_meta ADD CONSTRAINT task_meta_workspace_fields CHECK (
+  (workspace IS DISTINCT FROM 'git' OR repository IS NOT NULL)
+  AND (workspace IS DISTINCT FROM 'fork' OR repository IS NOT NULL)
+  AND (workspace IS DISTINCT FROM 'none' OR (repository IS NULL AND base_ref IS NULL)))"
+            ),
+            format!("ALTER TABLE {q}.task_attempts ADD COLUMN checkpoint_repository TEXT"),
+            format!(
+                "ALTER TABLE {q}.task_meta ADD COLUMN result_remote TEXT CHECK (length(result_remote) BETWEEN 1 AND 512)"
+            ),
+        ],
+    }
+}
+
 /// Every step this binary knows, in order.
 pub fn all_steps(db_schema: &str) -> Vec<Step> {
     vec![
@@ -1262,6 +1292,7 @@ pub fn all_steps(db_schema: &str) -> Vec<Step> {
         v24(db_schema),
         v25(db_schema),
         v26(db_schema),
+        v27(db_schema),
     ]
 }
 
@@ -1821,10 +1852,10 @@ mod tests {
             steps.iter().map(|s| s.version).collect::<Vec<_>>(),
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26
+                24, 25, 26, 27
             ]
         );
-        assert_eq!(steps_from(Some(1), "team_one").unwrap().len(), 25);
+        assert_eq!(steps_from(Some(1), "team_one").unwrap().len(), 26);
         assert_eq!(steps_between(Some(1), 2, "team_one").unwrap().len(), 1);
         assert_eq!(steps_between(None, 1, "team_one").unwrap().len(), 1);
         let v2 = steps[1].sql.join("\n");
@@ -2113,6 +2144,23 @@ mod tests {
         assert!(v26.contains("CHECK (kind IN ('issuer','issuer_own','runner'))"));
         assert!(!v26.contains("CREATE TABLE"));
         assert!(!v26.contains("UPDATE"));
+    }
+
+    #[test]
+    fn version_27_adds_the_fork_workspace_and_two_columns() {
+        let steps = all_steps("team_one");
+        assert_eq!(steps[26].version, 27);
+        let v27 = steps[26].sql.join("\n");
+        assert!(v27.contains("workspace IN ('local','git','none','bundle','fork')"));
+        assert!(v27.contains("(workspace IS DISTINCT FROM 'fork' OR repository IS NOT NULL)"));
+        assert!(v27.contains("(workspace IS DISTINCT FROM 'git' OR repository IS NOT NULL)"));
+        assert!(v27.contains(
+            "ALTER TABLE \"team_one\".task_attempts ADD COLUMN checkpoint_repository TEXT"
+        ));
+        assert!(v27.contains("ALTER TABLE \"team_one\".task_meta ADD COLUMN result_remote TEXT"));
+        // The store's own tables are not touched, and no row is rewritten.
+        assert!(!v27.contains(".tasks "));
+        assert!(!v27.contains("CREATE TABLE") && !v27.contains("UPDATE"));
     }
 
     #[test]
