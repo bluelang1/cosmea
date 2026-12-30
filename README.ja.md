@@ -39,8 +39,8 @@ Codex や Gemini CLI をワーカーにするものではありません。
   ブラウザーで承認するため、サーバーにはサインインプロバイダー(GitHub または OpenID Connect)が
   必要です([server/README.md](server/README.md)(英語)の "Sign-in providers (operator steps)" を
   参照)。
-- ワーカーを提供するコンピューター: Claude Code がインストールされサインイン済みであること、git
-  ワークスペースのあるタスクには git 2.40 以降が必要です。自分の書き込み専用(write-only)タスクを
+- ワーカーを提供するコンピューター: Claude Code がインストールされサインイン済みであること、git または
+  fork ワークスペースのあるタスクには git 2.40 以降が必要です。自分の書き込み専用(write-only)タスクを
   中継するランナーは、git 2.46 以降の場合にのみその結果を検査して反映(land)します
   (client/README.md(英語)の "Relaying your own write-only tasks")。
 

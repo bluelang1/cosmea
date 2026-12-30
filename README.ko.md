@@ -36,7 +36,7 @@ Codex나 Gemini CLI를 워커로 만들어 주지는 않습니다.
 - 직접 운영하는 Barycenter 서버: 공개 호스팅 보드는 없습니다. `cosmea login`은 브라우저에서
   승인하므로 서버에 로그인 제공자(GitHub 또는 OpenID Connect)가 필요합니다
   ([server/README.md](server/README.md)(영어), "Sign-in providers (operator steps)" 참고).
-- 워커를 제공하는 컴퓨터: Claude Code가 설치되어 로그인된 상태여야 하고, git 작업 공간이 있는
+- 워커를 제공하는 컴퓨터: Claude Code가 설치되어 로그인된 상태여야 하고, git 또는 fork 작업 공간이 있는
   작업에는 git 2.40 이상이 필요합니다. 자신의 쓰기 전용(write-only) 작업을 중계하는 러너는
   git 2.46 이상에서만 그 결과를 검사하고 반영(land)합니다(client/README.md(영어), "Relaying your
   own write-only tasks").

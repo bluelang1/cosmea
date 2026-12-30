@@ -38,7 +38,7 @@ published.
   browser, so the server needs a sign-in provider (GitHub or OpenID Connect; see
   [server/README.md](server/README.md), "Sign-in providers (operator steps)").
 - On a computer that offers workers: Claude Code installed and signed in, and git 2.40 or newer
-  for tasks with a git workspace. A runner that relays your own write-only tasks checks and
+  for tasks with a git or fork workspace. A runner that relays your own write-only tasks checks and
   lands their results only with git 2.46 or newer (client/README.md, "Relaying your own
   write-only tasks").
 
