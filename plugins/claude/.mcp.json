@@ -2,7 +2,7 @@
   "mcpServers": {
     "cosmea": {
       "command": "cosmea",
-      "args": ["mcp", "--wrapper-version", "0.1.4"],
+      "args": ["mcp", "--wrapper-version", "0.1.5"],
       "env": {
         "COSMEA_SERVER": "${user_config.board_address}"
       }
