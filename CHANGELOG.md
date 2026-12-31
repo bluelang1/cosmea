@@ -18,6 +18,8 @@ commands, settings, the API and the database schema may change between versions.
 
 ### Fixed
 
+- **`cosmea doctor`: an e-mail address at the end of a sentence.** The report hides e-mail
+  addresses in the texts it shows; one directly followed by a full stop was shown.
 - **Skill and client README.** The skill no longer says that an account cannot review work its
   own runner did on its own task, and says that a tag in `baseRef` is written `refs/tags/…`. The
   `bundle` example in `client/README.md` has the `push` line that the settings require.
