@@ -6227,7 +6227,7 @@ async fn a_restart_after_push_url_was_changed_says_nothing_of_a_fork_commit_alre
         !log.contains(cosmea::runner::remote::PUSH_TARGET_CHANGED),
         "{log}"
     );
-    let posts = format!("{:?}", r.run.posts().await);
+    let posts = format!("{:?}", r.run.posts_with("was pushed to").await);
     assert!(posts.contains("was pushed to the fork"), "{posts}");
     r.run.stop().await;
 }
@@ -6247,7 +6247,7 @@ async fn a_restart_with_the_same_push_url_pushes_the_held_commit_to_the_fork_onl
     assert_eq!(cp["remote"], FORK_URL, "{at}");
     assert_eq!(cp["commit"], r.held.1.as_str(), "{at}");
     // The note says where it went.
-    let posts = format!("{:?}", r.run.posts().await);
+    let posts = format!("{:?}", r.run.posts_with("was pushed to").await);
     assert!(posts.contains("was pushed to the fork"), "{posts}");
     assert!(!posts.contains("the task's repository"), "{posts}");
     r.run.stop().await;
