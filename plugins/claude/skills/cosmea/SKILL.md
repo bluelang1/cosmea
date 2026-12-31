@@ -71,7 +71,7 @@ are waiting for instead of polling silently for a long time.
 
 ## What only others can decide
 
-- **Your own account's work.** Nobody approves work that their own account did. Another account has to review it.
+- **Work your account did on somebody else's task.** You can approve or reject what your own account's runner did only on a task that your account posted and decides. On a task that another account posted, another account has to review it.
 - **High-risk approval requests.** Only a person decides them, on the approvals page of the board's web site. Tell the person which request is waiting and leave it there.
 - **A refusal.** When the server refuses a call, the reason is usually a rule, not a fault. Tell the person what was refused and why. Do not look for another way around it.
 
