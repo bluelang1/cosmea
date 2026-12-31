@@ -89,6 +89,11 @@ pub struct Record {
     pub branch: String,
     pub repository: PathBuf,
     pub owner: Owner,
+    /// The workspace kind and the push address of the claim (`git` and `fork` tasks); its work
+    /// is pushed there or nowhere ([`super::remote::push_allowed`]). None: another workspace,
+    /// or a `git` task claimed before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_target: Option<super::remote::PushTarget>,
 }
 
 impl Record {
@@ -672,6 +677,8 @@ pub fn kept_list(work_dir: &Path, owner: &Owner) -> Vec<(String, String, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runner::remote::RemoteEntry;
+    use serde_json::json;
 
     /// A scratch folder in the temporary directory (resolved, so it holds no link), removed
     /// when dropped: also when the test fails.
@@ -741,7 +748,44 @@ mod tests {
             branch: format!("agent/{name}"),
             repository: repo.to_path_buf(),
             owner: o.clone(),
+            push_target: None,
         }
+    }
+
+    /// A folder written before the push target was recorded still loads (and says none); the
+    /// target is kept, and only `git` and `fork` tasks write the field at all.
+    #[test]
+    fn a_record_keeps_its_push_target_and_an_older_one_loads_without() {
+        let w = scratch();
+        let me = owner("1");
+        let name = "core-4-0a1b2c3d";
+        let d = w.join(name);
+        std::fs::create_dir(&d).unwrap();
+        let old = json!({
+            "team": "core", "seq": 4, "branch": format!("agent/{name}"),
+            "repository": "/r", "owner": me,
+        });
+        std::fs::write(d.join(RECORD_FILE), old.to_string()).unwrap();
+        let v = task_dirs(&w, &me);
+        assert_eq!(v[0].record.push_target, None);
+        write_json(&d.join(RECORD_FILE), &v[0].record).unwrap();
+        let text = std::fs::read_to_string(d.join(RECORD_FILE)).unwrap();
+        assert!(!text.contains("push_target"), "{text}");
+        for e in [
+            RemoteEntry::for_tests("https://git.example.com/o/r.git", Path::new("/up")),
+            RemoteEntry::fork_for_tests(
+                "https://git.example.com/o/r.git",
+                Path::new("/up"),
+                "https://git.example.com/me/r.git",
+                Path::new("/fork"),
+            ),
+        ] {
+            let mut r = record("core", 4, name, Path::new("/r"), &me);
+            r.push_target = Some(e.push_target());
+            write_json(&d.join(RECORD_FILE), &r).unwrap();
+            assert_eq!(task_dirs(&w, &me)[0].record, r);
+        }
+        std::fs::remove_dir_all(&w).unwrap();
     }
 
     /// git with a fixed identity and no user or system configuration.

@@ -522,7 +522,9 @@ Schema v7.
   `any`, the runner accepts `any` and the task's class, and the class is not `secrets`. Another
   account's `code` task goes only when its workspace is `bundle` (`git`, `local` and unset are refused on
   every claim path) and the runner declares `isolation: container` or `accepts.writeOnly: true`
-  (write-only mode; 422 unless `classes` contains `code`). A change of `accepts` or `isolation`
+  (write-only mode; 422 unless `classes` contains `code`). A task whose workspace is `fork` never
+  goes to another account's runner, whatever its capability (403 `not_in_scope`; claim-next
+  skips it). A change of `accepts` or `isolation`
   writes the audit row too. Open attempts per runner are capped at its declared `poolMax` (a runner that never
   reported is not capped, and is own-only).
 - `GET /v1/runners` (token or session, the board read bucket): every live runner that has
@@ -563,6 +565,15 @@ Schema v7.
   `forbidden` naming the field (a value sent unchanged passes). All three are frozen while the
   task is claimed or blocked, and locked for everyone once a bundle base is being written or
   stored (409 `base_stored`). A task with no issuer account keeps the decider rule.
+- `workspace` is `local` (the default), `git`, `none`, `bundle` or `fork`. A `fork` task is
+  fetched from its `repository` like a `git` task (the same field rules: a repository is
+  required, `baseRef` is optional), but its branches are pushed to another address, which only
+  the settings of the runner name; the board never says where to push. Only runners of the
+  issuer's account take it. Its `checkpoint.remote` may be any well-formed remote (a `git`
+  task's must be the task's repository), and `lastCheckpoint` is the newest one reported while
+  the task had the repository it has now. Its `submit` and `done` may carry `result.remote`,
+  checked like the attempt report's and shown in the task's `result`; on any other kind that
+  is 422.
 
 ## Configuration
 

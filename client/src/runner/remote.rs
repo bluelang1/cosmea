@@ -22,6 +22,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use super::settings::{repository_ok, token_like_user, TOKEN_PREFIXES};
 
 /// Longest remote of a `git` workspace (the server's `GIT_REMOTE_MAX`).
@@ -161,9 +163,83 @@ pub struct RemoteEntry {
     /// ([`RemoteEntry::for_tests`]) can.
     #[doc(hidden)]
     pub test_path: Option<PathBuf>,
+    /// `push_url`: this entry serves `fork` tasks (fetched from `url`, pushed only here), and
+    /// no `git` task. None: it serves `git` tasks, fetched from and pushed to `url`. Never the
+    /// same repository as `url` ([`same_remote`]).
+    pub push_url: Option<String>,
+    /// Tests only: the local bare repository that stands in for `push_url`, as `test_path`
+    /// does for `url` ([`RemoteEntry::fork_for_tests`]).
+    #[doc(hidden)]
+    pub test_push_path: Option<PathBuf>,
 }
 
 impl RemoteEntry {
+    /// Whether this entry serves `fork` tasks (it has a `push_url`) and not `git` tasks.
+    pub fn is_fork(&self) -> bool {
+        self.push_url.is_some()
+    }
+
+    /// The configured address every push goes to, for reports and comparisons: `push_url`, or
+    /// `url` when there is none.
+    pub fn push_address(&self) -> &str {
+        self.push_url.as_deref().unwrap_or(&self.url)
+    }
+
+    /// What git is given as the remote of a push. For an entry with a `push_url` it is never
+    /// the place `url` stands for.
+    pub fn push_git_url(&self) -> String {
+        match (&self.push_url, &self.test_push_path) {
+            (None, _) => self.git_url(),
+            (Some(_), Some(p)) => format!("file://{}", p.display()),
+            (Some(u), None) => u.clone(),
+        }
+    }
+
+    /// Where the base (and so the mirror) is fetched from: `url`.
+    fn fetch_place(&self) -> NetPlace {
+        NetPlace {
+            address: self.url.clone(),
+            git: self.git_url(),
+            local: self.test_path.is_some(),
+        }
+    }
+
+    /// Where pushes go and checkpoints are fetched from. For a push only [`push_allowed`]
+    /// hands it out.
+    fn push_place(&self) -> NetPlace {
+        NetPlace {
+            address: self.push_address().to_string(),
+            git: self.push_git_url(),
+            local: match self.push_url {
+                None => self.test_path.is_some(),
+                Some(_) => self.test_push_path.is_some(),
+            },
+        }
+    }
+
+    /// What a task claimed through this entry records ([`PushTarget`]).
+    pub fn push_target(&self) -> PushTarget {
+        PushTarget {
+            workspace: if self.is_fork() {
+                PushKind::Fork
+            } else {
+                PushKind::Git
+            },
+            address: self.push_address().to_string(),
+        }
+    }
+
+    /// Tests only: an entry with a `push_url` whose git calls go to two local bare
+    /// repositories: `bare` for `url`, `push_bare` for `push_url`.
+    #[doc(hidden)]
+    pub fn fork_for_tests(url: &str, bare: &Path, push_url: &str, push_bare: &Path) -> RemoteEntry {
+        RemoteEntry {
+            push_url: Some(push_url.to_string()),
+            test_push_path: Some(push_bare.to_path_buf()),
+            ..RemoteEntry::for_tests(url, bare)
+        }
+    }
+
     /// The mirror's directory name: `<16 hex>.git`, a 64-bit FNV-1a hash of the URL.
     pub fn mirror_name(&self) -> String {
         mirror_name(&self.url)
@@ -192,6 +268,8 @@ impl RemoteEntry {
             check: None,
             scans: true,
             test_path: Some(bare.to_path_buf()),
+            push_url: None,
+            test_push_path: None,
         }
     }
 
@@ -212,6 +290,53 @@ impl RemoteEntry {
             }
         }
     }
+}
+
+/// The workspace kinds whose work is pushed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PushKind {
+    Git,
+    Fork,
+}
+
+/// The workspace kind and the push address a task was claimed with, kept in its folder
+/// ([`super::local::Record`]). Its work is pushed there or nowhere ([`push_allowed`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PushTarget {
+    pub workspace: PushKind,
+    pub address: String,
+}
+
+/// One place git talks to: the configured address (what git's rewrite rules and TLS settings
+/// are checked for) and what git is given on its command line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetPlace {
+    address: String,
+    git: String,
+    /// Tests only: `git` is a local bare repository.
+    local: bool,
+}
+
+/// Where a push goes. Only [`push_allowed`] makes one, so no push skips that question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushTo(NetPlace);
+
+/// The log's sentence when [`push_allowed`] says no.
+pub const PUSH_TARGET_CHANGED: &str = "nothing is pushed: the [[remote]] settings no longer give the push address this task was claimed with; its branch stays on this computer";
+
+/// Whether a task's work may be pushed now, and to where: only when the settings' entry for its
+/// repository (`now`) still has the workspace kind and exactly the push address that were
+/// recorded at the claim, and pushes at all. `claimed` is None for a task claimed before that
+/// was recorded: a `git` task of the entry's `url`.
+pub fn push_allowed(claimed: Option<&PushTarget>, now: Option<&RemoteEntry>) -> Option<PushTo> {
+    let now = now.filter(|e| e.push)?;
+    let same = match claimed {
+        Some(c) => *c == now.push_target(),
+        None => !now.is_fork(),
+    };
+    same.then(|| PushTo(now.push_place()))
 }
 
 pub fn mirror_name(url: &str) -> String {
@@ -392,6 +517,68 @@ pub fn host_of(url: &str) -> Option<String> {
         Host::Bad(_) => None,
     }
 }
+
+/// Whether two remotes that passed [`check_git_remote`] are one repository in two spellings:
+/// the same host and path in the form of [`super::matching::normalize_repository`] (no scheme,
+/// user, `.git` or case; `host:path` as `host/path`), a dot after the host dropped. Ports
+/// decide only between two remotes of one scheme (two servers on one host); https and ssh of
+/// one host are the same place whatever port ssh is on. Two second addresses are known: the
+/// hosts of [`SSH_HOSTS`], and `scm/` before the path of an https address (Bitbucket Server;
+/// its ssh addresses have none). Any other second name of a host, or a renamed repository, is
+/// not seen here.
+pub fn same_remote(a: &str, b: &str) -> bool {
+    struct Key {
+        place: String,
+        /// The place without `scm/` (https only).
+        bare: Option<String>,
+        https: bool,
+        port: u32,
+    }
+    let key = |url: &str| -> Option<Key> {
+        let p = split_remote(url)?;
+        let host = match p.host {
+            Host::Name(h) => h.trim_end_matches('.'),
+            Host::V6(h) => h,
+            Host::Bad(_) => return None,
+        }
+        .to_ascii_lowercase();
+        let second = SSH_HOSTS.iter().find(|(h, _)| *h == host);
+        let host = second.map_or(host.as_str(), |(_, first)| first);
+        let https = url.starts_with("https://");
+        let default = if https { 443 } else { 22 };
+        // A second ssh host is on a port of its own (443): the same server all the same.
+        let port = match p.port.and_then(|p| p.parse().ok()) {
+            Some(n) if https || second.is_none() => n,
+            _ => default,
+        };
+        let path = p.path.to_ascii_lowercase();
+        let place =
+            |path: &str| super::matching::normalize_repository(&format!("https://{host}/{path}"));
+        Some(Key {
+            place: place(&path),
+            bare: path.strip_prefix("scm/").filter(|_| https).map(place),
+            https,
+            port,
+        })
+    };
+    match (key(a), key(b)) {
+        (Some(a), Some(b)) => {
+            (a.place == b.place
+                || a.bare.as_ref() == Some(&b.place)
+                || b.bare.as_ref() == Some(&a.place))
+                && (a.https != b.https || a.port == b.port)
+        }
+        _ => a == b,
+    }
+}
+
+/// The second hosts on which the large services answer SSH on port 443, each with the host it
+/// stands for.
+const SSH_HOSTS: [(&str, &str); 3] = [
+    ("ssh.github.com", "github.com"),
+    ("altssh.gitlab.com", "gitlab.com"),
+    ("altssh.bitbucket.org", "bitbucket.org"),
+];
 
 /// The client's own rule on top of the server's: a host that is loopback, link-local, a cloud
 /// metadata service or any bare IP address (every spelling the resolver accepts: `127.0.0.1`,
@@ -720,10 +907,10 @@ mod ops {
         Ok(v)
     }
 
-    /// Err(the description) when configuration would point the entry's URL elsewhere.
-    pub fn check_rewrites(mirror: &Path, entry: &RemoteEntry) -> Result<(), String> {
+    /// Err(the description) when configuration would point the address of `place` elsewhere.
+    pub fn check_rewrites(mirror: &Path, place: &NetPlace) -> Result<(), String> {
         let entries = redirecting_config(mirror)?;
-        match rewrites(&entry.url, &entries) {
+        match rewrites(&place.address, &entries) {
             Some(why) => Err(why),
             None => Ok(()),
         }
@@ -777,10 +964,10 @@ mod ops {
         }
     }
 
-    /// The git command for a network call in `mirror`: [`git_command`] (hardening, no `GIT_*` from
-    /// the environment, no terminal prompt), [`NET_CONFIG`], the fixed ssh, no askpass, git's
-    /// messages in English (the runner reads one of them).
-    pub fn net_command(mirror: &Path, entry: &RemoteEntry) -> std::process::Command {
+    /// The git command for a network call to `place` in `mirror`: [`git_command`] (hardening, no
+    /// `GIT_*` from the environment, no terminal prompt), [`NET_CONFIG`], the fixed ssh, no
+    /// askpass, git's messages in English (the runner reads one of them).
+    pub fn net_command(mirror: &Path, place: &NetPlace) -> std::process::Command {
         let mut cmd = git_command(mirror);
         // No graphical or program prompt: ssh's askpass is gone (and `SSH_ASKPASS_REQUIRE` says
         // never use one), git's own (`GIT_ASKPASS`) went with every `GIT_*`.
@@ -794,12 +981,12 @@ mod ops {
         for c in NET_CONFIG {
             cmd.arg("-c").arg(c);
         }
-        if entry.url.starts_with("https://") {
+        if place.address.starts_with("https://") {
             // The most specific key wins in git; this one names the URL itself and is read last.
             cmd.arg("-c")
-                .arg(format!("http.{}.sslVerify=true", entry.url));
+                .arg(format!("http.{}.sslVerify=true", place.address));
         }
-        if entry.test_path.is_some() {
+        if place.local {
             // Tests only (see `RemoteEntry::test_path`): the local bare repository stands in for
             // the remote. Production entries never have it, so `file:` stays refused.
             cmd.arg("-c").arg("protocol.file.allow=always");
@@ -916,11 +1103,34 @@ mod ops {
         task: &str,
         limits: &NetLimits,
     ) -> Result<String, FetchError> {
+        fetch_ref(mirror, &entry.fetch_place(), base, task, limits)
+    }
+
+    /// [`fetch_base`] for a checkpoint's branch, from where the entry pushes to (for an entry
+    /// without a `push_url` that is `url`).
+    pub fn fetch_checkpoint(
+        mirror: &Path,
+        entry: &RemoteEntry,
+        branch: &str,
+        task: &str,
+        limits: &NetLimits,
+    ) -> Result<String, FetchError> {
+        let src = format!("refs/heads/{branch}");
+        fetch_ref(mirror, &entry.push_place(), Some(&src), task, limits)
+    }
+
+    fn fetch_ref(
+        mirror: &Path,
+        place: &NetPlace,
+        base: Option<&str>,
+        task: &str,
+        limits: &NetLimits,
+    ) -> Result<String, FetchError> {
         let src = base_refspec(base).map_err(FetchError::Failed)?;
         let dst = task_ref(task).map_err(FetchError::Failed)?;
-        check_rewrites(mirror, entry).map_err(FetchError::Rewritten)?;
+        check_rewrites(mirror, place).map_err(FetchError::Rewritten)?;
         clear_incoming(mirror);
-        let mut cmd = net_command(mirror, entry);
+        let mut cmd = net_command(mirror, place);
         cmd.args([
             "fetch",
             "--quiet",
@@ -929,7 +1139,7 @@ mod ops {
             "--no-write-fetch-head",
             "--end-of-options",
         ])
-        .arg(entry.git_url())
+        .arg(&place.git)
         .arg(format!("+{src}:{dst}"));
         let before = dir_bytes(mirror);
         let max = limits.mirror_max_bytes;
@@ -1011,17 +1221,17 @@ mod ops {
     }
 
     /// Push exactly `<commit>:refs/heads/<branch>` (the branch name and the commit id) from
-    /// `mirror` to the entry's URL: no force, no tags, no hooks, nothing else. On success the
-    /// branch is noted as pushed in the mirror ([`pushed_ref`]). `branch` is the runner's own
-    /// `agent/…` name, `commit` its own commit.
+    /// `mirror` to where [`push_allowed`] said: no force, no tags, no hooks, nothing else. On
+    /// success the branch is noted as pushed in the mirror ([`pushed_ref`]). `branch` is the
+    /// runner's own `agent/…` name, `commit` its own commit.
     pub fn push_branch(
         mirror: &Path,
-        entry: &RemoteEntry,
+        to: &PushTo,
         branch: &str,
         commit: &str,
         limits: &NetLimits,
     ) -> Result<(), PushError> {
-        push_branch_after(mirror, entry, branch, commit, None, limits)
+        push_branch_after(mirror, to, branch, commit, None, limits)
     }
 
     /// [`push_branch`], also for a branch this runner pushed before (checkpoints).
@@ -1030,7 +1240,7 @@ mod ops {
     /// Never a forced update: the refspec has no `+`, so the remote refuses anything else.
     pub fn push_branch_after(
         mirror: &Path,
-        entry: &RemoteEntry,
+        PushTo(place): &PushTo,
         branch: &str,
         commit: &str,
         previous: Option<&str>,
@@ -1047,8 +1257,8 @@ mod ops {
             return Err(PushError::Failed("not a full commit id".into()));
         }
         let refspec = format!("{commit}:refs/heads/{branch}");
-        check_rewrites(mirror, entry).map_err(PushError::Rewritten)?;
-        let mut cmd = net_command(mirror, entry);
+        check_rewrites(mirror, place).map_err(PushError::Rewritten)?;
+        let mut cmd = net_command(mirror, place);
         cmd.args([
             "push",
             "--no-verify",
@@ -1056,7 +1266,7 @@ mod ops {
             "--recurse-submodules=no",
             "--end-of-options",
         ])
-        .arg(entry.git_url())
+        .arg(&place.git)
         .arg(&refspec);
         let deadline = std::time::Instant::now() + limits.timeout;
         let out = run_git(cmd, None, deadline).map_err(|e| match e {
@@ -1933,12 +2143,185 @@ mod tests {
     const URL: &str = "https://git.example.com/org/repo.git";
 
     #[test]
+    fn a_fork_entry_fetches_from_url_and_pushes_to_push_url_only() {
+        const FORK: &str = "git@git.example.com:me/repo.git";
+        let e = RemoteEntry::for_tests(URL, Path::new("/up"));
+        assert!(!e.is_fork());
+        assert_eq!(e.push_address(), URL);
+        assert_eq!(e.push_git_url(), e.git_url());
+        let mut f = RemoteEntry::fork_for_tests(URL, Path::new("/up"), FORK, Path::new("/fork"));
+        assert!(f.is_fork());
+        assert_eq!(f.push_address(), FORK);
+        assert_eq!(f.git_url(), "file:///up");
+        assert_eq!(f.push_git_url(), "file:///fork");
+        // The mirror is the one of `url`.
+        assert_eq!(f.mirror_name(), e.mirror_name());
+        // A missing test path never falls back to the place of `url`.
+        f.test_push_path = None;
+        assert_eq!(f.push_git_url(), FORK);
+        f.test_path = None;
+        assert_eq!((f.git_url(), f.push_git_url()), (URL.into(), FORK.into()));
+    }
+
+    /// Where a task claimed through `e` is pushed while `e` is unchanged.
+    fn to(e: &RemoteEntry) -> PushTo {
+        push_allowed(Some(&e.push_target()), Some(e)).unwrap()
+    }
+
+    #[test]
+    fn a_push_is_allowed_only_to_the_address_and_kind_of_the_claim() {
+        const FORK: &str = "https://git.example.com/me/repo.git";
+        let git = RemoteEntry::for_tests(URL, Path::new("/up"));
+        let fork = RemoteEntry::fork_for_tests(URL, Path::new("/up"), FORK, Path::new("/fork"));
+        let mut moved = fork.clone();
+        moved.push_url = Some("https://git.example.com/you/repo.git".into());
+        let place = |c: Option<&PushTarget>, e| push_allowed(c, e).map(|PushTo(p)| p.git);
+        let (as_git, as_fork) = (git.push_target(), fork.push_target());
+        assert_eq!(
+            place(Some(&as_git), Some(&git)).as_deref(),
+            Some("file:///up")
+        );
+        assert_eq!(
+            place(Some(&as_fork), Some(&fork)).as_deref(),
+            Some("file:///fork")
+        );
+        // Another kind, another address, no entry any more.
+        assert_eq!(place(Some(&as_fork), Some(&git)), None);
+        assert_eq!(place(Some(&as_git), Some(&fork)), None);
+        assert_eq!(place(Some(&as_fork), Some(&moved)), None);
+        assert_eq!(place(Some(&as_fork), None), None);
+        // The same address is not enough when the kind changed.
+        let mut fork_as_git = git.clone();
+        fork_as_git.url = FORK.into();
+        assert_eq!(place(Some(&as_fork), Some(&fork_as_git)), None);
+        // Another spelling of the address is another address.
+        let mut spelled = fork.clone();
+        spelled.push_url = Some("https://git.example.com/me/repo".into());
+        assert_eq!(place(Some(&as_fork), Some(&spelled)), None);
+        // An entry that does not push.
+        let mut quiet = git.clone();
+        quiet.push = false;
+        assert_eq!(place(Some(&as_git), Some(&quiet)), None);
+        // Claimed before the target was recorded: a `git` task.
+        assert_eq!(place(None, Some(&git)).as_deref(), Some("file:///up"));
+        assert_eq!(place(None, Some(&fork)), None);
+    }
+
+    #[test]
+    fn rewrites_and_tls_settings_follow_the_address_of_the_call() {
+        const FORK: &str = "https://forks.example.com/me/repo.git";
+        let d = scratch();
+        let (bare, head) = remote_repo(&d, 0);
+        let fork = d.join("fork.git");
+        crate::runner::job::git(&d, &["init", "-q", "--bare", "fork.git"]).unwrap();
+        let entry = RemoteEntry::fork_for_tests(URL, &bare, FORK, &fork);
+        let m = ensure_mirror(&d.join("cache"), &entry).unwrap();
+        let l = NetLimits::default();
+        let b = "agent/t-1-0123abcd";
+        let base = || fetch_base(&m, &entry, Some("main"), "t-1-0123abcd", &l);
+        let cp = || fetch_checkpoint(&m, &entry, b, "t-2-0123abcd", &l);
+        let key = "url.https://evil.example/.insteadOf";
+        let set = |v: &str| crate::runner::job::git(&m, &["config", key, v]).unwrap();
+        // The fork's address rewritten: the base is still fetched, nothing goes to the fork.
+        set("https://forks.example.com/");
+        assert_eq!(base(), Ok(head.clone()));
+        let p = push_branch(&m, &to(&entry), b, &head, &l);
+        assert!(matches!(p, Err(PushError::Rewritten(_))), "{p:?}");
+        assert!(matches!(cp(), Err(FetchError::Rewritten(_))));
+        // The repository's address rewritten: the other way round.
+        set("https://git.example.com/");
+        assert!(matches!(base(), Err(FetchError::Rewritten(_))));
+        push_branch(&m, &to(&entry), b, &head, &l).unwrap();
+        assert_eq!(cp(), Ok(head));
+        // Upstream has no agent branch.
+        let up = crate::runner::job::git(&bare, &["for-each-ref", "refs/heads/agent"]).unwrap();
+        assert_eq!(up, "");
+        for (place, on, off) in [
+            (entry.fetch_place(), URL, FORK),
+            (entry.push_place(), FORK, URL),
+        ] {
+            let cmd = net_command(&m, &place);
+            let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
+            assert!(args.contains(&format!("http.{on}.sslVerify=true").into()));
+            assert!(!args.contains(&format!("http.{off}.sslVerify=true").into()));
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn one_repository_is_recognised_in_every_spelling() {
+        for (a, b, same) in [
+            (URL, "https://git.example.com/org/repo", true),
+            (URL, "git@GIT.example.com:Org/Repo.GIT", true),
+            (URL, "ssh://git@git.example.com:2222/org/repo.git", true),
+            (URL, "https://git.example.com.:443/org/repo", true),
+            (URL, "https://git.example.com:8443/org/repo.git", false),
+            ("ssh://git@[fe80::1]:22/r.git", "ssh://[fe80::1]/r", true),
+            ("ssh://git@[fe80::1]/r.git", "ssh://git@[fe80::2]/r", false),
+            (URL, "https://git.example.com/me/repo.git", false),
+            (URL, "https://other.example.com/org/repo.git", false),
+            (URL, "https://git.example.com/org/repo2.git", false),
+            // The hosts that answer SSH on port 443.
+            (
+                "https://github.com/org/repo.git",
+                "ssh://git@ssh.github.com:443/org/repo.git",
+                true,
+            ),
+            (
+                "git@github.com:org/repo.git",
+                "ssh://git@ssh.github.com:443/org/repo.git",
+                true,
+            ),
+            (
+                "https://gitlab.com/org/repo.git",
+                "ssh://git@altssh.gitlab.com:443/org/repo.git",
+                true,
+            ),
+            (
+                "https://bitbucket.org/org/repo.git",
+                "ssh://git@altssh.bitbucket.org:443/org/repo.git",
+                true,
+            ),
+            (
+                "https://github.com/org/repo.git",
+                "ssh://git@ssh.github.com:443/me/repo.git",
+                false,
+            ),
+            (URL, "ssh://git@ssh.git.example.com/org/repo.git", false),
+            // Bitbucket Server: `scm/` in its https addresses only.
+            (
+                "https://git.example.com/scm/proj/repo.git",
+                "ssh://git@git.example.com:7999/proj/repo.git",
+                true,
+            ),
+            (
+                "https://git.example.com/scm/proj/repo.git",
+                "ssh://git@git.example.com:7999/me/repo.git",
+                false,
+            ),
+            (
+                "https://git.example.com/proj/repo.git",
+                "ssh://git@git.example.com/scm/proj/repo.git",
+                false,
+            ),
+            (
+                "https://git.example.com/scm/repo.git",
+                "ssh://git@git.example.com/scm/repo.git",
+                true,
+            ),
+        ] {
+            assert_eq!(same_remote(a, b), same, "{a} {b}");
+            assert_eq!(same_remote(b, a), same, "{b} {a}");
+        }
+    }
+
+    #[test]
     fn production_entries_never_reach_a_local_path() {
         // The same URL with no test path: git is given the https URL, never `file:`.
         let mut e = RemoteEntry::for_tests(URL, Path::new("/x"));
         e.test_path = None;
         assert_eq!(e.git_url(), URL);
-        let cmd = net_command(Path::new("/x"), &e);
+        let cmd = net_command(Path::new("/x"), &e.fetch_place());
         let args: Vec<String> = cmd
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -1990,7 +2373,7 @@ mod tests {
         std::fs::write(m.join(URL_FILE), URL).unwrap();
         // A branch the runner made in the mirror is pushed as exactly that ref.
         g(&m, &["branch", "agent/t-1-abcd0123", &head]);
-        push_branch(&m, &entry, "agent/t-1-abcd0123", &head, &limits).unwrap();
+        push_branch(&m, &to(&entry), "agent/t-1-abcd0123", &head, &limits).unwrap();
         assert_eq!(
             g(&bare, &["for-each-ref", "--format=%(refname)"]),
             "refs/heads/agent/t-1-abcd0123\nrefs/heads/main"
@@ -2000,8 +2383,8 @@ mod tests {
             head
         );
         // Again: the remote already has it, nothing is created, so it is not a success.
-        assert!(push_branch(&m, &entry, "agent/t-1-abcd0123", &head, &limits).is_err());
-        assert!(push_branch(&m, &entry, "main", &head, &limits).is_err());
+        assert!(push_branch(&m, &to(&entry), "agent/t-1-abcd0123", &head, &limits).is_err());
+        assert!(push_branch(&m, &to(&entry), "main", &head, &limits).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -2015,20 +2398,20 @@ mod tests {
         fetch_base(&m, &entry, Some("main"), "t-1-0123abcd", &limits).unwrap();
         let b = "agent/t-1-abcd0123";
         g(&m, &["branch", b, &head]);
-        push_branch_after(&m, &entry, b, &head, None, &limits).unwrap();
+        push_branch_after(&m, &to(&entry), b, &head, None, &limits).unwrap();
         // A child of the pushed commit: a fast-forward of the runner's own branch.
         let tree = g(&m, &["rev-parse", &format!("{head}^{{tree}}")]);
         let next = g(&m, &["commit-tree", "-p", &head, "-m", "next", &tree]);
         g(&m, &["update-ref", &format!("refs/heads/{b}"), &next]);
-        push_branch_after(&m, &entry, b, &next, Some(&head), &limits).unwrap();
+        push_branch_after(&m, &to(&entry), b, &next, Some(&head), &limits).unwrap();
         assert_eq!(g(&bare, &["rev-parse", &format!("refs/heads/{b}")]), next);
         assert_eq!(g(&m, &["rev-parse", &pushed_ref(b)]), next);
         // The same commit again: up to date, a success only for that commit.
-        push_branch_after(&m, &entry, b, &next, Some(&next), &limits).unwrap();
+        push_branch_after(&m, &to(&entry), b, &next, Some(&next), &limits).unwrap();
         // Not a descendant (a rewrite): refused by the remote, nothing forced.
         let other = g(&m, &["commit-tree", "-p", &head, "-m", "other", &tree]);
         g(&m, &["update-ref", &format!("refs/heads/{b}"), &other]);
-        assert!(push_branch_after(&m, &entry, b, &other, Some(&next), &limits).is_err());
+        assert!(push_branch_after(&m, &to(&entry), b, &other, Some(&next), &limits).is_err());
         assert_eq!(g(&bare, &["rev-parse", &format!("refs/heads/{b}")]), next);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -2161,16 +2544,16 @@ mod tests {
         let later = g(&m, &["commit-tree", "-p", &scanned, "-m", "later", &tree]);
         // A commit step moved the branch after the scan.
         g(&m, &["update-ref", &format!("refs/heads/{b}"), &later]);
-        push_branch_after(&m, &entry, b, &scanned, None, &limits).unwrap();
+        push_branch_after(&m, &to(&entry), b, &scanned, None, &limits).unwrap();
         assert_eq!(
             g(&bare, &["rev-parse", &format!("refs/heads/{b}")]),
             scanned
         );
         assert_eq!(g(&m, &["rev-parse", &pushed_ref(b)]), scanned);
         // Only a full commit id is pushed.
-        assert!(push_branch_after(&m, &entry, b, "HEAD", Some(&scanned), &limits).is_err());
+        assert!(push_branch_after(&m, &to(&entry), b, "HEAD", Some(&scanned), &limits).is_err());
         let r = format!("refs/heads/{b}");
-        assert!(push_branch_after(&m, &entry, b, &r, Some(&scanned), &limits).is_err());
+        assert!(push_branch_after(&m, &to(&entry), b, &r, Some(&scanned), &limits).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -2464,7 +2847,8 @@ mod review_tests {
             crate::runner::job::git(&m, &["config", k, v]).unwrap();
             let f = fetch_base(&m, &entry, Some("main"), "t-1-0123abcd", &l);
             assert!(matches!(f, Err(FetchError::Rewritten(_))), "{k}: {f:?}");
-            let p = push_branch(&m, &entry, "agent/t-1-0123abcd", &"0".repeat(40), &l);
+            let to = push_allowed(Some(&entry.push_target()), Some(&entry)).unwrap();
+            let p = push_branch(&m, &to, "agent/t-1-0123abcd", &"0".repeat(40), &l);
             assert!(matches!(p, Err(PushError::Rewritten(_))), "{k}: {p:?}");
             crate::runner::job::git(&m, &["config", "--unset-all", k]).unwrap();
         }
@@ -2475,7 +2859,7 @@ mod review_tests {
     fn network_calls_check_tls_and_never_ask() {
         let mut e = RemoteEntry::for_tests(URL, Path::new("/x"));
         e.test_path = None;
-        let cmd = net_command(Path::new("/x"), &e);
+        let cmd = net_command(Path::new("/x"), &e.fetch_place());
         let args: Vec<String> = cmd
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())

@@ -942,7 +942,7 @@ async fn a_version_17_database_with_usage_migrates_to_18_and_counts_only_new_usa
     let done = barycenter::migrate::apply(&mdb).await.unwrap();
     assert_eq!(
         done.steps.iter().map(|s| s.version).collect::<Vec<_>>(),
-        vec![18, 19, 20, 21, 22, 23, 24, 25, 26]
+        vec![18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
     );
     // The existing attempt starts the ledger at its current tokens, with no cost baseline yet.
     let row: (i64, Option<i64>, Option<i64>) = sqlx::query_as(

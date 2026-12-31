@@ -39,8 +39,8 @@ Codex や Gemini CLI をワーカーにするものではありません。
   ブラウザーで承認するため、サーバーにはサインインプロバイダー(GitHub または OpenID Connect)が
   必要です([server/README.md](server/README.md)(英語)の "Sign-in providers (operator steps)" を
   参照)。
-- ワーカーを提供するコンピューター: Claude Code がインストールされサインイン済みであること、git
-  ワークスペースのあるタスクには git 2.40 以降が必要です。自分の書き込み専用(write-only)タスクを
+- ワーカーを提供するコンピューター: Claude Code がインストールされサインイン済みであること、git または
+  fork ワークスペースのあるタスクには git 2.40 以降が必要です。自分の書き込み専用(write-only)タスクを
   中継するランナーは、git 2.46 以降の場合にのみその結果を検査して反映(land)します
   (client/README.md(英語)の "Relaying your own write-only tasks")。
 
@@ -272,7 +272,7 @@ FSL-1.1-ALv2 によるソース公開(source-available)で、`plugins/` と `ski
 リモート追跡ブランチにある場合にだけ削除されます。そうでなければ作業の唯一のコピーとして残し、人が
 削除するまで `runner status` に表示します。
 
-`git` ワークスペースのあるタスク。ランナーがそのタスクを引き受けるのは、リポジトリが `[[remote]]` エントリの
+`git`(または `fork`、下記の `push_url` を参照)ワークスペースのあるタスク。ランナーがそのタスクを引き受けるのは、リポジトリが `[[remote]]` エントリの
 `url` と**完全に**一致する場合だけで(許可リスト。同じリモートを別の書き方で書いたものは数えません)、
 そのリポジトリのローカルチェックアウトから引き受けることはありません:
 
@@ -284,7 +284,11 @@ push = true                  # 必須、既定値なし (下記参照)
 products = ["claude"]        # 任意: これらの製品だけがこのリポジトリで作業する
 allow_internal = false       # ループバック、リンクローカル、メタデータ、IP アドレスだけのホストの場合にのみ true
 commands = ["cargo test"]    # [[repositories]] エントリと同じ権限キー
+# push_url = "https://git.example.com/you/example-repo.git"  # 任意: 自分のフォーク (下記参照)
 ```
+
+同じリポジトリを 2 つのエントリに書くことはできません。書き方が違っていても(`.git` の有無、ssh と
+https、大文字と小文字、既定のポート)同じで、そのような設定ではランナーは起動しません。
 
 | キー | 既定値 | 内容 |
 |---|---|---|
@@ -306,6 +310,42 @@ push する前に、ランナーは送る内容(追加された行と追加さ�
 コミットはこのコンピューターに残り、何を push するかは人が決めます。すべての `[[remote]]` で、
 どちらかを明示する必要があります。
 
+**`push_url` の意味。** 自分では push しないリポジトリで作業するためのものです。`url` は元の
+リポジトリ(upstream)、`push_url` はその自分のフォークです。`push_url` のあるエントリが受け持つのは、
+ワークスペースが `fork` で、リポジトリがその `url` と完全に一致するタスクだけです。ないエントリは
+`git` タスクを、`bundle = true` ならバンドルタスクも受け持ちます。ランナーは `url` から fetch し、
+`agent/…` ブランチとチェックポイントは
+`push_url` にだけ push し、`url` には決して push しません。push 先はタスクには書かれず、この設定だけが
+決めます。引き受けるのは、タスクを投稿したアカウントのランナーだけです。タスクの結果にはフォーク
+(`remote`)、ブランチ、コミットが示され、コミットがなければ `remote` もありません。ランナーが pull
+request を開くことは決してありません。それは人が行います。`push_url` には `url` と同じ規則が適用され
+(`allow_internal` は両方に効きます)、`push = true` が必要で、`bundle = true` とは併用できません。
+書き方が違っていても、`url` やほかのエントリのアドレスと同じリポジトリであってはいけません。
+
+設定する前に知っておいてください。
+
+- **非公開のリポジトリに、それより公開範囲の広い `push_url` を決して指定しないでください。** push は、
+  元のリポジトリの履歴を含めて、フォークにないすべてのコミットを送ります。秘密情報の検査が見るのは
+  そのタスク自身の作業だけです。どちらが公開されているかをランナーは判別できません。
+- 公開フォークでは、人が見る前に作業が公開されます。公開リポジトリで `push = true` を使う場合と
+  同じです。
+- 誤った `push_url`(フォークではない、書き込み権限がない)は、最初の push で初めて分かります。それが
+  チェックポイントなら、エージェントは push されなかったと知らされて作業を続けます。最後の push で
+  タスクは `work could not be pushed` で解放され、ブランチはこのコンピューターに残ります。
+- 元のリポジトリから大きく遅れたフォークへの最初の push は大きくなり、`git_timeout_secs` に達することが
+  あります。先にフォークを最新にしてください。
+- 同じリポジトリと分かるのは、ポートによらず https と ssh のアドレス、`ssh.github.com`、
+  `altssh.gitlab.com`、`altssh.bitbucket.org`、そして Bitbucket Server の https アドレスの `scm/` の有無
+  です。それ以外の別の名前(`www.` のホスト、`~user` のパス、ssh 設定のホストエイリアス、ホスト上での
+  名前の変更)は検出できません。そのような名前を `push_url` に指定しないでください。
+
+push 先のアドレスは、`git` または `fork` タスクを引き受けるときに記録されます。設定がそのアドレスを
+示さなくなると(`push_url` の追加、変更、削除、またはエントリの削除)、そのタスクのものは何も push
+しません。ブランチはこのコンピューターに残り、ログに `nothing is pushed: the [[remote]] settings no
+longer give the push address this task was claimed with; its branch stays on this computer` と出ます。
+0.1.5 以前のクライアントはこの記録を読めません。ランナーが `git` または `fork` タスクを保持している間は、
+そのバージョンに戻さないでください。そのバージョンが `fork` タスクを引き受けることはありません。
+
 **チェックポイントと継続。** `push = true` のとき、エージェントが `checkpoint` ツールを使うと、
 ランナーはワークツリーを今の状態のままコミットし(最後と同じ検査付きのコミット手順)、送るすべての
 コミットから秘密情報を探し(差し止めたコミットはブランチから外します)、タスク専用の `agent/…`
@@ -317,7 +357,9 @@ push する前に、ランナーは送る内容(追加された行と追加さ�
 タスクを引き受ける(claim)と、ボードの `lastCheckpoint`(URL が許可リストのものと完全に一致し、`agent/…` ブランチの先端がまだ報告されたコミットのままで、
 そのコミットがベースを含むこと)を確認し、そのブランチを fetch して、そこから自分の新しいブランチで
 ワークツリーを始めます。タスクの指示(ブリーフ)はエージェントに前の試行を伝え、そのチェックポイントのメモをボードの
-データとして引用します。会話は引き継がれません。`push = false` またはローカルリポジトリの場合、
+データとして引用します。会話は引き継がれません。`fork` タスクのチェックポイントはフォークにあります。
+別のコンピューターがそこから続けるのは、そのエントリの `push_url` が同じ場合だけで、そうでなければ
+ベースから始めます。`push = false` またはローカルリポジトリの場合、
 `checkpoint` は時刻とメモだけを記録します。
 
 許可リストの URL を別の場所へ向けるこのコンピューターの git 設定(`url.<…>.insteadOf`、
@@ -337,7 +379,8 @@ ssh エージェントに読み込まれていないパスフレーズ付きの�
 (後で `git push <url> :refs/heads/agent/cosmea-check` で削除)。パスワードやトークンを含む URL は
 起動時に拒否され、アクセスに関することは何もボードに送りません。ホストが許す場合は、`agent/…`
 ブランチを作れてそれ以上はできないアクセス権を使ってください。git 2.40 以降が必要です(それより古いと
-`git` タスクは引き受けず、起動時にログに残します)。
+`git` と `fork` のタスクは引き受けず、起動時にログに残します)。`push_url` のあるエントリでは、ref の
+一覧は両方のアドレスで、ブランチの作成は `push_url` で確認してください。
 
 **最初に読むファイル。** タスクの本文に `Read first: <path>` という行を書くと、そのタスクのリポジトリに
 あるファイルを 1 つ指定できます。ランナーはワーカーを起動する前に、作業の開始点となるコミットに
@@ -398,15 +441,16 @@ ssh エージェントに読み込まれていないパスフレーズ付きの�
   `[{task, ageSecs}]`、`keptBranches`: `[{task, branch, ageSecs}]`、古い順)、
   `leaseFilesOtherTeams`(もう監視していないチームのリースファイルの `team#n`)。
 - `remotes`(`[{url, name, push, mirrorBytes, lastFetch, lastPush}]`、後ろの 2 つは
-  `{at, result}` で、`result` は `ok`、`ref missing`、`timed out`、`too large`、`failed` の
-  いずれか、または `null`)、`mirrorsRemoved`。ワーカーの状態に `fetching` と `pushing` が加わります。
+  `{at, result}` で、`result` は `ok`、`ref missing`、`timed out`、`too large`、`failed`、
+  `failed at pushUrl`(`push_url` からチェックポイントを取得できなかった)の
+  いずれか、または `null`。`push_url` のあるエントリには `pushUrl` もあります)、`mirrorsRemoved`。ワーカーの状態に `fetching` と `pushing` が加わります。
 - ワーカーごとの `checkpoints`(`{count, lastAt, lastPushed}` または `null`)と `continuedFrom`
   (ワークツリーの開始点になったチェックポイントの試行、または `null`)。ワーカーの状態に
   `checkpoint` が加わります。
 - ワーカーごとの `question`(ワーカーが自分の質問の回答を待っている間は
   `{id, waitingSince, waitSecs}`、それ以外は `null`)。ワーカーの状態に `waiting_answer` が加わり、
   テキスト出力には "waiting for the answer to question N since …" と表示されます。
-- ワーカーごとの `workspace`(実行が準備した後は `local`、`git`、`none`、その前は存在しません)。
+- ワーカーごとの `workspace`(実行が準備した後は `local`、`git`、`fork`、`none`、その前は存在しません)。
   `none` の場合、`branch` は `null`、`worktree` はプライベートディレクトリ、`profile.shell` は
   `false` で、テキスト出力には "workspace none: empty private directory … (no repository, no
   shell)" と表示されます。

@@ -38,7 +38,7 @@ published.
   browser, so the server needs a sign-in provider (GitHub or OpenID Connect; see
   [server/README.md](server/README.md), "Sign-in providers (operator steps)").
 - On a computer that offers workers: Claude Code installed and signed in, and git 2.40 or newer
-  for tasks with a git workspace. A runner that relays your own write-only tasks checks and
+  for tasks with a git or fork workspace. A runner that relays your own write-only tasks checks and
   lands their results only with git 2.46 or newer (client/README.md, "Relaying your own
   write-only tasks").
 
@@ -267,7 +267,7 @@ worktrees of finished tasks (done, cancelled, discarded). A branch is deleted on
 head is on another (non-`agent/…`) branch or a remote-tracking branch; otherwise it is kept
 as the only copy of the work and listed in `runner status` until a person deletes it.
 
-Tasks with a `git` workspace. The runner takes one only
+Tasks with a `git` (or `fork`, see `push_url` below) workspace. The runner takes one only
 when its repository is **exactly** the `url` of a `[[remote]]` entry (the allowlist; another
 spelling of the same remote does not count), never from a local checkout of it:
 
@@ -279,7 +279,11 @@ push = true                  # required, no default (see below)
 products = ["claude"]        # optional: only these products work on it
 allow_internal = false       # true only for loopback, link-local, metadata or bare-IP hosts
 commands = ["cargo test"]    # the same permission keys as a [[repositories]] entry
+# push_url = "https://git.example.com/you/example-repo.git"  # optional: your fork (see below)
 ```
+
+No repository may be in two entries, in any spelling (with or without `.git`, ssh or https,
+upper or lower case, the default port): the runner does not start with such settings.
 
 | Key | Default | What |
 |---|---|---|
@@ -302,6 +306,42 @@ the kind of pattern, never the text). This is a safety net, not a guarantee. Wit
 `push = false` the commits stay on this computer and a person decides what to push. Every
 `[[remote]]` must say one or the other.
 
+**What `push_url` means.** It is for work on a repository you do not push to: `url` is the
+original (upstream), `push_url` is your fork of it. An entry with `push_url` serves only tasks
+with a `fork` workspace whose repository is exactly its `url`; an entry without it serves `git`
+tasks, and bundle tasks too with `bundle = true`. The runner fetches from `url` and pushes the
+`agent/…` branches and checkpoints only to `push_url`, never to `url`. The task does not say where
+to push: only these settings do. Only runners of the account that posted the task take it. The
+task's result names the fork (`remote`), the branch and the commit; without a commit it names no
+remote. The runner never opens a pull request: a person does. `push_url` follows the rules of `url`
+(`allow_internal` covers both), needs `push = true`, does not go with `bundle = true`, and must not
+be the same repository as `url` or as an address of another entry, in any spelling.
+
+Know this before you set it:
+
+- **Never give a private repository a `push_url` that is more public than it.** The push sends
+  every commit the fork lacks, the original's history included, and the secret scan looks only at
+  the task's own work. The runner cannot tell which of the two is public.
+- On a public fork the work is public before a person has looked at it, as with `push = true` on
+  a public repository.
+- A wrong `push_url` (not a fork, no write access) shows only at the first push. If that is a
+  checkpoint, the agent is told that it was not pushed and goes on. At the final push the task is
+  released with `work could not be pushed` and the branch stays on this computer.
+- The first push to a fork far behind the original can be large and run into `git_timeout_secs`.
+  Bring the fork up to date first.
+- The same repository is recognised in its https and ssh addresses whatever their ports, at
+  `ssh.github.com`, `altssh.gitlab.com` and `altssh.bitbucket.org`, and with or without the `scm/`
+  of a Bitbucket Server https address. Any other second name (a `www.` host, a `~user` path, a host
+  alias of your ssh configuration, a rename on the host) is not detected: do not give one as
+  `push_url`.
+
+The push address is recorded when a `git` or `fork` task is claimed. If the settings no longer
+give that address (`push_url` added, changed or removed, or the entry gone), nothing of that task
+is pushed: its branch stays on this computer and the log says `nothing is pushed: the [[remote]]
+settings no longer give the push address this task was claimed with; its branch stays on this
+computer`. Clients up to 0.1.5 cannot read that record: do not go back to one while the runner
+holds `git` or `fork` tasks. They never take a `fork` task.
+
 **Checkpoints and continuation.** With `push = true`,
 the agent's `checkpoint` tool makes the runner commit the worktree as it is (the same checked
 commit step as at the end), look through every commit it would send for secrets (a commit held back is taken off the branch), push it to the task's own `agent/…`
@@ -313,7 +353,9 @@ never makes a new commit then). When another runner of the same account later cl
 it checks the board's `lastCheckpoint` (the exact allowlisted URL, an `agent/…` branch whose tip
 is still the reported commit and contains the base), fetches that branch, and starts its
 worktree there on a new branch of its own; the brief tells the agent about the earlier attempt
-and quotes its checkpoint notes as board data. Conversations are not carried over. With
+and quotes its checkpoint notes as board data. Conversations are not carried over. For a `fork`
+task the checkpoint is on the fork: another computer continues from it only when its entry has the
+same `push_url`, otherwise it starts from the base. With
 `push = false` or a local repository, `checkpoint` only records the time and the note.
 
 Git configuration on this computer that would send the allowlisted URL somewhere else
@@ -334,7 +376,8 @@ this access may create branches: `git push <url> HEAD:refs/heads/agent/cosmea-ch
 afterwards with `git push <url> :refs/heads/agent/cosmea-check`). A URL with a password or token
 in it is refused at start, and nothing about access is ever sent to the board. Use an access
 that can create `agent/…` branches and nothing more where the host allows it. Needs git 2.40 or
-newer (older: `git` tasks are not taken, logged at start).
+newer (older: `git` and `fork` tasks are not taken, logged at start). For an entry with
+`push_url`, check the list with both addresses and the branch with `push_url`.
 
 **A file to read first.** A task body can name one file of the task's repository with a line
 `Read first: <path>`. The runner checks that the file is in the commit the work starts from before
@@ -394,14 +437,15 @@ prints one JSON object (text fields without control characters):
   first), `leaseFilesOtherTeams` (`team#n` of lease files of teams no longer watched).
 - `remotes` (`[{url, name, push, mirrorBytes, lastFetch, lastPush}]`, the last two
   `{at, result}` with `result` one of `ok`, `ref missing`, `timed out`, `too large`, `failed`,
-  or `null`), `mirrorsRemoved`. Worker states add `fetching` and `pushing`.
+  `failed at pushUrl` (a checkpoint could not be fetched from the `push_url`),
+  or `null`; an entry with a `push_url` also has `pushUrl`), `mirrorsRemoved`. Worker states add `fetching` and `pushing`.
 - per worker `checkpoints` (`{count, lastAt, lastPushed}` or `null`) and
   `continuedFrom` (the attempt whose checkpoint the worktree started at, or `null`). Worker
   states add `checkpoint`.
 - per worker `question` (`{id, waitingSince, waitSecs}` while the worker waits for
   the answer to its question, else `null`). Worker states add `waiting_answer`; the text
   output prints "waiting for the answer to question N since …".
-- per worker `workspace` (`local`, `git`, `none` once the run prepared it; absent
+- per worker `workspace` (`local`, `git`, `fork`, `none` once the run prepared it; absent
   before). For `none`, `branch` is `null`, `worktree` is the private directory and
   `profile.shell` is `false`; the text output prints "workspace none: empty private directory
   … (no repository, no shell)".

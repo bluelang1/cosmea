@@ -19,7 +19,8 @@
 //!    task that names no repository is not taken). `git`: its repository is **exactly** the URL
 //!    of a `[[remote]]` entry of the settings after the runner's own check of the value
 //!    ([`super::remote::check_git_remote`]), its base ref (if any) is well formed, and git here
-//!    is new enough; a local checkout of the same repository is never used for it. `none`:
+//!    is new enough; a local checkout of the same repository is never used for it. `fork`: the
+//!    same, but only by an entry with a `push_url`, which in turn takes no `git` task. `none`:
 //!    taken unless the settings turn it off (`none_workspace = false`); it names
 //!    no repository (one that does is refused) and is worked in an empty private directory
 //!    with no shell. Anything else: not taken.
@@ -114,7 +115,7 @@ pub struct Serves {
     /// Products at a usage limit now.
     pub limited: BTreeSet<String>,
     pub repositories: Vec<Repo>,
-    /// The remotes `git` tasks may name, and whether git here serves them at all
+    /// The remotes `git` and `fork` tasks may name, and whether git here serves them at all
     /// (new enough: [`super::remote::MIN_GIT`]).
     pub remotes: Vec<super::remote::RemoteEntry>,
     pub git_ok: bool,
@@ -135,10 +136,16 @@ pub enum Skip {
     NoProductAvailable,
     NoRepositoryNamed,
     RepositoryNotHere(String),
-    /// A `git` task whose repository fails the runner's own check.
+    /// A `git` or `fork` task whose repository fails the runner's own check.
     RemoteRefused(String),
     /// A `git` task whose remote is not in the settings' allowlist (exact URL).
     RemoteNotAllowed(String),
+    /// A `fork` task whose repository is no entry's `url` (exact URL).
+    ForkNotAllowed(String),
+    /// A `git` task whose remote is listed, by an entry that serves `fork` tasks (`push_url`).
+    RemoteIsFork(String),
+    /// A `fork` task whose remote is listed, by an entry that serves `git` tasks.
+    RemoteNotFork(String),
     /// The remote's entry names products and none of them is available.
     ProductNotForRemote(String),
     BadBaseRef(String),
@@ -191,10 +198,25 @@ impl std::fmt::Display for Skip {
                 "its workspace is local but it names no repository; post it with a repository this runner lists under [[repositories]] in its settings, or with workspace none if it needs no files"
             ),
             Skip::RepositoryNotHere(r) => write!(f, "repository {r} is not on this computer"),
-            Skip::RemoteRefused(r) => write!(f, "a git workspace whose remote is refused here: {r}"),
+            Skip::RemoteRefused(r) => write!(
+                f,
+                "a git or fork workspace whose remote is refused here: {r}"
+            ),
             Skip::RemoteNotAllowed(r) => write!(
                 f,
                 "a git workspace for {r}, which is not a [[remote]] of this runner's settings (exact URL)"
+            ),
+            Skip::ForkNotAllowed(r) => write!(
+                f,
+                "a fork workspace for {r}, which is not the url of a [[remote]] of this runner's settings (exact URL)"
+            ),
+            Skip::RemoteIsFork(r) => write!(
+                f,
+                "a git workspace for {r}, whose [[remote]] entry has a push_url: it serves fork workspaces only"
+            ),
+            Skip::RemoteNotFork(r) => write!(
+                f,
+                "a fork workspace for {r}, whose [[remote]] entry has no push_url: it serves git workspaces only"
             ),
             Skip::ProductNotForRemote(r) => {
                 write!(f, "no product the [[remote]] entry {r} allows is available")
@@ -202,7 +224,7 @@ impl std::fmt::Display for Skip {
             Skip::BadBaseRef(e) => write!(f, "its base ref is refused: {e}"),
             Skip::GitTooOld => write!(
                 f,
-                "git on this computer is older than {}.{} (needed for git workspaces)",
+                "git on this computer is older than {}.{} (needed for git and fork workspaces)",
                 super::remote::MIN_GIT.0,
                 super::remote::MIN_GIT.1
             ),
@@ -240,6 +262,9 @@ pub enum Workspace {
     Local,
     /// A worktree of the runner's mirror of an allowlisted remote.
     Git,
+    /// As `Git`, but pushed only to the entry's `push_url`
+    /// ([`super::remote::RemoteEntry::push_url`]), never to the task's repository.
+    Fork,
     /// An empty private directory; no repository, no shell, the result is text.
     None,
     /// Another account's code task in write-only mode: its base comes as a
@@ -254,13 +279,14 @@ impl Workspace {
         match self {
             Workspace::Local => "local",
             Workspace::Git => "git",
+            Workspace::Fork => "fork",
             Workspace::None => "none",
             Workspace::Bundle => "bundle",
         }
     }
 }
 
-/// What a `git` task is worked from.
+/// What a `git` or `fork` task is worked from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitTake {
     pub entry: super::remote::RemoteEntry,
@@ -378,7 +404,8 @@ pub fn decide_with(
     }
     match task.workspace.as_deref() {
         None | Some("local") => {}
-        Some("git") => return decide_git(task, s, product),
+        Some("git") => return decide_git(task, s, product, Workspace::Git),
+        Some("fork") => return decide_git(task, s, product, Workspace::Fork),
         Some("none") if s.none_ok => return decide_none(task, product),
         Some("none") => {
             return Err(Skip::WorkspaceNotServed(format!(
@@ -587,9 +614,11 @@ fn decide_none(task: &TaskView, product: String) -> Decision {
     })
 }
 
-/// A `git` task: the remote checked again here (the board's check is a first line only), then
-/// matched with the allowlist by exact string; never a local checkout.
-fn decide_git(task: &TaskView, s: &Serves, product: String) -> Decision {
+/// A `git` or `fork` task (`kind`): the remote checked again here (the board's check is a first
+/// line only), then matched with the allowlist by exact string; never a local checkout. An
+/// entry with a `push_url` serves only `fork` tasks, one without only `git` tasks.
+fn decide_git(task: &TaskView, s: &Serves, product: String, kind: Workspace) -> Decision {
+    let fork = kind == Workspace::Fork;
     let Some(wanted) = &task.repository else {
         return Err(Skip::NoRepositoryNamed);
     };
@@ -602,10 +631,22 @@ fn decide_git(task: &TaskView, s: &Serves, product: String) -> Decision {
         .remotes
         .iter()
         .find(|e| e.url == url)
-        .ok_or_else(|| Skip::RemoteNotAllowed(shown(wanted)))?;
+        .ok_or_else(|| match fork {
+            true => Skip::ForkNotAllowed(shown(wanted)),
+            false => Skip::RemoteNotAllowed(shown(wanted)),
+        })?;
+    match (fork, entry.is_fork()) {
+        (true, false) => return Err(Skip::RemoteNotFork(shown(wanted))),
+        (false, true) => return Err(Skip::RemoteIsFork(shown(wanted))),
+        _ => {}
+    }
     // The entry's own rule again (internal hosts need `allow_internal`).
     super::remote::check_entry_url(&entry.url, entry.allow_internal)
         .map_err(|e| Skip::RemoteRefused(format!("{}: {e}", shown(wanted))))?;
+    if let Some(p) = &entry.push_url {
+        super::remote::check_entry_url(p, entry.allow_internal)
+            .map_err(|e| Skip::RemoteRefused(format!("{}: push_url: {e}", shown(wanted))))?;
+    }
     let product = if entry.products.is_empty() || entry.products.contains(&product) {
         product
     } else if task.product.is_some() {
@@ -635,7 +676,7 @@ fn decide_git(task: &TaskView, s: &Serves, product: String) -> Decision {
             entry: entry.clone(),
             base_ref,
         }),
-        workspace: Workspace::Git,
+        workspace: kind,
         foreign: false,
     })
 }
@@ -682,6 +723,8 @@ mod tests {
                 check: None,
                 scans: true,
                 test_path: None,
+                push_url: None,
+                test_push_path: None,
             }],
             git_ok: true,
             // Off here, so `none` stays refused in the workspace table; the test of
@@ -751,6 +794,115 @@ mod tests {
         let mut nr = git_task(REMOTE);
         nr.repository = None;
         assert_eq!(decide(&nr, &s), Err(Skip::NoRepositoryNamed));
+    }
+
+    const FORK: &str = "https://git.example.com/me/example-repo.git";
+
+    fn fork_task(repo: &str) -> TaskView {
+        TaskView {
+            workspace: Some("fork".into()),
+            ..git_task(repo)
+        }
+    }
+
+    /// The one `[[remote]]` entry has a `push_url`.
+    fn serves_fork() -> Serves {
+        let mut s = serves();
+        s.remotes[0].push_url = Some(FORK.into());
+        s
+    }
+
+    #[test]
+    fn a_fork_task_is_taken_only_by_an_entry_with_a_push_url_and_a_git_task_only_without() {
+        let (git, fork) = (serves(), serves_fork());
+        let mut t = fork_task(REMOTE);
+        t.base_ref = Some("release/1.0".into());
+        let take = decide(&t, &fork).unwrap();
+        assert_eq!(take.workspace, Workspace::Fork);
+        assert_eq!(take.workspace.name(), "fork");
+        assert_eq!(take.repository, REMOTE);
+        assert_eq!(take.path, PathBuf::new());
+        let g = take.remote.unwrap();
+        assert_eq!(g.entry.push_url.as_deref(), Some(FORK));
+        assert_eq!(g.base_ref.as_deref(), Some("release/1.0"));
+        let take = decide(&git_task(REMOTE), &git).unwrap();
+        assert_eq!(take.workspace, Workspace::Git);
+
+        // Listed, but for the other kind: a reason of its own.
+        let e = decide(&fork_task(REMOTE), &git).unwrap_err();
+        assert!(matches!(e, Skip::RemoteNotFork(_)), "{e:?}");
+        assert_eq!(
+            e.to_string(),
+            format!("a fork workspace for {REMOTE:?}, whose [[remote]] entry has no push_url: it serves git workspaces only")
+        );
+        let e = decide(&git_task(REMOTE), &fork).unwrap_err();
+        assert!(matches!(e, Skip::RemoteIsFork(_)), "{e:?}");
+        assert_eq!(
+            e.to_string(),
+            format!("a git workspace for {REMOTE:?}, whose [[remote]] entry has a push_url: it serves fork workspaces only")
+        );
+    }
+
+    #[test]
+    fn a_fork_task_follows_the_rules_of_a_git_task() {
+        let s = serves_fork();
+        // Exact text only: another spelling and the fork's own address are not listed.
+        for r in [
+            "https://git.example.com/example-org/example-repo",
+            "https://Git.Example.com/example-org/example-repo.git",
+            "git@git.example.com:example-org/example-repo.git",
+            FORK,
+        ] {
+            let e = decide(&fork_task(r), &s).unwrap_err();
+            assert!(matches!(e, Skip::ForkNotAllowed(_)), "{r}: {e:?}");
+            assert_eq!(
+                e.to_string(),
+                format!("a fork workspace for {r:?}, which is not the url of a [[remote]] of this runner's settings (exact URL)")
+            );
+        }
+        assert!(matches!(
+            decide(&fork_task("example-repo"), &s),
+            Err(Skip::RemoteRefused(_))
+        ));
+        let mut nr = fork_task(REMOTE);
+        nr.repository = None;
+        assert_eq!(decide(&nr, &s), Err(Skip::NoRepositoryNamed));
+        let mut b = fork_task(REMOTE);
+        b.base_ref = Some("--output=/tmp/x".into());
+        assert!(matches!(decide(&b, &s), Err(Skip::BadBaseRef(_))));
+        let mut old = serves_fork();
+        old.git_ok = false;
+        assert_eq!(decide(&fork_task(REMOTE), &old), Err(Skip::GitTooOld));
+        // The entry's rule holds for the push address at the match as well.
+        for p in ["https://localhost/me/r.git", "--upload-pack=x"] {
+            let mut s = serves_fork();
+            s.remotes[0].push_url = Some(p.into());
+            assert!(
+                matches!(decide(&fork_task(REMOTE), &s), Err(Skip::RemoteRefused(_))),
+                "{p}"
+            );
+        }
+    }
+
+    #[test]
+    fn another_accounts_fork_task_is_refused_in_every_class() {
+        let s = serves_fork();
+        let all = Foreign {
+            read: true,
+            code: true,
+            ..Foreign::default()
+        };
+        for class in [None, Some("read"), Some("code"), Some("secrets"), Some("x")] {
+            let mut t = fork_task(REMOTE);
+            t.issuer = Some(OTHER.into());
+            t.scope = Some("any".into());
+            t.capability = class.map(String::from);
+            t.base_ready = true;
+            t.needs_review = Some(true);
+            assert_eq!(decide(&t, &s), Err(Skip::NotOwnTask), "{class:?}");
+            let d = decide_with(&t, &s, &all, true);
+            assert!(matches!(d, Err(Skip::Foreign(_))), "{class:?}: {d:?}");
+        }
     }
 
     #[test]

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::matching::normalize_repository;
+use super::remote::check_git_remote;
 use super::settings::Repo;
 use crate::login::clean;
 
@@ -55,10 +56,20 @@ pub struct TaskPath {
     /// [`plain_commit`]).
     pub branch: Option<String>,
     pub commit: Option<String>,
-    /// `"branch"` and/or `"commit"`, in that order: named by the result but not plain, so not
-    /// handed on (someone may put them on a git command line).
+    /// Whether the task's workspace is `fork`: its branch is then never in `path`, but on
+    /// `remote` ([`FORK_NOTE`]).
+    pub fork: bool,
+    /// Of a `fork` task only: the remote its result names, when it is one the runner could use
+    /// ([`check_git_remote`]).
+    pub remote: Option<String>,
+    /// `"branch"`, `"commit"` and/or `"remote"`, in that order: named by the result but not
+    /// plain, so not handed on (someone may put them on a git command line).
     pub withheld: Vec<&'static str>,
 }
+
+/// Said with every answer about a `fork` task whose repository has a checkout here.
+pub const FORK_NOTE: &str =
+    "the branch of a fork task is on the remote its result names, not in this checkout";
 
 /// A branch name that is safe to hand to git as one argument: 1 to 200 bytes of ASCII letters,
 /// digits, `.`, `_`, `/`, `-`; not starting with `-`, `/` or `.`; not ending with `/` or `.`;
@@ -76,6 +87,12 @@ pub fn plain_branch(s: &str) -> bool {
 /// A commit id: 7 to 64 ASCII hex digits.
 pub fn plain_commit(s: &str) -> bool {
     (7..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A remote the runner itself could use ([`check_git_remote`]): no option, no local path, no
+/// credential.
+fn plain_remote(s: &str) -> bool {
+    check_git_remote(s).is_ok()
 }
 
 /// The `[[repositories]]` entry of this computer that `task` (a board answer, `{ task: … }` or
@@ -104,22 +121,34 @@ pub fn find(
             ),
         });
     };
+    let result = &t["result"];
+    let fork = workspace.as_deref() == Some("fork");
     let key = normalize_repository(&repository);
     let Some(repo) = repos
         .iter()
         .find(|r| r.names.iter().any(|n| normalize_repository(n) == key))
     else {
-        let git = if workspace.as_deref() == Some("git") {
-            " A git task's work is on its remote, under the result's branch."
-        } else {
-            ""
+        let why = match workspace.as_deref() {
+            Some("fork") => {
+                let remote = match result["remote"].as_str() {
+                    Some(r) if plain_remote(r) => {
+                        format!(", under the result's branch: {r}")
+                    }
+                    Some(_) => {
+                        ", and that is not a plain remote address: it is not shown.".into()
+                    }
+                    None => ", and it has no result with a remote.".into(),
+                };
+                format!("no local checkout belongs to it. A fork task's work is on the remote its result names{remote}")
+            }
+            Some("git") => "no local checkout belongs to it. A git task's work is on its remote, under the result's branch.".into(),
+            _ => "the work was not done on this computer, or the settings no longer name it.".to_string(),
         };
         return Err(format!(
-            "task {task_ref} names the repository {repository:?}, which is not in this computer's runner settings ({}): the work was not done on this computer, or the settings no longer name it.{git}",
+            "task {task_ref} names the repository {repository:?}, which has no [[repositories]] entry in this computer's runner settings ({}): {why}",
             clean(&settings.to_string_lossy())
         ));
     };
-    let result = &t["result"];
     let field = |k: &str| {
         result[k]
             .as_str()
@@ -139,6 +168,12 @@ pub fn find(
     };
     let branch = plain("branch", plain_branch);
     let commit = plain("commit", plain_commit);
+    // Only a fork task's result says where its branch is.
+    let remote = if fork {
+        plain("remote", plain_remote)
+    } else {
+        None
+    };
     Ok(TaskPath {
         task: task_ref.to_string(),
         repository,
@@ -146,6 +181,8 @@ pub fn find(
         available: repo.available,
         branch,
         commit,
+        fork,
+        remote,
         withheld,
     })
 }
@@ -168,7 +205,7 @@ impl TaskPath {
         ];
         let held = |k: &str| self.withheld.contains(&k);
         match (&self.branch, &self.commit) {
-            (None, None) if self.withheld.is_empty() => {
+            (None, None) if !held("branch") && !held("commit") => {
                 out.push("branch: none yet (the task has no result with a branch)".into())
             }
             (b, c) => {
@@ -189,11 +226,22 @@ impl TaskPath {
                 }
             }
         }
+        if self.fork {
+            out.push(match &self.remote {
+                Some(r) => format!("remote: {r}"),
+                None if held("remote") => {
+                    "remote: not shown (the result names one that is not a plain remote address)"
+                        .into()
+                }
+                None => "remote: none (the task has no result with a remote)".into(),
+            });
+            out.push(format!("note: {FORK_NOTE}"));
+        }
         out
     }
 
-    /// The `--json` object: camelCase keys, null when unknown; `withheld` only when the result
-    /// names a branch or commit that is not plain.
+    /// The `--json` object: camelCase keys, null when unknown; `remote` and `note` only for a
+    /// `fork` task; `withheld` only when the result names a value that is not plain.
     pub fn json(&self) -> Value {
         let mut v = json!({
             "task": self.task,
@@ -203,6 +251,10 @@ impl TaskPath {
             "branch": self.branch,
             "commit": self.commit,
         });
+        if self.fork {
+            v["remote"] = json!(self.remote);
+            v["note"] = json!(FORK_NOTE);
+        }
         if !self.withheld.is_empty() {
             v["withheld"] = json!(self.withheld);
         }
@@ -379,7 +431,9 @@ mod tests {
         let e = of(json!({ "task": { "repository": "other\u{7}" } })).unwrap_err();
         assert!(e.contains("\"other\""), "{e}");
         assert!(
-            e.contains("not in this computer's runner settings (/cfg/runner.toml)"),
+            e.contains(
+                "no [[repositories]] entry in this computer's runner settings (/cfg/runner.toml)"
+            ),
             "{e}"
         );
         // No other repository of the settings is shown.
@@ -389,9 +443,112 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            e.ends_with("A git task's work is on its remote, under the result's branch."),
+            e.ends_with(": no local checkout belongs to it. A git task's work is on its remote, under the result's branch."),
             "{e}"
         );
+    }
+
+    const UPSTREAM: &str = "https://git.example.com/org/app.git";
+    const FORK: &str = "https://git.example.com/me/app.git";
+
+    #[test]
+    fn a_fork_task_without_a_checkout_names_the_results_remote() {
+        let e = |result: Value| {
+            of(
+                json!({ "task": { "repository": "https://x.example.com/o/r", "workspace": "fork",
+                "result": result } }),
+            )
+            .unwrap_err()
+        };
+        let head = "task core#12 names the repository \"https://x.example.com/o/r\", which has no [[repositories]] entry in this computer's runner settings (/cfg/runner.toml): ";
+        assert_eq!(
+            e(json!({ "branch": "agent/core-12-0a1b2c3d", "commit": "0123abcd", "remote": FORK })),
+            format!("{head}no local checkout belongs to it. A fork task's work is on the remote its result names, under the result's branch: {FORK}")
+        );
+        // Not submitted yet, or nothing was committed.
+        for none in [Value::Null, json!({ "summary": "x" })] {
+            assert_eq!(
+                e(none),
+                format!("{head}no local checkout belongs to it. A fork task's work is on the remote its result names, and it has no result with a remote.")
+            );
+        }
+        // Not a remote: said, never shown.
+        for bad in ["--upload-pack=x", "/srv/x.git", "https://h/r\u{1b}[2J"] {
+            assert_eq!(
+                e(json!({ "branch": "agent/x", "remote": bad })),
+                format!("{head}no local checkout belongs to it. A fork task's work is on the remote its result names, and that is not a plain remote address: it is not shown.")
+            );
+        }
+    }
+
+    #[test]
+    fn a_fork_task_with_a_checkout_says_the_branch_is_on_the_remote() {
+        let p = of(json!({ "task": { "repository": UPSTREAM, "workspace": "fork",
+            "result": { "branch": "agent/core-12-0a1b2c3d", "commit": "0123abcd", "remote": FORK } } }))
+        .unwrap();
+        assert_eq!(
+            p.lines(),
+            [
+                "task: core#12",
+                "repository: https://git.example.com/org/app.git",
+                "path: /src/app",
+                "branch: agent/core-12-0a1b2c3d",
+                "commit: 0123abcd",
+                "remote: https://git.example.com/me/app.git",
+                "note: the branch of a fork task is on the remote its result names, not in this checkout",
+            ]
+        );
+        assert_eq!(
+            p.json(),
+            json!({ "task": "core#12", "repository": UPSTREAM, "path": "/src/app", "available": true,
+                    "branch": "agent/core-12-0a1b2c3d", "commit": "0123abcd", "remote": FORK,
+                    "note": "the branch of a fork task is on the remote its result names, not in this checkout" })
+        );
+    }
+
+    #[test]
+    fn a_fork_task_without_a_plain_remote_still_says_the_branch_is_not_here() {
+        let with = |result: Value| {
+            of(json!({ "repository": UPSTREAM, "workspace": "fork", "result": result })).unwrap()
+        };
+        let p = with(json!({ "branch": "agent/x", "remote": "--upload-pack=x" }));
+        assert_eq!(
+            p.lines()[3..],
+            [
+                "branch: agent/x",
+                "remote: not shown (the result names one that is not a plain remote address)",
+                "note: the branch of a fork task is on the remote its result names, not in this checkout",
+            ]
+        );
+        assert_eq!(p.json()["remote"], Value::Null);
+        assert_eq!(p.json()["withheld"], json!(["remote"]));
+        // No result yet: nothing to look for anywhere.
+        let p = with(Value::Null);
+        assert_eq!(
+            p.lines()[3..],
+            [
+                "branch: none yet (the task has no result with a branch)",
+                "remote: none (the task has no result with a remote)",
+                "note: the branch of a fork task is on the remote its result names, not in this checkout",
+            ]
+        );
+        assert_eq!(p.json()["remote"], Value::Null);
+    }
+
+    #[test]
+    fn a_remote_in_the_result_of_another_kind_is_not_shown() {
+        for kind in ["local", "git"] {
+            let p = of(json!({ "repository": UPSTREAM, "workspace": kind,
+                "result": { "branch": "main", "commit": "0123abcd", "remote": FORK } }))
+            .unwrap();
+            assert_eq!(p.lines().len(), 5, "{kind}");
+            assert_eq!(
+                p.json(),
+                json!({ "task": "core#12", "repository": UPSTREAM, "path": "/src/app",
+                        "available": true, "branch": "main", "commit": "0123abcd" }),
+                "{kind}"
+            );
+        }
     }
 
     #[test]

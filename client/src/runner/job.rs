@@ -2353,7 +2353,10 @@ async fn run_inner(
         key: key.clone(),
         files: Vec::new(),
     };
-    let mut cps = Checkpoints::default();
+    let mut cps = Checkpoints {
+        target: place.target.clone(),
+        ..Checkpoints::default()
+    };
     let res = work(
         ctx,
         &c,
@@ -2578,6 +2581,7 @@ fn prepare_place(ctx: &JobCtx, c: &Claimed, take: &Take) -> Result<Place, String
     }
     private_dir(&ctx.setup.work_dir)?;
     private_dir(&dir)?;
+    let target = take.remote.as_ref().map(|g| g.entry.push_target());
     super::local::write_json(
         &dir.join(super::local::RECORD_FILE),
         &super::local::Record {
@@ -2586,6 +2590,7 @@ fn prepare_place(ctx: &JobCtx, c: &Claimed, take: &Take) -> Result<Place, String
             branch: branch.clone(),
             repository: take.path.clone(),
             owner: ctx.owner.clone(),
+            push_target: target.clone(),
         },
     )?;
     super::local::write_json(
@@ -2598,7 +2603,11 @@ fn prepare_place(ctx: &JobCtx, c: &Claimed, take: &Take) -> Result<Place, String
             owner: ctx.owner.clone(),
         },
     )?;
-    Ok(Place { branch, dir })
+    Ok(Place {
+        branch,
+        dir,
+        target,
+    })
 }
 
 /// What a run leaves behind that must go when it ends, however it ends: its key and the
@@ -2690,6 +2699,8 @@ async fn write_right_gone(hold: &Hold, self_stop: Duration) -> Stop {
 struct Place {
     branch: String,
     dir: PathBuf,
+    /// The push target as recorded in the task directory (`git` and `fork` tasks).
+    target: Option<super::remote::PushTarget>,
 }
 
 /// Stop a worker: close its input, give it `grace` to end, then kill its process group.
@@ -4244,8 +4255,8 @@ async fn work(
             },
         );
     }
-    // A `git` task's commit goes to the allowlisted remote as exactly its own
-    // branch (unless the entry says `push = false`); then the attempt names where it is.
+    // A `git` task's commit goes to the allowlisted remote, a `fork` task's to the entry's
+    // `push_url` and never to the task's repository, as exactly its own branch (unless the entry says `push = false`); then the attempt names where it is.
     // A commit already pushed at a checkpoint is not pushed again.
     let mut pushed: Option<String> = None;
     if let (Some(g), Some(h)) = (&take.remote, &committed) {
@@ -4271,14 +4282,16 @@ async fn work(
                 // Right before anything leaves the computer.
                 may_write(hold, self_stop)?;
                 let prev = cps.pushed.clone();
-                push(ctx, c, &take.path, g, &branch, h, prev.as_deref(), stop).await?;
+                let to = (g, cps.target.as_ref());
+                push(ctx, c, &take.path, to, &branch, h, prev.as_deref(), stop).await?;
                 cps.pushed = Some(h.clone());
             }
-            pushed = Some(g.entry.url.clone());
+            let remote = g.entry.push_address();
+            pushed = Some(remote.to_string());
             may_write(hold, self_stop)?;
-            // Where the work is, on the open attempt (the task's result has no remote field):
-            // the remote exactly as configured, which is exactly the task's repository.
-            let at = json!({ "remote": g.entry.url, "branch": branch, "commit": h });
+            // Where the work is, on the open attempt: the push address exactly as configured
+            // (for a `git` task that is exactly the task's repository).
+            let at = json!({ "remote": remote, "branch": branch, "commit": h });
             ctx.report(c, json!({ "checkpoint": at, "result": at }))
                 .await?;
         } else {
@@ -4298,6 +4311,13 @@ async fn work(
     }
     if let Some(h) = &committed {
         result["commit"] = json!(h);
+    }
+    // Only a `fork` task's result names its remote: a `git` task's is its repository (and the
+    // server refuses the field there).
+    if take.workspace == Workspace::Fork {
+        if let Some(r) = &pushed {
+            result["remote"] = json!(r);
+        }
     }
     let op = if review { "submit" } else { "done" };
     let r = ctx
@@ -4961,7 +4981,8 @@ async fn finish_bundle(
 /// The runner's folder for mirrors: `<runner folder>/cache/<hash>.git`.
 pub const CACHE_DIR: &str = "cache";
 
-/// When a network git call of a remote ended and how (fixed words for the status).
+/// When a network git call of a remote ended and how (fixed words for the status). `url` is
+/// the entry's `url`, which names its row, also when the call went to its `push_url`.
 fn note_net(ctx: &JobCtx, url: &str, push: bool, how: &str) {
     let mut st = ctx.status.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(r) = st.remotes.iter_mut().find(|r| r.url == url) {
@@ -5098,7 +5119,7 @@ async fn push(
     ctx: &JobCtx,
     c: &Claimed,
     mirror: &Path,
-    g: &super::matching::GitTake,
+    to: PushOf<'_>,
     branch: &str,
     commit: &str,
     previous: Option<&str>,
@@ -5108,7 +5129,7 @@ async fn push(
         ctx,
         c,
         mirror,
-        g,
+        to,
         (branch, commit, previous),
         stop,
         &ctx.setup.net,
@@ -5117,26 +5138,39 @@ async fn push(
     .map_err(|(r, d)| Stop::Release(r, d))
 }
 
-/// [`push`] with its limits given and its failure as (reason, detail).
+/// The settings' entry a task was taken with (the settings are read once, at the runner's
+/// start) and the push target recorded at its claim.
+type PushOf<'a> = (
+    &'a super::matching::GitTake,
+    Option<&'a super::remote::PushTarget>,
+);
+
+/// [`push`] with its limits given and its failure as (reason, detail). Every push of a run goes
+/// through here, and only where [`super::remote::push_allowed`] says.
 async fn push_net(
     ctx: &JobCtx,
     c: &Claimed,
     mirror: &Path,
-    g: &super::matching::GitTake,
+    (g, target): PushOf<'_>,
     (branch, commit, previous): (&str, &str, Option<&str>),
     stop: &mut watch::Receiver<bool>,
     limits: &super::remote::NetLimits,
 ) -> Result<(), (Reason, String)> {
-    let (m, entry, b, h, prev, lim) = (
+    use super::remote::{push_allowed, PUSH_TARGET_CHANGED};
+    let Some(to) = push_allowed(target, Some(&g.entry)) else {
+        ctx.log
+            .warn(format!("{}#{}: {PUSH_TARGET_CHANGED}", c.team, c.seq));
+        return Err((Reason::PushFailed, PUSH_TARGET_CHANGED.into()));
+    };
+    let (m, b, h, prev, lim) = (
         mirror.to_path_buf(),
-        g.entry.clone(),
         branch.to_string(),
         commit.to_string(),
         previous.map(String::from),
         limits.clone(),
     );
     let res = tokio::select! {
-        r = tokio::task::spawn_blocking(move || super::remote::push_branch_after(&m, &entry, &b, &h, prev.as_deref(), &lim))
+        r = tokio::task::spawn_blocking(move || super::remote::push_branch_after(&m, &to, &b, &h, prev.as_deref(), &lim))
             => r.unwrap_or_else(|_| Err(super::remote::PushError::Failed("the push did not finish".into()))),
         _ = super::wait_true(stop) => {
             return Err((Reason::RunnerStopping, "the runner stopped during the push".into()));
@@ -5150,7 +5184,7 @@ async fn push_net(
                 c.team,
                 c.seq,
                 &commit[..commit.len().min(12)],
-                g.entry.url
+                g.entry.push_address()
             ));
             Ok(())
         }
@@ -5175,7 +5209,7 @@ async fn push_net(
                 "{}#{}: the push of {branch} to {} {how}; the branch and commit {} stay on this computer",
                 c.team,
                 c.seq,
-                g.entry.url,
+                g.entry.push_address(),
                 &commit[..commit.len().min(12)]
             ));
             Err((Reason::PushFailed, detail))
@@ -5562,6 +5596,9 @@ pub struct Checkpoints {
     /// The last checkpoint commit that passed the push scan (pushed or not);
     /// a held-back commit is replaced by a commit on top of this one (or of `start`).
     pub clean: Option<String>,
+    /// The push target recorded at the claim: every push of the run is asked against it
+    /// ([`super::remote::push_allowed`]).
+    target: Option<super::remote::PushTarget>,
     /// Held by every commit step of the run for its whole length.
     /// Taken ([`tokio::sync::Mutex::lock_owned`]) before a step's blocking
     /// task is spawned and moved into it, so a step the run stopped waiting for either never
@@ -5618,16 +5655,21 @@ fn hex_commit(s: &str) -> Option<String> {
 }
 
 /// A task's `lastCheckpoint` (board data), checked by the client right before use: the remote
-/// byte for byte the allowlisted URL and the task's repository, the branch a well-formed
-/// `agent/…` ref, the commit full hex. Ok((attempt, branch, commit)).
+/// byte for byte where this entry pushes to and the task's repository byte for byte its `url`
+/// (one address for a `git` task), the branch a well-formed `agent/…` ref, the commit full
+/// hex. Ok((attempt, branch, commit)).
 pub fn checked_checkpoint(
     lc: &Value,
-    url: &str,
+    entry: &super::remote::RemoteEntry,
     repository: &str,
 ) -> Result<(i64, String, String), String> {
     let remote = lc["remote"].as_str().unwrap_or("");
-    if remote != url || remote != repository {
-        return Err("its remote is not this task's allowlisted repository".into());
+    if remote != entry.push_address() || repository != entry.url {
+        return Err(if entry.is_fork() {
+            "its remote is not the push_url of this task's repository here".into()
+        } else {
+            "its remote is not this task's allowlisted repository".into()
+        });
     }
     let branch = lc["branch"].as_str().unwrap_or("");
     if !branch.starts_with("agent/") || super::remote::check_ref_name(branch).is_err() {
@@ -5642,8 +5684,8 @@ pub fn checked_checkpoint(
     ))
 }
 
-/// Start a `git` task from its last checkpoint instead of `base`: the checked
-/// location's branch is fetched (the same hardened fetch, into the task's own ref), its tip
+/// Start a `git` or `fork` task from its last checkpoint instead of `base`: the checked
+/// location's branch is fetched from where the entry pushes to (the same hardened fetch, into the task's own ref), its tip
 /// must be the reported commit, contain `base`, and pass the base-tree checks. Ok((attempt,
 /// commit)); Err(why it is ignored: the run starts from `base`, the task ref points there again).
 #[allow(clippy::too_many_arguments)]
@@ -5658,7 +5700,7 @@ async fn continue_from(
     repository: &str,
     stop: &mut watch::Receiver<bool>,
 ) -> Result<(i64, String), String> {
-    let (attempt, branch, commit) = checked_checkpoint(lc, &g.entry.url, repository)?;
+    let (attempt, branch, commit) = checked_checkpoint(lc, &g.entry, repository)?;
     let res = continue_checked(ctx, mirror, g, task_dir, base, &branch, &commit, stop).await;
     if res.is_err() {
         // The task's ref back at the base (it is the push scan's start).
@@ -5690,13 +5732,13 @@ async fn continue_checked(
         g.entry.clone(),
         ctx.setup.net.clone(),
         task_dir.to_string(),
-        format!("refs/heads/{branch}"),
+        branch.to_string(),
     );
     let (st, wait) = (stop.clone(), limits.lock_wait);
     let fetched = tokio::select! {
         r = tokio::task::spawn_blocking(move || {
             super::remote::MirrorLock::with_stop(&m, wait, || *st.borrow(), || {
-                super::remote::fetch_base(&m, &entry, Some(&src), &task, &limits)
+                super::remote::fetch_checkpoint(&m, &entry, &src, &task, &limits)
             })
         }) => match r {
             Ok(Ok(r)) => r,
@@ -5709,7 +5751,12 @@ async fn continue_checked(
         ctx,
         &g.entry.url,
         false,
-        if fetched.is_ok() { "ok" } else { "failed" },
+        // The row is named by `url`; a fork's checkpoint is fetched from its `push_url`.
+        match (&fetched, g.entry.is_fork()) {
+            (Ok(_), _) => "ok",
+            (Err(_), false) => "failed",
+            (Err(_), true) => "failed at pushUrl",
+        },
     );
     let tip = match fetched {
         Ok(t) => t.to_ascii_lowercase(),
@@ -6539,7 +6586,7 @@ async fn take_checkpoint(
         ctx,
         c,
         &p.take.path,
-        p.g,
+        (p.g, cps.target.as_ref()),
         (p.branch, &h, prev.as_deref()),
         stop,
         net,
@@ -6561,7 +6608,7 @@ async fn take_checkpoint(
     publish_checkpoints(ctx, cps, true);
     // The location and the note: board writes, only while the lease is held.
     may_write(p.hold, ctx.setup.self_stop)?;
-    let at = json!({ "remote": p.g.entry.url, "branch": p.branch, "commit": h });
+    let at = json!({ "remote": p.g.entry.push_address(), "branch": p.branch, "commit": h });
     ctx.report(c, json!({ "checkpoint": at })).await?;
     if !note.is_empty() {
         let post = json!({ "kind": "note", "task": c.seq, "text": format!("checkpoint: {note}") });
@@ -6640,7 +6687,7 @@ async fn push_kept(
             ctx,
             c,
             &take.path,
-            g,
+            (g, cps.target.as_ref()),
             (branch, &h, prev.as_deref()),
             &mut never,
             &limits,
@@ -6653,7 +6700,7 @@ async fn push_kept(
     cps.pushed = Some(h.clone());
     publish_checkpoints(ctx, cps, true);
     if may_write(hold, ctx.setup.self_stop).is_ok() {
-        let at = json!({ "remote": g.entry.url, "branch": branch, "commit": h });
+        let at = json!({ "remote": g.entry.push_address(), "branch": branch, "commit": h });
         let _ = ctx.report(c, json!({ "checkpoint": at })).await;
     }
 }
@@ -6958,10 +7005,25 @@ mod tests {
         let url = "https://git.example.com/o/r.git";
         let h = "0123456789abcdef0123456789abcdef01234567";
         let lc = |remote: &str, branch: &str, commit: &str| json!({ "attempt": 1, "remote": remote, "branch": branch, "commit": commit });
+        let at = Path::new("/r");
+        let entry = super::super::remote::RemoteEntry::for_tests(url, at);
         assert_eq!(
-            checked_checkpoint(&lc(url, "agent/core-1-e1", h), url, url).unwrap(),
+            checked_checkpoint(&lc(url, "agent/core-1-e1", h), &entry, url).unwrap(),
             (1, "agent/core-1-e1".to_string(), h.to_string())
         );
+        // A fork's checkpoint: exactly the entry's push_url, never the repository itself.
+        let fork = "https://git.example.com/me/r.git";
+        let e = super::super::remote::RemoteEntry::fork_for_tests(url, at, fork, at);
+        for (remote, repo, taken) in [
+            (fork, url, true),
+            (url, url, false),
+            ("https://git.example.com/me/r", url, false),
+            ("https://git.example.com/you/r.git", url, false),
+            (fork, "https://git.example.com/o/other.git", false),
+        ] {
+            let r = checked_checkpoint(&lc(remote, "agent/core-1-e1", h), &e, repo);
+            assert_eq!(r.is_ok(), taken, "{remote} {repo}: {r:?}");
+        }
         for (r, b, c, repo) in [
             (
                 "https://git.example.com/o/r.git/",
@@ -6990,11 +7052,11 @@ mod tests {
             (url, "agent/x", "--upload-pack=x", url),
         ] {
             assert!(
-                checked_checkpoint(&lc(r, b, c), url, repo).is_err(),
+                checked_checkpoint(&lc(r, b, c), &entry, repo).is_err(),
                 "{r} {b} {c}"
             );
         }
-        assert!(checked_checkpoint(&json!({ "remote": null }), url, url).is_err());
+        assert!(checked_checkpoint(&json!({ "remote": null }), &entry, url).is_err());
     }
 
     #[test]

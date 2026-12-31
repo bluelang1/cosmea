@@ -137,7 +137,8 @@ impl RunnerTrust {
 }
 
 /// Why a runner may not run another account's task (None: it may). The rule: the
-/// task's scope is `any`, the runner accepts `any`, the runner accepts the task's class, the
+/// task's scope is `any`, its workspace is not `fork` ([`FORK_OWN_ONLY`], whatever the class),
+/// the runner accepts `any`, the runner accepts the task's class, the
 /// class is not `secrets`. A `code` task goes only with `workspace = bundle` (the runner never
 /// holds the issuer's repository credentials) and only to a runner that declares
 /// `isolation = container` or write-only mode (`accepts.writeOnly`). `workspace` is the task's
@@ -158,6 +159,9 @@ pub fn foreign_refusal(
         return Some(format!(
             "its scope is {scope}: only runners of the issuer's account run it"
         ));
+    }
+    if workspace == Some("fork") {
+        return Some(FORK_OWN_ONLY.to_string());
     }
     if capability == "secrets" {
         return Some(
@@ -194,6 +198,11 @@ pub fn foreign_refusal(
     }
     None
 }
+
+/// The refusal of a `fork` task to every other account's runner, whatever its capability: its
+/// branches are pushed to an address in the settings of the issuer's own runner.
+pub const FORK_OWN_ONLY: &str =
+    "its workspace is fork: only runners of the issuer's account run it";
 
 /// The refusal of a `companyOnly` runner for an issuer of another company.
 pub const NOT_SAME_COMPANY: &str = "not the same company";
@@ -377,6 +386,10 @@ pub struct TaskExt {
     /// submit: `result.noChanges`, the attempt ends with nothing to land
     /// (another account's bundle attempt only; see [`no_changes_refusal`]).
     pub no_changes: bool,
+    /// done / submit: `result.remote`, where the result's branch was pushed (a `fork` task
+    /// only; checked with [`check_git_remote`]). Kept in `task_meta`: the store's result has no
+    /// such field.
+    pub result_remote: Option<String>,
     /// add / edit: where another account's work may write (checked patterns; `[]`
     /// on edit clears the list, which means no restriction).
     pub allowed_paths: Option<Vec<String>>,
@@ -413,7 +426,9 @@ impl TaskExt {
 /// a worktree of a repository already on the runner's computer.
 /// `bundle`: the issuer's runner uploads the base as a git bundle to the artifact store; no
 /// remote is kept on the board.
-pub const WORKSPACES: [&str; 4] = ["local", "git", "none", "bundle"];
+/// `fork`: fetched from the repository like `git`; its branches are pushed to another address,
+/// which only the runner's own settings name. Only the issuer account's runners take it.
+pub const WORKSPACES: [&str; 5] = ["local", "git", "none", "bundle", "fork"];
 
 /// Longest ref name accepted (`baseRef`, a checkpoint branch).
 pub const REF_MAX: usize = 200;
@@ -631,8 +646,8 @@ pub fn check_git_remote(field: &str, raw: &str) -> Result<String, String> {
     Ok(r)
 }
 
-/// The workspace fields of a task together: `git` needs a repository (a name or remote that
-/// passed [`check_repository`]); `none` carries neither a repository nor a base ref. `local`
+/// The workspace fields of a task together: `git` and `fork` need a repository (a remote that
+/// passes [`check_git_remote`]); `none` carries neither a repository nor a base ref. `local`
 /// (or none set) may carry a base ref (the runner ignores it).
 pub fn check_workspace(
     workspace: Option<&str>,
@@ -640,10 +655,10 @@ pub fn check_workspace(
     base_ref: Option<&str>,
 ) -> Result<(), String> {
     match workspace {
-        Some("git") => match repository {
-            None => Err(
-                "workspace git needs a repository (the remote the runner clones or fetches)".into(),
-            ),
+        Some(kind @ ("git" | "fork")) => match repository {
+            None => Err(format!(
+                "workspace {kind} needs a repository (the remote the runner clones or fetches)"
+            )),
             // The strict rule: the runner hands it to git. A `local` (or unset) workspace keeps
             // the lenient rule of `check_repository`: its repository is only a name matched
             // against the runner's own settings and is never passed to git.
@@ -1856,7 +1871,8 @@ pub const BASE_STORED: &str = "EXISTS (SELECT 1 FROM @@.artifacts ba WHERE ba.ta
 /// Only tasks this caller may run are candidates (the same rule as a direct claim,
 /// [`foreign_refusal`], in SQL): the caller's account is the task's issuer account (for a task
 /// without a meta row, its store creator when that is an account here), or the task's scope
-/// is `any`, its class is not `secrets`, the runner accepts `any` and the class, a `code`
+/// is `any`, its workspace is not `fork`, its class is not `secrets`, the runner accepts `any`
+/// and the class, a `code`
 /// task needs `workspace = bundle` and a runner with `isolation = container` or write-only
 /// mode, and its base artifact must be stored (a foreign runner never takes a bundle task it
 /// cannot start), and the caller's account has no `hold_limit` end on the task within
@@ -1902,6 +1918,7 @@ pub async fn pick(
            AND (((CASE WHEN m.task_uid IS NULL THEN ca.uid ELSE m.issuer_account_uid END) IS NULL AND NOT $19)
              OR (CASE WHEN m.task_uid IS NULL THEN ca.uid ELSE m.issuer_account_uid END) = $4
              OR (m.scope = 'any' AND m.capability <> 'secrets' AND $5 AND NOT $9
+                 AND m.workspace IS DISTINCT FROM 'fork'
                  AND m.capability = ANY($6::text[]) AND (m.capability <> 'code' OR (m.workspace = 'bundle' AND ($7 OR $18)))
                  AND (NOT $19 OR {company})
                  AND (m.workspace IS DISTINCT FROM 'bundle' OR ({BASE_STORED} AND t.needs_review <> 0))
@@ -2931,6 +2948,15 @@ pub async fn after_write(
             detail["selfDecided"] = json!(true);
         }
     };
+    // Each result replaces the one before, its remote included (none given: none kept).
+    if matches!(op, "done" | "submit") {
+        sqlx::query(&db.s("UPDATE @@.task_meta SET result_remote = $2 WHERE task_uid = $1"))
+            .bind(&uid)
+            .bind(ext.result_remote.as_deref())
+            .execute(&mut *c)
+            .await
+            .map_err(|e| db_err(db, e))?;
+    }
     match op {
         "claim" if to == "claimed" => {
             // Whatever was still open (a lease the store released without telling) ends here.
@@ -4124,8 +4150,9 @@ pub async fn report(
             }
         }
     }
-    // A checkpoint's remote is the task's own repository (a `git` workspace) or
-    // nothing; a `local` or `none` workspace has no remote to continue from.
+    // A checkpoint's remote is the task's own repository (a `git` workspace), the runner's
+    // fork (a `fork` workspace) or nothing; a `local` or `none` workspace has no remote to
+    // continue from.
     if let Some(remote) = b
         .checkpoint
         .location
@@ -4140,13 +4167,17 @@ pub async fn report(
         .await
         .map_err(|e| db_err(db, e))?
         .unwrap_or_default();
-        if ws.as_deref() != Some("git") {
+        // A `fork` task's checkpoint is on the runner's fork: any remote that passed the form
+        // check. The task's repository is stored beside it (below), and the runner decides
+        // whether it may use the remote.
+        let fork = ws.as_deref() == Some("fork");
+        if !fork && ws.as_deref() != Some("git") {
             return Err(StoreError::Invalid(format!(
-                "#{n}: checkpoint.remote goes with a git workspace only (this task's is {}): leave it out",
+                "#{n}: checkpoint.remote goes with a git or fork workspace only (this task's is {}): leave it out",
                 ws.as_deref().unwrap_or("local")
             )));
         }
-        if repo.as_deref() != Some(remote.trim()) {
+        if !fork && repo.as_deref() != Some(remote.trim()) {
             return Err(StoreError::Invalid(format!(
                 "#{n}: checkpoint.remote must be the task's repository exactly (or left out)"
             )));
@@ -4179,6 +4210,8 @@ pub async fn report(
            result_commit = coalesce($17, result_commit),
            permissions = coalesce($18, permissions),
            checkpoint_remote = CASE WHEN $20 IS NULL THEN checkpoint_remote ELSE $19 END,
+           checkpoint_repository = CASE WHEN $20 IS NULL THEN checkpoint_repository
+             ELSE (SELECT m.repository FROM @@.task_meta m WHERE m.task_uid = task_attempts.task_uid) END,
            checkpoint_branch = coalesce($20, checkpoint_branch),
            checkpoint_commit = coalesce($21, checkpoint_commit),
            checkpoint_at = CASE WHEN $21 IS NULL THEN checkpoint_at ELSE $15 END,
@@ -4631,7 +4664,7 @@ pub async fn decorate_tasks(
            EXISTS (SELECT 1 FROM @@.artifacts ba WHERE ba.task_uid = m.task_uid AND ba.kind = 'base' AND ba.state = 'stored'),
            (SELECT nx.no_changes FROM @@.task_attempts nx WHERE nx.task_uid = m.task_uid
               AND nx.outcome IN ('submitted','done','rejected') ORDER BY nx.n DESC LIMIT 1),
-           m.allowed_paths
+           m.allowed_paths, CASE WHEN m.workspace = 'fork' THEN m.result_remote END AS result_remote
          FROM @@.task_meta m LEFT JOIN @@.accounts a ON a.uid = m.issuer_account_uid
          LEFT JOIN @@.runners r ON r.uid = m.issuer_runner_uid
          LEFT JOIN @@.accounts sa ON sa.uid = m.supervisor_uid
@@ -4641,6 +4674,8 @@ pub async fn decorate_tasks(
            SELECT x.n, x.checkpoint_at, x.checkpoint_remote, x.checkpoint_branch, x.checkpoint_commit
            FROM @@.task_attempts x WHERE x.task_uid = m.task_uid AND x.checkpoint_commit IS NOT NULL
              AND ((x.checkpoint_remote = m.repository AND m.workspace = 'git')
+                  OR (x.checkpoint_remote IS NOT NULL AND x.checkpoint_repository = m.repository
+                      AND m.workspace = 'fork')
                   OR (x.checkpoint_remote IS NULL
                       AND (m.workspace_changed_at IS NULL OR x.checkpoint_at > m.workspace_changed_at)))
            ORDER BY x.checkpoint_at DESC, x.n DESC LIMIT 1
@@ -4658,6 +4693,9 @@ pub async fn decorate_tasks(
     .await
     .map_err(|e| db_err(db, e))?;
     let mut by_id = std::collections::HashMap::new();
+    // Where a `fork` task's result was pushed, shown inside `result` beside branch and commit
+    // (not selected for another workspace: an edit may have left one behind).
+    let mut result_remotes = std::collections::HashMap::new();
     for r in &rows {
         let f = || -> Result<(String, Map<String, Value>), sqlx::Error> {
             let mut m = Map::new();
@@ -4790,6 +4828,10 @@ pub async fn decorate_tasks(
             Ok((r.try_get(0)?, m))
         };
         let (id, m) = f().map_err(|e| db_err(db, e))?;
+        let remote: Option<String> = r.try_get("result_remote").map_err(|e| db_err(db, e))?;
+        if let Some(remote) = remote {
+            result_remotes.insert(id.clone(), remote);
+        }
         by_id.insert(id, m);
     }
     // Tasks without a meta row: decider issuer when their store creator is an account here.
@@ -4845,6 +4887,12 @@ pub async fn decorate_tasks(
         }
         for (k, x) in extra {
             t.insert(k, x);
+        }
+        if let (Some(remote), Some(result)) = (
+            result_remotes.remove(&id),
+            t.get_mut("result").and_then(Value::as_object_mut),
+        ) {
+            result.insert("remote".into(), json!(remote));
         }
     }
     Ok(())
@@ -5012,6 +5060,17 @@ mod tests {
             for r in [t(true, false), t(false, true), t(true, true)] {
                 let why = foreign_refusal("any", "code", ws, &r, true).unwrap();
                 assert!(why.contains("workspace bundle"), "{ws:?}: {why}");
+            }
+        }
+        // fork is refused for every class and every runner, with its own sentence.
+        for cap in CAPABILITIES {
+            for mut r in [t(true, false), t(false, true), t(true, true)] {
+                r.classes = CAPABILITIES.map(String::from).to_vec();
+                assert_eq!(
+                    foreign_refusal("any", cap, Some("fork"), &r, true).as_deref(),
+                    Some(FORK_OWN_ONLY),
+                    "{cap}"
+                );
             }
         }
         // bundle: container or write-only.
@@ -5833,9 +5892,21 @@ mod tests {
         assert!(check_workspace(Some("none"), None, Some("main"))
             .unwrap_err()
             .contains("baseRef"));
-        for w in ["LOCAL", "fork", "BUNDLE", ""] {
+        for w in ["LOCAL", "clone", "BUNDLE", "Fork", ""] {
             assert!(parse_workspace(w).is_err(), "{w}");
         }
+        // Fork takes the fields git takes.
+        assert_eq!(parse_workspace("fork").unwrap(), "fork");
+        assert!(ok(Some("fork"), Some("git@example.com:o/r.git"), None));
+        assert!(ok(
+            Some("fork"),
+            Some("https://example.com/r.git"),
+            Some("main")
+        ));
+        assert!(check_workspace(Some("fork"), None, Some("main"))
+            .unwrap_err()
+            .contains("workspace fork needs a repository"));
+        assert!(!ok(Some("fork"), Some("cosmea"), None));
         // Bundle is a kind; it keeps no remote on the board.
         assert_eq!(parse_workspace("bundle").unwrap(), "bundle");
         assert!(check_workspace(Some("bundle"), Some("cosmea"), Some("main")).is_ok());

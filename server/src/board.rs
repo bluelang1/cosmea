@@ -2543,6 +2543,14 @@ pub(crate) async fn task_write(
             if matches!(name.as_str(), "reject" | "cancel") {
                 crate::landing::supersede(db, c, &t.uid).await?;
             }
+            // Only a fork task's result says where its branch is: any other kind's is on the
+            // task's own repository, or on no remote.
+            if ext.result_remote.is_some() && t.workspace.as_deref() != Some("fork") {
+                return Err(BoardError::invalid(format!(
+                    "#{}: result.remote goes with a fork workspace only: leave it out",
+                    t.seq
+                )));
+            }
             // The result of another account's bundle attempt is tied to the attempt: it
             // names that attempt's stored result artifact, and no branch or commit.
             let foreign_bundle =
@@ -3250,6 +3258,14 @@ impl TaskBody {
                 "result.noChanges goes with submit only",
             ));
         }
+        // The rule of `repository` and `checkpoint.remote`: a reader gives it to git. The
+        // task's kind is checked with the task, before the store's write.
+        let result_remote = self
+            .result
+            .as_ref()
+            .and_then(|r| r.remote.as_deref())
+            .map(|r| meta::check_git_remote("result.remote", r).map_err(BoardError::invalid))
+            .transpose()?;
         let allowed_paths = match &self.allowed_paths {
             Some(list) => {
                 routing("allowedPaths")?;
@@ -3259,6 +3275,7 @@ impl TaskBody {
         };
         let ext = TaskExt {
             no_changes,
+            result_remote,
             allowed_paths,
             kind,
             decider,
@@ -3313,6 +3330,9 @@ pub struct ResultBody {
     /// result then carries the summary and no artifact; the attempt is marked `no_changes`.
     /// Never reaches the store.
     pub no_changes: Option<bool>,
+    /// The remote the branch was pushed to, on a `fork` task only (422 for any other). Never
+    /// reaches the store: it is kept in `task_meta` and shown in the task's `result`.
+    pub remote: Option<String>,
 }
 
 impl ResultBody {
