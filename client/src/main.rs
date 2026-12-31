@@ -691,7 +691,10 @@ async fn run(cli: Cli) -> Result<(), String> {
             server,
             config,
             json,
-        } => cosmea::doctor::command(store(), server, config, json).await,
+        } => {
+            let lang = cosmea::help_i18n::lang_from_env();
+            cosmea::doctor::command(store(), server, config, json, lang).await
+        }
         #[cfg(unix)]
         Command::Init {
             server,

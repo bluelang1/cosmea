@@ -22,6 +22,8 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::worker::Limit;
+use crate::help_i18n::Lang;
+use crate::msg_i18n as msg;
 
 /// The server's longest usage limit (`server/src/runners.rs` `LIMIT_MAX_SECS`).
 pub const LIMIT_MAX_SECS: i64 = 7 * 24 * 3600;
@@ -152,6 +154,16 @@ pub fn to_close(open: u32, idle: &[(u32, Instant)], n: &Numbers, now: Instant) -
 /// The suggested `pool_max` from the cores and free memory: `min(cores, (free - 4 GiB) /
 /// per worker, 6)`, never below 1, with the reasoning.
 pub fn suggested_max(cores: Option<usize>, free: Option<i64>, per_worker: i64) -> (u32, String) {
+    suggested_max_in(Lang::En, cores, free, per_worker)
+}
+
+/// [`suggested_max`] with the reasoning in `lang`.
+pub fn suggested_max_in(
+    lang: Lang,
+    cores: Option<usize>,
+    free: Option<i64>,
+    per_worker: i64,
+) -> (u32, String) {
     let by_cores = cores.map(|c| c.max(1) as u32);
     let by_memory = free.map(|f| ((f - RESERVED_BYTES).max(0) / per_worker.max(1)) as u32);
     let n = [by_cores, by_memory, Some(SUGGEST_CAP)]
@@ -161,12 +173,13 @@ pub fn suggested_max(cores: Option<usize>, free: Option<i64>, per_worker: i64) -
         .unwrap_or(1)
         .max(1);
     let gib = |b: i64| format!("{:.1} GiB", b as f64 / (1u64 << 30) as f64);
-    let why = format!(
-        "{} cores, {} free, {} per worker after {} for the system, at most {SUGGEST_CAP}; the provider's usage limit, not memory, is usually the real ceiling",
-        by_cores.map_or("unknown".into(), |c| c.to_string()),
-        free.map_or("unknown".into(), gib),
+    let why = msg::pool_why(
+        lang,
+        by_cores.map_or_else(|| msg::pool_unknown(lang), |c| c.to_string()),
+        free.map_or_else(|| msg::pool_unknown(lang), gib),
         gib(per_worker),
         gib(RESERVED_BYTES),
+        SUGGEST_CAP,
     );
     (n, why)
 }

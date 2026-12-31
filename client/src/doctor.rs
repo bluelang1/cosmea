@@ -27,8 +27,10 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::api::{self, VERSION};
-use crate::credentials::Store;
+use crate::credentials::{Place, Store};
+use crate::help_i18n::Lang;
 use crate::login;
+use crate::msg_i18n::{self as msg, Said};
 use crate::runner::isolation::{self, Mode};
 use crate::runner::job::GitError;
 use crate::runner::plan::{self, Probe, SignIn};
@@ -119,26 +121,35 @@ pub struct Check {
     pub id: &'static str,
     pub state: State,
     pub required: bool,
+    /// In English, as the JSON has it.
     pub text: String,
-    /// What to do about it; every failed check has one.
+    /// What to do about it, in English; every failed check has one.
     pub fix: Option<String>,
+    /// `text` and `fix` in every language.
+    said: Text,
+    advice: Option<Text>,
 }
 
 impl Check {
     fn new(id: &'static str, state: State, required: bool, text: impl Into<Text>) -> Check {
+        let said = text.into();
         Check {
             id,
             state,
             required,
-            text: text.into().line(),
+            text: said.line(),
             fix: None,
+            said,
+            advice: None,
         }
     }
 
     /// A failed check is always required, and always says what to do.
     fn failed(id: &'static str, text: impl Into<Text>, fix: impl Into<Text>) -> Check {
+        let advice = fix.into();
         Check {
-            fix: Some(fix.into().line()),
+            fix: Some(advice.line()),
+            advice: Some(advice),
             ..Check::new(id, State::Failed, true, text)
         }
     }
@@ -167,26 +178,34 @@ impl Report {
         self.failures() > 0
     }
 
-    /// The report for people, one line per check and one per fix.
+    /// The report for people in English.
     pub fn text(&self) -> String {
-        let mut out = format!(
-            "cosmea {VERSION}, server: {}\n",
-            self.server.as_deref().unwrap_or("not known")
-        );
+        self.text_in(Lang::En)
+    }
+
+    /// The report for people, one line per check and one per fix. The state words, the check
+    /// ids and `fix:` are the same in every language.
+    pub fn text_in(&self, lang: Lang) -> String {
+        let server = match &self.server {
+            Some(s) => s.clone(),
+            None => msg::report_server_unknown(lang),
+        };
+        let mut out = format!("cosmea {VERSION}, server: {server}\n");
         for c in &self.checks {
             let state = match c.state {
                 State::Failed => "FAILED",
                 s => s.name(),
             };
-            let _ = writeln!(out, "{state:<8} {:<15} {}", c.id, c.text);
-            if let Some(fix) = &c.fix {
-                let _ = writeln!(out, "{:<8} {:<15} fix: {fix}", "", "");
+            let _ = writeln!(out, "{state:<8} {:<15} {}", c.id, c.said.line_in(lang));
+            if let Some(fix) = &c.advice {
+                let _ = writeln!(out, "{:<8} {:<15} fix: {}", "", "", fix.line_in(lang));
             }
         }
-        let _ = match self.failures() {
-            0 => writeln!(out, "no required check failed"),
-            n => writeln!(out, "{n} required check(s) failed"),
-        };
+        out.push_str(&match self.failures() {
+            0 => msg::report_none_failed(lang),
+            n => msg::report_failed(lang, n),
+        });
+        out.push('\n');
         out
     }
 
@@ -207,12 +226,14 @@ impl Report {
 }
 
 /// `cosmea doctor`: the report on stdout, then an error when a required check failed. `store`
-/// is an error when no config folder can be found: that is a report too.
+/// is an error when no config folder can be found: that is a report too. `lang`: of the text;
+/// the JSON and the error are English.
 pub async fn command(
     store: Result<Store, String>,
     server: Option<String>,
     config: Option<PathBuf>,
     json: bool,
+    lang: Lang,
 ) -> Result<(), String> {
     let report = match store {
         Ok(store) => {
@@ -230,7 +251,7 @@ pub async fn command(
     if json {
         println!("{}", report.json());
     } else {
-        print!("{}", report.text());
+        print!("{}", report.text_in(lang));
     }
     match report.failures() {
         0 => Ok(()),
@@ -241,15 +262,10 @@ pub async fn command(
 /// The report when the environment names no config folder: nothing else is looked at.
 fn no_config_folder() -> Report {
     let checks = IDS.map(|id| match id {
-        "config_folder" => Check::failed(
-            id,
-            "there is no config folder: HOME, XDG_CONFIG_HOME and COSMEA_CONFIG_DIR are not set",
-            "set HOME, or set COSMEA_CONFIG_DIR to a folder of yours",
-        ),
+        "config_folder" => Check::failed(id, msg::no_config_folder, msg::no_config_folder_fix),
         _ => {
             let required = ["signed_in", "server", "version", "account", "settings"].contains(&id);
-            let text = "not looked at (there is no config folder)";
-            Check::new(id, State::Skipped, required, text)
+            Check::new(id, State::Skipped, required, msg::no_config_folder_skipped)
         }
     });
     Report {
@@ -319,8 +335,8 @@ async fn run_with(
         // The message quotes the address, which can hold a password.
         Err(_) => Err(Check::failed(
             "signed_in",
-            "--server is not a server's address (https, plain http only to this computer; no user name, password or path)",
-            "give the server's address, like --server https://board.example.com",
+            msg::server_option_bad,
+            msg::server_option_fix,
         )),
         Ok(w) => find_sign_in(&o.store, w.as_deref()),
     };
@@ -331,14 +347,13 @@ async fn run_with(
     let signed_in = found.is_ok();
     match found {
         Ok((server, place)) => {
-            let text = format!("signed in to {server}");
+            let text = |l| msg::signed_in_to(l, &server);
             checks.push(Check::new("signed_in", State::Ok, true, text));
-            let text = Text::around(&format!("the token is {place}"), &[&o.store.path()]);
-            checks.push(Check::note("token_place", text));
+            checks.push(Check::note("token_place", place));
         }
         Err(c) => {
             checks.push(c);
-            let text = "not signed in";
+            let text = msg::not_signed_in;
             checks.push(Check::new("token_place", State::Skipped, false, text));
         }
     }
@@ -358,7 +373,7 @@ async fn run_with(
                 }
                 c
             }
-            _ => Check::note(p.id(), "not read (it timed out)"),
+            _ => Check::note(p.id(), msg::timed_out),
         });
     }
     checks.push(accept_check(&settings, sign_in_kind, cfg!(windows)));
@@ -371,19 +386,14 @@ async fn run_with(
     checks.push(match (docker, loaded) {
         (Some(task), _) => match tokio::time::timeout(CONTAINER_TIMEOUT, task).await {
             Ok(Ok(c)) => c,
-            _ => Check::failed("container", "the container runtime timed out", DOCKER_FIX),
+            _ => Check::failed("container", msg::container_timed_out, DOCKER_FIX),
         },
-        (None, Some(_)) => Check::new(
-            "container",
-            State::Skipped,
-            false,
-            "not asked for ([isolation] mode is \"host\")",
-        ),
+        (None, Some(_)) => Check::new("container", State::Skipped, false, msg::container_host_mode),
         (None, None) => Check::new(
             "container",
             State::Skipped,
             false,
-            "not asked for (no settings read)",
+            msg::container_no_settings,
         ),
     });
     let (asked, home) = (server.clone(), o.home);
@@ -400,34 +410,34 @@ async fn run_with(
     });
     checks.push(match tokio::time::timeout(service_timeout, service).await {
         Ok(Ok(c)) => c,
-        _ => Check::note("service", "not read (it timed out)"),
+        _ => Check::note("service", msg::timed_out),
     });
     Report {
-        server: server.map(|s| Text::from(s).line()),
+        server: server.map(|s| Text::from(Said::same(s)).line()),
         checks,
     }
 }
 
-const NO_SERVER: &str = "no server is known";
+/// A message without values.
+type Say = fn(Lang) -> String;
 
-fn login_fix(server: Option<&str>) -> String {
-    format!(
-        "run `cosmea login --server {}`",
-        server.unwrap_or("<address>")
-    )
+const NO_SERVER: Say = msg::no_server;
+
+fn login_fix(lang: Lang, server: Option<&str>) -> String {
+    msg::run_login(lang, server.unwrap_or("<address>"))
 }
 
 // ---- What is shown -------------------------------------------------------------------------
 
-/// What a check may say: made from a string, its words are judged ([`redacted`]).
+/// What a check may say, in every language: its words are judged ([`redacted`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Text(String);
+pub(crate) struct Text(Said);
 
 impl Text {
     /// `s`, where the absolute ones of `paths` are shown as they are (without control and
     /// invisible characters): a home folder may look like an address. Only paths this command
     /// itself looked at belong here.
-    fn around(s: &str, paths: &[&Path]) -> Text {
+    fn around(s: impl Into<Said>, paths: &[&Path]) -> Text {
         // A path starts with `/`, which no word holds: cutting there hides no word from
         // `redacted`.
         let paths: Vec<String> = paths
@@ -435,24 +445,31 @@ impl Text {
             .filter(|p| p.is_absolute())
             .map(|p| p.display().to_string())
             .collect();
-        let mut out = String::new();
-        let mut rest = s;
-        while let Some((i, p)) = paths
-            .iter()
-            .filter_map(|p| rest.find(p.as_str()).map(|i| (i, p)))
-            .min_by_key(|(i, p)| (*i, std::cmp::Reverse(p.len())))
-        {
-            out.push_str(&redacted(&rest[..i]));
-            out.push_str(&visible(p));
-            rest = &rest[i + p.len()..];
-        }
-        out.push_str(&redacted(rest));
-        Text(out)
+        Text(s.into().map(|s| {
+            let mut out = String::new();
+            let mut rest = s;
+            while let Some((i, p)) = paths
+                .iter()
+                .filter_map(|p| rest.find(p.as_str()).map(|i| (i, p)))
+                .min_by_key(|(i, p)| (*i, std::cmp::Reverse(p.len())))
+            {
+                out.push_str(&redacted(&rest[..i]));
+                out.push_str(&visible(p));
+                rest = &rest[i + p.len()..];
+            }
+            out.push_str(&redacted(rest));
+            out
+        }))
+    }
+
+    /// [`Text::line_in`] English.
+    pub(crate) fn line(&self) -> String {
+        self.line_in(Lang::En)
     }
 
     /// At most [`TEXT_MAX`] characters of it.
-    pub(crate) fn line(&self) -> String {
-        let s = self.0.trim();
+    fn line_in(&self, lang: Lang) -> String {
+        let s = self.0.get(lang).trim();
         match s.char_indices().nth(TEXT_MAX) {
             Some((i, _)) => format!("{}…", &s[..i]),
             None => s.to_string(),
@@ -460,24 +477,39 @@ impl Text {
     }
 }
 
-impl From<&str> for Text {
-    fn from(s: &str) -> Text {
-        Text(redacted(s))
+impl From<Said> for Text {
+    fn from(s: Said) -> Text {
+        Text(s.map(redacted))
     }
 }
 
+/// A message, as [`Said`] takes it.
+impl<F: Fn(Lang) -> String> From<F> for Text {
+    fn from(say: F) -> Text {
+        Said::from(say).into()
+    }
+}
+
+#[cfg(test)]
+impl From<&str> for Text {
+    fn from(s: &str) -> Text {
+        Said::same(s).into()
+    }
+}
+
+#[cfg(test)]
 impl From<String> for Text {
     fn from(s: String) -> Text {
-        Text(redacted(&s))
+        Said::same(s).into()
     }
 }
 
 /// `run …` with `command` and the path quoted for a shell. A path a quote cannot hold is only
 /// named, so that no line to copy means something else.
-pub(crate) fn run_on(command: &str, p: &Path) -> String {
+pub(crate) fn run_on(lang: Lang, command: &str, p: &Path) -> String {
     match p.to_str() {
-        Some(s) if !s.contains('\'') && visible(s) == s => format!("run `{command} '{s}'`"),
-        _ => format!("run `{command}` with the path {}", p.display()),
+        Some(s) if !s.contains('\'') && visible(s) == s => msg::run_quoted(lang, command, s),
+        _ => msg::run_with_path(lang, command, p.display()),
     }
 }
 
@@ -567,62 +599,56 @@ pub(crate) fn current_uid() -> Option<u32> {
 /// a file.
 fn config_folder(dir: &Path, me: Option<u32>) -> Check {
     const ID: &str = "config_folder";
-    let shown_dir = dir.display();
-    let failed = |p: &Path, text: String, fix: String| {
-        Check::failed(ID, Text::around(&text, &[p]), Text::around(&fix, &[p]))
-    };
+    fn failed(p: &Path, text: impl Into<Said>, fix: impl Into<Said>) -> Check {
+        Check::failed(ID, Text::around(text, &[p]), Text::around(fix, &[p]))
+    }
     let look = |p: &Path| match std::fs::symlink_metadata(p) {
         Ok(m) => Ok(Some(m)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(failed(
             p,
-            format!("cannot inspect {}: {e}", p.display()),
-            format!("make {} readable by you", p.display()),
+            |l| msg::cannot_inspect(l, p.display(), &e),
+            |l| msg::make_readable(l, p.display()),
         )),
     };
     // The first thing wrong with `path` (None: nothing).
     let wrong = |path: &Path, m: &std::fs::Metadata, folder: bool| -> Option<Check> {
-        let (kind, chmod) = if folder {
-            ("folder", "chmod 700")
-        } else {
-            ("file", "chmod 600")
-        };
         let p = path.display();
-        let kind_ok = if folder { m.is_dir() } else { m.is_file() };
-        if !kind_ok {
+        if folder && !m.is_dir() {
             return Some(failed(
                 path,
-                format!("{p} is not a plain {kind} (a symbolic link is refused)"),
-                format!("replace {p} with a plain {kind}"),
+                |l| msg::not_a_folder(l, &p),
+                |l| msg::replace_with_folder(l, &p),
+            ));
+        }
+        if !folder && !m.is_file() {
+            return Some(failed(
+                path,
+                |l| msg::not_a_file(l, &p),
+                |l| msg::replace_with_file(l, &p),
             ));
         }
         if me.is_some_and(|me| me != m.uid()) {
             return Some(failed(
                 path,
-                format!("{p} belongs to another user"),
-                format!("make {p} yours, or set COSMEA_CONFIG_DIR to a folder of yours"),
+                |l| msg::another_users(l, &p),
+                |l| msg::make_it_yours(l, &p),
             ));
         }
+        let chmod = if folder { "chmod 700" } else { "chmod 600" };
         (m.mode() & 0o077 != 0).then(|| {
+            let mode = format!("{:o}", m.mode() & 0o777);
             failed(
                 path,
-                format!(
-                    "{p} can be used by other users (mode {:o})",
-                    m.mode() & 0o777
-                ),
-                run_on(chmod, path),
+                |l| msg::open_to_others(l, &p, &mode),
+                |l| run_on(l, chmod, path),
             )
         })
     };
     let check = || -> Result<Check, Check> {
         let Some(m) = look(dir)? else {
-            let text = format!("not signed in yet (there is no {shown_dir})");
-            return Ok(Check::new(
-                ID,
-                State::Note,
-                true,
-                Text::around(&text, &[dir]),
-            ));
+            let text = Text::around(|l| msg::not_signed_in_yet(l, dir.display()), &[dir]);
+            return Ok(Check::new(ID, State::Note, true, text));
         };
         if let Some(c) = wrong(dir, &m, true) {
             return Err(c);
@@ -636,12 +662,12 @@ fn config_folder(dir: &Path, me: Option<u32>) -> Check {
         if look(&runner)?.is_some_and(|m| m.is_file() && m.mode() & 0o022 != 0) {
             return Err(failed(
                 &runner,
-                format!("{} can be written by other users", runner.display()),
-                run_on("chmod go-w", &runner),
+                |l| msg::written_by_others(l, runner.display()),
+                |l| run_on(l, "chmod go-w", &runner),
             ));
         }
-        let text = format!("{shown_dir} is closed to other users");
-        Ok(Check::new(ID, State::Ok, true, Text::around(&text, &[dir])))
+        let text = Text::around(|l| msg::folder_closed(l, dir.display()), &[dir]);
+        Ok(Check::new(ID, State::Ok, true, text))
     };
     check().unwrap_or_else(|c| c)
 }
@@ -657,39 +683,46 @@ fn plain(p: &Path) -> Result<(), String> {
     }
 }
 
-/// The sign-in `--server` or the settings name, else the only one: its server and where its
-/// token is. The secure store is not asked.
-fn find_sign_in(store: &Store, wanted: Option<&str>) -> Result<(String, String), Check> {
+/// The sign-in `--server` or the settings name, else the only one: its server and the text on
+/// where its token is. The secure store is not asked.
+fn find_sign_in(store: &Store, wanted: Option<&str>) -> Result<(String, Text), Check> {
     const ID: &str = "signed_in";
-    let creds = plain(&store.path())
-        .and_then(|()| store.load())
-        .map_err(|e| {
-            Check::failed(
-                ID,
-                // The file's folder and fixed words: `load` does not quote the file.
-                Text::around(&e, &[&store.path(), &store.dir]),
-                format!(
-                    "correct or remove the file, then {} if the sign-in is gone",
-                    login_fix(wanted)
-                ),
-            )
-        })?;
+    let path = store.path();
+    let creds = plain(&path).and_then(|()| store.load()).map_err(|e| {
+        Check::failed(
+            ID,
+            // The file's folder and fixed words: `load` does not quote the file.
+            Text::around(Said::same(e), &[&path, &store.dir]),
+            |l| msg::credentials_fix(l, login_fix(l, wanted)),
+        )
+    })?;
     match store.find(wanted) {
         Ok((server, saved)) => {
-            let place = store.place_of(&saved);
+            let place = match saved.place {
+                Place::File(_) => Text::around(|l| msg::token_in_file(l, path.display()), &[&path]),
+                Place::Keychain => Text::from(|l| msg::token_in_store(l, store.store_name())),
+            };
             Ok((server, place))
         }
-        Err(e) if wanted.is_none() && creds.servers.len() > 1 => Err(Check::failed(
-            ID,
-            e,
-            "run `cosmea doctor --server <address>` with one of them",
-        )),
-        Err(e) => Err(Check::failed(
-            ID,
-            // The rest of the message is the fix.
-            e.split(": run `").next().unwrap_or(&e),
-            login_fix(wanted),
-        )),
+        Err(_) if wanted.is_none() && creds.servers.len() > 1 => {
+            let servers = creds.servers.keys().cloned().collect::<Vec<_>>().join(", ");
+            Err(Check::failed(
+                ID,
+                |l| msg::several_servers(l, &servers),
+                msg::several_servers_fix,
+            ))
+        }
+        Err(e) => {
+            let text = match wanted {
+                Some(s) if !creds.servers.contains_key(s) => {
+                    Said::from(|l| msg::not_signed_in_to(l, s))
+                }
+                None => msg::not_signed_in_anywhere.into(),
+                // The file changed between the two looks at it.
+                _ => Said::same(e),
+            };
+            Err(Check::failed(ID, text, |l| login_fix(l, wanted)))
+        }
     }
 }
 
@@ -697,44 +730,41 @@ fn find_sign_in(store: &Store, wanted: Option<&str>) -> Result<(String, String),
 /// messages of the settings code quote values of the file, which may be secret.
 #[derive(Debug, PartialEq, Eq)]
 struct BadSettings {
-    why: String,
-    fix: String,
+    why: Said,
+    fix: Said,
 }
 
 /// `Ok(None)`: there is no settings file.
 fn load_settings(path: &Path) -> Result<Option<Settings>, BadSettings> {
-    let bad = |why: &str, fix: String| BadSettings {
-        why: why.into(),
-        fix,
-    };
-    let replace = || format!("replace {} with a plain file", path.display());
+    fn bad(why: impl Into<Said>, fix: impl Into<Said>) -> BadSettings {
+        BadSettings {
+            why: why.into(),
+            fix: fix.into(),
+        }
+    }
+    let replace = |l| msg::replace_with_file(l, path.display());
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Ok(m) if m.file_type().is_symlink() => return Err(bad("it is a symbolic link", replace())),
-        _ => plain(path).map_err(|_| bad("it is not a plain file", replace()))?,
+        Ok(m) if m.file_type().is_symlink() => return Err(bad(msg::is_a_link, replace)),
+        _ => plain(path).map_err(|_| bad(msg::is_not_a_file, replace))?,
     }
     Settings::load(path).map(Some).map_err(|e| {
         let open = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.mode() & 0o022 != 0);
         if open(path) {
-            return bad(
-                "it can be written by other users",
-                run_on("chmod go-w", path),
-            );
+            return bad(msg::is_written_by_others, |l| run_on(l, "chmod go-w", path));
         }
         if path.parent().is_some_and(open) {
-            return bad(
-                "its folder can be written by other users",
-                format!("close the folder of {} to other users", path.display()),
-            );
+            return bad(msg::folder_written_by_others, |l| {
+                msg::close_the_folder(l, path.display())
+            });
         }
-        let why = match mistake_at(path, &e) {
-            Some((line, column)) => format!("it is not valid (line {line}, column {column})"),
-            None => "it is not valid, or it cannot be read".into(),
-        };
-        let see = run_on("cosmea runner run --config", path);
+        let mistake = mistake_at(path, &e);
         bad(
-            &why,
-            format!("{see} to see the full message (it can quote the file), then correct the file"),
+            |l| match mistake {
+                Some((line, column)) => msg::not_valid_at(l, line, column),
+                None => msg::not_valid_or_readable(l),
+            },
+            |l| msg::see_the_message(l, run_on(l, "cosmea runner run --config", path)),
         )
     })
 }
@@ -768,24 +798,24 @@ fn settings_check(
 ) -> Check {
     const ID: &str = "settings";
     let p = path.display();
-    let around = |s: String| Text::around(&s, &[path]);
     match settings {
-        Ok(Some(_)) => Check::new(ID, State::Ok, true, around(format!("{p} is valid"))),
+        Ok(Some(_)) => {
+            let text = Text::around(|l| msg::settings_valid(l, &p), &[path]);
+            Check::new(ID, State::Ok, true, text)
+        }
         Ok(None) if named => Check::failed(
             ID,
-            around(format!("there is no settings file {p}")),
-            around(format!("give --config a file that exists, or make {p}")),
+            Text::around(|l| msg::settings_missing(l, &p), &[path]),
+            Text::around(|l| msg::settings_missing_fix(l, &p), &[path]),
         ),
-        Ok(None) => Check::new(
-            ID,
-            State::Ok,
-            true,
-            around(format!("no settings file (defaults); looked for {p}")),
-        ),
+        Ok(None) => {
+            let text = Text::around(|l| msg::settings_default(l, &p), &[path]);
+            Check::new(ID, State::Ok, true, text)
+        }
         Err(bad) => Check::failed(
             ID,
-            around(format!("the settings file {p} cannot be used: {}", bad.why)),
-            around(bad.fix.clone()),
+            Text::around(|l| msg::settings_unusable(l, &p, bad.why.get(l)), &[path]),
+            Text::around(bad.fix.clone(), &[path]),
         ),
     }
 }
@@ -794,14 +824,14 @@ fn settings_check(
 
 /// Why `GET /version` gave nothing.
 struct NoVersion {
-    why: String,
+    why: Said,
     /// The server did answer something.
     answered: bool,
 }
 
 /// `GET /version`, without the token.
 async fn get_version(server: &str) -> Result<Value, NoVersion> {
-    let unanswered = |why: &str| NoVersion {
+    let unanswered = |why: Say| NoVersion {
         why: why.into(),
         answered: false,
     };
@@ -815,85 +845,85 @@ async fn get_version(server: &str) -> Result<Value, NoVersion> {
         .timeout(SERVER_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|_| unanswered("HTTPS cannot be set up"))?;
+        .map_err(|_| unanswered(msg::no_https))?;
     let r = http
         .get(format!("{server}/version"))
         .send()
         .await
         .map_err(|e| {
             unanswered(if e.is_timeout() {
-                "it did not answer in time"
+                msg::no_answer_in_time
             } else if e.is_connect() {
-                "cannot connect"
+                msg::cannot_connect
             } else {
-                "the request failed"
+                msg::request_failed
             })
         })?;
-    let odd = |why: String| NoVersion {
+    let odd = |why: Said| NoVersion {
         why,
         answered: true,
     };
-    if !r.status().is_success() {
-        return Err(odd(format!("it answered {} to /version", r.status())));
+    let status = r.status();
+    if !status.is_success() {
+        return Err(odd(Said::from(|l| msg::version_status(l, status))));
     }
-    let body = api::read_capped(r, SERVER_BODY_MAX).await.map_err(odd)?;
+    let body = api::read_capped(r, SERVER_BODY_MAX)
+        .await
+        .map_err(|e| odd(Said::same(e)))?;
     serde_json::from_slice::<Value>(&body)
         .ok()
         .filter(|v| v["version"].is_string())
-        .ok_or_else(|| odd("its /version is not that of a board server".into()))
+        .ok_or_else(|| odd(msg::version_not_a_boards.into()))
 }
 
 /// The checks `server`, `version` and `account`.
 async fn server_checks(store: &Store, server: Option<&str>, signed_in: bool) -> [Check; 3] {
-    let skipped = |id, text: &str| Check::new(id, State::Skipped, true, text);
+    let skipped = |id, text: Say| Check::new(id, State::Skipped, true, text);
     let Some(server) = server else {
         return ["server", "version", "account"].map(|id| skipped(id, NO_SERVER));
     };
     let got = get_version(server).await;
     let server_check = match &got {
         Ok(v) => {
-            let version = version_or_not_read(&v["version"]);
-            let text = format!("{server} answers ({version})");
+            let text = |l| msg::server_answers(l, server, version_or_not_read(l, &v["version"]));
             Check::new("server", State::Ok, true, text)
         }
         Err(n) => Check::failed(
             "server",
-            format!("{server}: {}", n.why),
-            "check the server's address and your network, then run `cosmea doctor` again",
+            |l| format!("{server}: {}", n.why.get(l)),
+            msg::server_fix,
         ),
     };
     let minimum = got.as_ref().ok().map(|v| &v["minClientVersion"]);
     let mut version = match minimum {
-        None => skipped("version", "the server's minimum is not known"),
+        None => skipped("version", msg::minimum_unknown),
         Some(m) => version_check(VERSION, m),
     };
     let account = if !signed_in {
-        skipped("account", "not signed in")
+        skipped("account", msg::not_signed_in)
     } else if got.as_ref().is_err_and(|n| !n.answered) {
-        skipped("account", "the server did not answer")
+        skipped("account", msg::server_silent)
     } else {
         match ask_account(store, server).await {
             Ok(r) if api::is_too_old(&r) => {
                 let m = minimum.and_then(Value::as_str);
                 version = Check::failed(
                     "version",
-                    format!("the server refuses cosmea {VERSION} as too old"),
-                    api::too_old_text(VERSION, m),
+                    |l| msg::refused_as_old(l, VERSION),
+                    |l| msg::too_old(l, VERSION, m),
                 );
-                skipped("account", "the server refuses this version of cosmea")
+                skipped("account", msg::refused_version)
             }
             Ok(r) if r.status.is_success() => account_check(&r.body, server),
             Ok(r) => {
-                let why = match r.status {
-                    reqwest::StatusCode::UNAUTHORIZED => {
-                        "it no longer accepts this computer's token "
-                    }
-                    _ => "it gave no account ",
+                let status = r.status.as_u16();
+                let text = |l| match r.status {
+                    reqwest::StatusCode::UNAUTHORIZED => msg::token_refused(l, server, status),
+                    _ => msg::no_account(l, server, status),
                 };
-                let text = format!("{server}: {why}(HTTP {})", r.status.as_u16());
-                Check::failed("account", text, login_fix(Some(server)))
+                Check::failed("account", text, |l| login_fix(l, Some(server)))
             }
-            Err(why) => Check::failed("account", why, login_fix(Some(server))),
+            Err(why) => Check::failed("account", why, |l| login_fix(l, Some(server))),
         }
     };
     [server_check, version, account]
@@ -904,11 +934,11 @@ async fn server_checks(store: &Store, server: Option<&str>, signed_in: bool) -> 
 async fn ask_account(store: &Store, server: &str) -> Result<api::Reply, Text> {
     let (server, entry) = store
         .pick(Some(server))
-        .map_err(|e| Text::around(&e, &[&store.path(), &store.dir]))?;
-    let api = api::Api::new(&server).map_err(|_| Text::from("HTTPS cannot be set up"))?;
+        .map_err(|e| Text::around(Said::same(e), &[&store.path(), &store.dir]))?;
+    let api = api::Api::new(&server).map_err(|_| Text::from(msg::no_https))?;
     api.get_authed("/v1/me", &entry.token)
         .await
-        .map_err(|_| Text::from(format!("{server} gave no answer to /v1/me")))
+        .map_err(|_| Text::from(|l| msg::no_answer_to_me(l, &server)))
 }
 
 /// `me`: the answer of `GET /v1/me`. Its e-mail address and token prefix are not shown.
@@ -919,15 +949,14 @@ fn account_check(me: &Value, server: &str) -> Check {
     ) else {
         return Check::failed(
             "account",
-            format!("{server} did not answer with an account"),
-            login_fix(Some(server)),
+            |l| msg::not_an_account(l, server),
+            |l| login_fix(l, Some(server)),
         );
     };
-    let computer = match me["runner"]["name"].as_str() {
-        Some(c) => format!(", this computer is \"{c}\""),
-        None => String::new(),
+    let text = |l| match me["runner"]["name"].as_str() {
+        Some(c) => msg::account_on(l, name, role, c),
+        None => format!("{name} ({role})"),
     };
-    let text = format!("{name} ({role}){computer}");
     Check::new("account", State::Ok, true, text)
 }
 
@@ -935,27 +964,17 @@ fn account_check(me: &Value, server: &str) -> Check {
 fn version_check(ours: &str, minimum: &Value) -> Check {
     const ID: &str = "version";
     if minimum.is_null() {
-        let text = format!("cosmea {ours} (the server sets no minimum)");
+        let text = |l| msg::version_no_minimum(l, ours);
         return Check::new(ID, State::Ok, true, text);
     }
     match minimum.as_str().and_then(api::valid_minimum) {
-        None => Check::new(
-            ID,
-            State::Note,
-            true,
-            format!("cosmea {ours}; the server's minimum is not a version"),
-        ),
+        None => Check::new(ID, State::Note, true, |l| msg::version_odd_minimum(l, ours)),
         Some(m) if older(ours, m) => Check::failed(
             ID,
-            format!("cosmea {ours} is older than the server's minimum {m}"),
-            api::too_old_text(ours, Some(m)),
+            |l| msg::version_too_old(l, ours, m),
+            |l| msg::too_old(l, ours, Some(m)),
         ),
-        Some(m) => Check::new(
-            ID,
-            State::Ok,
-            true,
-            format!("cosmea {ours} (the server needs {m} or newer)"),
-        ),
+        Some(m) => Check::new(ID, State::Ok, true, |l| msg::version_new_enough(l, ours, m)),
     }
 }
 
@@ -982,10 +1001,10 @@ fn version_token(text: &str) -> Option<&str> {
     text.lines().next()?.split_whitespace().find(is_version)
 }
 
-fn version_or_not_read(v: &Value) -> String {
+fn version_or_not_read(lang: Lang, v: &Value) -> String {
     match v.as_str().and_then(version_token) {
-        Some(v) => format!("version {v}"),
-        None => "version not read".into(),
+        Some(v) => msg::version_is(lang, v),
+        None => msg::version_not_read(lang),
     }
 }
 
@@ -1011,26 +1030,23 @@ async fn runner_check(dir: &Path, server: &str) -> Check {
     const ID: &str = "runner";
     let asked = tokio::time::timeout(RUNNER_TIMEOUT, control::ask(dir, server, "status")).await;
     let v = match asked {
-        Err(_) => return Check::note(ID, "the runner did not answer"),
+        Err(_) => return Check::note(ID, msg::runner_silent),
         // Fixed words and paths in `dir`, nothing the runner said.
-        Ok(Err(e)) => return Check::note(ID, Text::around(&e, &[dir])),
-        Ok(Ok(None)) => return Check::note(ID, "no runner is running on this computer"),
+        Ok(Err(e)) => return Check::note(ID, Text::around(Said::same(e), &[dir])),
+        Ok(Ok(None)) => return Check::note(ID, msg::runner_none),
         Ok(Ok(Some(v))) => v,
     };
     let c = &v["clientVersion"];
-    let version = c["version"]
-        .as_str()
-        .and_then(version_token)
-        .unwrap_or("version not read");
-    let said = match c["state"].as_str() {
-        Some("ok") => "accepted by the server",
-        Some("too_old") => "refused by the server as too old: update cosmea and restart the runner",
-        _ => "it does not say if the server accepts it",
+    let version = c["version"].as_str().and_then(version_token);
+    let said: Say = match c["state"].as_str() {
+        Some("ok") => msg::runner_accepted,
+        Some("too_old") => msg::runner_too_old,
+        _ => msg::runner_unsaid,
     };
-    Check::note(
-        ID,
-        format!("a runner is running (cosmea {version}, {said})"),
-    )
+    Check::note(ID, |l| {
+        let version = version.map_or_else(|| msg::version_not_read(l), str::to_string);
+        msg::runner_running(l, version, said(l))
+    })
 }
 
 // ---- Programs on PATH ----------------------------------------------------------------------
@@ -1120,21 +1136,20 @@ pub(crate) fn locate(name: &str, path: &OsStr, me: Option<u32>) -> Result<Progra
         .map(|(f, d)| (d, f))
         .ok_or(NotStarted::Missing)?;
     if !entry.is_absolute() {
-        let what = if entry.as_os_str().is_empty() {
-            "an empty entry (the current folder)".to_string()
-        } else {
-            format!("the relative entry \"{}\"", entry.display())
+        let what = |l| {
+            if entry.as_os_str().is_empty() {
+                msg::an_empty_entry(l)
+            } else {
+                msg::a_relative_entry(l, entry.display())
+            }
         };
         return Err(NotStarted::Unsafe(
-            format!("{name} is found through {what} of PATH; it was not started").into(),
-            format!("remove {what} from PATH").into(),
+            Text::from(|l| msg::found_through(l, name, what(l))),
+            Text::from(|l| msg::remove_from_path(l, what(l))),
         ));
     }
-    let avoid = format!(
-        "remove {} from PATH (or move the program to a folder only you can write)",
-        entry.display()
-    );
-    judge(name, &entry, found, me, &avoid)
+    let avoid = |l| msg::remove_or_move(l, entry.display());
+    judge(name, &entry, found, me, avoid)
 }
 
 /// Whether the program `name`, found at the absolute path `found` in the folder `entry`, may be
@@ -1145,17 +1160,18 @@ fn judge(
     entry: &Path,
     found: PathBuf,
     me: Option<u32>,
-    avoid: &str,
+    avoid: impl Into<Said>,
 ) -> Result<Program, NotStarted> {
-    let not_started = |p: &Path, text: String, fix: String| {
+    let avoid = avoid.into();
+    let not_started = |p: &Path, text: Said, fix: Said| {
         let paths = [found.as_path(), entry, p];
-        NotStarted::Unsafe(Text::around(&text, &paths), Text::around(&fix, &paths))
+        NotStarted::Unsafe(Text::around(text, &paths), Text::around(fix, &paths))
     };
     let unreadable = |p: &Path| {
         not_started(
             p,
-            format!("{} cannot be inspected; it was not started", p.display()),
-            format!("make {} readable, or {avoid}", p.display()),
+            Said::from(|l| msg::not_inspected(l, p.display())),
+            Said::from(|l| msg::make_readable_or(l, p.display(), avoid.get(l))),
         )
     };
     let file = std::fs::canonicalize(&found).map_err(|_| unreadable(&found))?;
@@ -1169,29 +1185,21 @@ fn judge(
             Trust::Foreign => {
                 return Err(not_started(
                     p,
-                    format!(
-                        "{} was not started: {} belongs to another user, who can change it",
-                        found.display(),
-                        p.display()
-                    ),
-                    format!("install {name} as your own user, or {avoid}"),
+                    Said::from(|l| msg::another_user_can_change(l, found.display(), p.display())),
+                    Said::from(|l| msg::install_as_yourself(l, name, avoid.get(l))),
                 ))
             }
             Trust::Everybody => {
                 // A shared folder like /tmp is meant to be open, and only an owner can close.
                 let shared = m.is_dir() && m.mode() & 0o1000 != 0;
                 let fix = if Some(m.uid()) == me && !shared {
-                    run_on("chmod o-w", p)
+                    Said::from(|l| run_on(l, "chmod o-w", p))
                 } else {
-                    avoid.to_string()
+                    avoid.clone()
                 };
                 return Err(not_started(
                     p,
-                    format!(
-                        "{} was not started: every user of this computer can change {}",
-                        found.display(),
-                        p.display()
-                    ),
+                    Said::from(|l| msg::everybody_can_change(l, found.display(), p.display())),
                     fix,
                 ));
             }
@@ -1247,14 +1255,15 @@ fn ask_product(p: &Program, safe_path: &str, args: &[&str]) -> Probe {
     plan::probe(product_command(p, safe_path, args, None))
 }
 
-/// The version a `--version` printed ([`version_token`]); Err: a fixed word on why there is none.
-fn version_of(run: Probe) -> Result<String, &'static str> {
-    match run? {
-        None => Err("its output was over 16 KiB"),
-        Some((false, _)) => Err("it exited with an error"),
+/// The version a `--version` printed ([`version_token`]); Err: fixed words on why there is none
+/// (those of [`plan::probe`] are English in every language: the runner uses them too).
+fn version_of(run: Probe) -> Result<String, Said> {
+    match run.map_err(Said::same)? {
+        None => Err(msg::output_too_long.into()),
+        Some((false, _)) => Err(msg::ended_with_an_error.into()),
         Some((true, out)) => version_token(&String::from_utf8_lossy(&out))
             .map(str::to_string)
-            .ok_or("its first line holds none"),
+            .ok_or_else(|| msg::no_version_in_line.into()),
     }
 }
 
@@ -1274,67 +1283,65 @@ fn product_check_read(
     let id = product.id();
     let p = match locate(product.command(), path, me) {
         Ok(p) => p,
-        Err(NotStarted::Missing) => return (Check::note(id, "not found"), None),
+        Err(NotStarted::Missing) => return (Check::note(id, msg::not_found), None),
         Err(NotStarted::Unsafe(text, fix)) => return (Check::failed(id, text, fix), None),
     };
     let mut kind = None;
     let safe = safe_path(path, me);
     let mut state = State::Ok;
-    let mut text = p.found.display().to_string();
+    let mut program = p.found.display().to_string();
     if p.file != p.found {
-        let _ = write!(text, " (-> {})", p.file.display());
+        let _ = write!(program, " (-> {})", p.file.display());
     }
-    match version_of(ask_product(&p, &safe, &["--version"])) {
-        Ok(v) => {
-            let _ = write!(text, ", version {v}");
-        }
+    let version = match version_of(ask_product(&p, &safe, &["--version"])) {
+        Ok(v) => Said::from(|l| msg::version_is(l, &v)),
         Err(why) => {
             state = State::Note;
-            let _ = write!(text, ", version not read ({why})");
+            Said::from(|l| msg::version_not_read_why(l, why.get(l)))
         }
-    }
-    let sign_in = match product {
+    };
+    let sign_in: Said = match product {
         Product::Claude => {
             let run = ask_product(&p, &safe, &plan::AUTH_STATUS);
             kind = Some(plan::kind_of_run(run.clone()));
             match plan::signed_in_of_run(run) {
-                SignIn::In => "signed in".to_string(),
+                SignIn::In => msg::product_signed_in.into(),
                 SignIn::Out => {
                     state = State::Note;
-                    "not signed in".into()
+                    msg::product_signed_out.into()
                 }
                 SignIn::Unknown(why) => {
                     state = State::Note;
-                    format!("sign-in state not read ({why})")
+                    Said::from(|l| msg::product_sign_in_unknown(l, why))
                 }
             }
         }
         // Its exit code is the documented answer; its output is not looked at.
         Product::Codex => match ask_product(&p, &safe, &["login", "status"]) {
-            Ok(Some((true, _))) => "signed in".into(),
+            Ok(Some((true, _))) => msg::product_signed_in.into(),
             _ => {
                 state = State::Note;
-                "not signed in (or not readable)".into()
+                msg::product_maybe_signed_out.into()
             }
         },
-        Product::Gemini => "sign-in state not read (Gemini CLI has no command for it)".into(),
+        Product::Gemini => msg::gemini_sign_in_unknown.into(),
     };
-    let _ = write!(text, ", {sign_in}");
     let mut paths = vec![p.found.as_path(), &p.file];
-    if let Some(g) = &p.group {
-        let _ = write!(text, "; the group of {} can change it", g.display());
-        paths.push(g);
-    }
+    paths.extend(p.group.as_deref());
+    let text = |l| {
+        let line = msg::product_line(l, &program, version.get(l), sign_in.get(l));
+        match &p.group {
+            Some(g) => msg::group_can_change(l, line, g.display()),
+            None => line,
+        }
+    };
     (
-        Check::new(id, state, false, Text::around(&text, &paths)),
+        Check::new(id, state, false, Text::around(text, &paths)),
         kind,
     )
 }
 
 // ---- Other accounts' tasks -----------------------------------------------------------------
-
-/// What `[accept] scope = "any"` needs, in the words of [`accept_check`].
-const ACCEPT_NEEDS: &str = "[accept] scope = \"any\" takes other accounts' tasks only with a model sign-in kind that is read and is not a personal subscription (an API key, cloud credentials or a Team/Enterprise plan), and never on Windows";
 
 /// What this computer would take from other accounts with these settings: the runner's own
 /// judgement ([`matching::foreign_policy`], [`AcceptStatus::of`]) on the sign-in kind read
@@ -1349,19 +1356,14 @@ fn accept_check(
     const ID: &str = "accept";
     let s = match settings {
         Err(_) => {
-            let text =
-                "not read: the runner would not start with this settings file (see settings)";
+            let text = msg::accept_not_read;
             return Check::new(ID, State::Skipped, false, text);
         }
-        Ok(None) => {
-            let text = "no other account's tasks, only this account's own (no settings file: the default, [accept] scope = \"own\")";
-            return Check::note(ID, text);
-        }
+        Ok(None) => return Check::note(ID, msg::accept_no_settings),
         Ok(Some(s)) => s,
     };
     if !s.accept.any {
-        let text = "no other account's tasks, only this account's own (the default, [accept] scope = \"own\")";
-        return Check::note(ID, text);
+        return Check::note(ID, msg::accept_own);
     }
     let f = matching::foreign_policy(
         &s.accept,
@@ -1371,23 +1373,24 @@ fn accept_check(
         windows,
     );
     let a = AcceptStatus::of(&s.accept, &f, read);
-    let kind = match read {
-        Some(r) => format!("model sign-in kind here: {} ({})", r.kind.name(), r.how),
-        None => "model sign-in kind here: not read (claude was not started)".into(),
-    };
-    let mut text = format!(
-        "{ACCEPT_NEEDS}; {kind}; {}: takes {}",
-        if f.any() {
-            "this computer meets it"
+    // `takes`, `not_taken`, the kind and how it was read are the runner's words.
+    Check::note(ID, |l| {
+        let needs = msg::accept_needs(l);
+        let kind = match read {
+            Some(r) => msg::accept_kind(l, r.kind.name(), r.how),
+            None => msg::accept_kind_not_read(l),
+        };
+        let line = if f.any() {
+            msg::accept_meets(l, needs, kind, &a.takes)
         } else {
-            "this computer does not meet it"
-        },
-        a.takes
-    );
-    if !a.not_taken.is_empty() {
-        let _ = write!(text, "; not taken: {}", a.not_taken.join("; "));
-    }
-    Check::note(ID, text)
+            msg::accept_does_not_meet(l, needs, kind, &a.takes)
+        };
+        if a.not_taken.is_empty() {
+            line
+        } else {
+            msg::accept_not_taken(l, line, a.not_taken.join("; "))
+        }
+    })
 }
 
 // ---- Memory --------------------------------------------------------------------------------
@@ -1446,16 +1449,17 @@ fn vm_stat_free(text: &str) -> Option<i64> {
 /// ([`pool::suggested_max`], whose reasoning ends with the usage limit reminder).
 fn memory_check(cores: Option<usize>, free: Option<i64>) -> Check {
     if free.is_none() {
-        return Check::note("memory", "the free memory could not be read");
+        return Check::note("memory", msg::memory_unknown);
     }
-    let (n, why) = pool::suggested_max(cores, free, pool::PER_WORKER_BYTES);
-    Check::note("memory", format!("suggested pool_max: {n} ({why})"))
+    Check::note("memory", |l| {
+        let (n, why) = pool::suggested_max_in(l, cores, free, pool::PER_WORKER_BYTES);
+        msg::memory_pool(l, n, why)
+    })
 }
 
 // ---- Container and service -----------------------------------------------------------------
 
-const DOCKER_FIX: &str =
-    "start the Docker-compatible runtime (or install one), or set [isolation] mode = \"host\"";
+const DOCKER_FIX: Say = msg::container_fix;
 
 /// The container runtime of the settings: a name is looked up in `PATH`, else it is absolute
 /// (the settings accept nothing else). Judged by the same rules either way.
@@ -1468,13 +1472,18 @@ fn find_docker(docker: &Path, path: &OsStr, me: Option<u32>) -> Result<Program, 
     }
     let name = docker.file_name().unwrap_or_default().to_string_lossy();
     let entry = docker.parent().unwrap_or(Path::new("/"));
-    let avoid = "set [isolation] docker to a program in a folder only you can write";
-    judge(&name, entry, docker.to_path_buf(), me, avoid)
+    judge(
+        &name,
+        entry,
+        docker.to_path_buf(),
+        me,
+        msg::docker_elsewhere,
+    )
 }
 
 /// What one call of the docker CLI printed. Err: `failed` when it ended with an error or
 /// printed nothing, else a fixed text; never what the program said. Blocking.
-fn ask_docker(c: Command, failed: &'static str) -> Result<String, &'static str> {
+fn ask_docker(c: Command, failed: Say) -> Result<String, Say> {
     let deadline = Instant::now() + Duration::from_secs(isolation::CALL_SECS);
     match remote::run_capped(c, plan::OUTPUT_CAP, deadline) {
         Ok(Some(o)) => {
@@ -1485,9 +1494,9 @@ fn ask_docker(c: Command, failed: &'static str) -> Result<String, &'static str> 
                 Err(failed)
             }
         }
-        Ok(None) => Err("the docker program printed more than 16 KiB"),
-        Err(GitError::TimedOut) => Err("the docker program did not answer in time"),
-        Err(_) => Err("the docker program could not be run"),
+        Ok(None) => Err(msg::docker_too_long),
+        Err(GitError::TimedOut) => Err(msg::docker_timed_out),
+        Err(_) => Err(msg::docker_not_run),
     }
 }
 
@@ -1497,10 +1506,7 @@ fn container_check(docker: &Path, path: &OsStr, me: Option<u32>) -> Check {
     const ID: &str = "container";
     let p = match find_docker(docker, path, me) {
         Ok(p) => p,
-        Err(NotStarted::Missing) => {
-            let text = "the docker program of the settings ([isolation] docker) is not found";
-            return Check::failed(ID, text, DOCKER_FIX);
-        }
+        Err(NotStarted::Missing) => return Check::failed(ID, msg::docker_missing, DOCKER_FIX),
         Err(NotStarted::Unsafe(text, fix)) => return Check::failed(ID, text, fix),
     };
     let mut env = isolation::docker_cli_env(env_text());
@@ -1529,36 +1535,32 @@ fn container_check(docker: &Path, path: &OsStr, me: Option<u32>) -> Check {
                 "--format",
                 "{{.Endpoints.docker.Host}}",
             ]),
-            "docker context inspect failed",
+            msg::docker_context_failed,
         ),
     };
     let answer = named
-        .and_then(|h| {
-            isolation::daemon_host_ok(&h).map_err(|_| {
-                "the docker daemon is not local (DOCKER_HOST or the docker context names a remote one)"
-            })
-        })
+        .and_then(|h| isolation::daemon_host_ok(&h).map_err(|_| msg::docker_not_local as Say))
         .and_then(|host| {
             let mut c = command(&["version", "--format", "{{.Server.Version}}"]);
             c.env_remove("DOCKER_CONTEXT")
                 .env("DOCKER_CONFIG", NO_DOCKER_CONFIG)
                 .env("DOCKER_HOST", host);
-            ask_docker(c, "the docker daemon did not answer (is it running?)")
+            ask_docker(c, msg::docker_silent)
         });
     let found = p.found.display();
     match answer {
         Ok(out) => {
             // The runner starts with any answer, so one without a version is no failure.
-            let version = match version_token(&out) {
-                Some(v) => format!("server version {v}"),
-                None => "server version not read".into(),
+            let version = |l| match version_token(&out) {
+                Some(v) => msg::container_version(l, v),
+                None => msg::container_version_not_read(l),
             };
-            let text = format!("{found} answers ({version})");
-            Check::new(ID, State::Ok, true, Text::around(&text, &[&p.found]))
+            let text = |l| msg::container_answers(l, &found, version(l));
+            Check::new(ID, State::Ok, true, Text::around(text, &[&p.found]))
         }
         Err(why) => {
-            let text = format!("{found}: {why}");
-            Check::failed(ID, Text::around(&text, &[&p.found]), DOCKER_FIX)
+            let text = |l| format!("{found}: {}", why(l));
+            Check::failed(ID, Text::around(text, &[&p.found]), DOCKER_FIX)
         }
     }
 }
@@ -1574,8 +1576,7 @@ struct Where<'a> {
     me: Option<u32>,
 }
 
-const SERVICE_NOT_INSTALLED: &str =
-    "not installed (optional: `cosmea runner service install` starts the runner at sign-in)";
+const SERVICE_NOT_INSTALLED: Say = msg::service_not_installed;
 
 /// The user service for the server, as `cosmea runner service status` reads it.
 /// Optional: only an installed unit that would not start this runner as `install` writes it
@@ -1585,17 +1586,14 @@ fn service_check<M: Manager + Send + 'static>(w: &Where, manager: impl FnOnce(Ki
         return Check::new("service", State::Skipped, false, NO_SERVER);
     };
     let Some(kind) = Kind::host() else {
-        return Check::note("service", "no user service on this system");
+        return Check::note("service", msg::service_none);
     };
     let exe = std::env::current_exe().and_then(|p| p.canonicalize());
     let (Some(uid), Ok(exe)) = (w.me, exe) else {
-        return Check::note(
-            "service",
-            "not looked at (this program or its user is not known)",
-        );
+        return Check::note("service", msg::service_unknown_user);
     };
     if uid == 0 {
-        return Check::note("service", "not looked at (root has no user service)");
+        return Check::note("service", msg::service_root);
     }
     let env = |k: &str| match (k, w.home) {
         ("PATH", _) => Some(w.path.to_os_string()),
@@ -1605,7 +1603,7 @@ fn service_check<M: Manager + Send + 'static>(w: &Where, manager: impl FnOnce(Ki
     };
     let host = match Host::new(kind, env, w.config_dir.to_path_buf(), uid, exe) {
         Ok(h) => h,
-        Err(e) => return Check::note("service", format!("not looked at: {e}")),
+        Err(e) => return Check::note("service", |l| msg::service_not_looked_at(l, &e)),
     };
     installed_check(&host, server, w.config, || Box::new(manager(kind)))
 }
@@ -1629,21 +1627,14 @@ fn service_line(info: &ServiceInfo) -> Check {
         return Check::note("service", SERVICE_NOT_INSTALLED);
     }
     let unit = Path::new(&info.unit);
-    let text = format!(
-        "installed ({}, {}): {}",
-        info.kind.name(),
-        info.manager.name(),
-        info.unit
-    );
+    let text = |l| msg::service_installed(l, info.kind.name(), info.manager.name(), &info.unit);
     match &info.problem {
-        None => Check::new("service", State::Ok, false, Text::around(&text, &[unit])),
+        None => Check::new("service", State::Ok, false, Text::around(text, &[unit])),
+        // The problem is in the words of `cosmea runner service status`, which are English.
         Some(p) => Check::failed(
             "service",
-            Text::around(&format!("{text}; {p}"), &[unit]),
-            format!(
-                "run `cosmea runner service install --server {}` again (or `cosmea runner service uninstall --server {}`)",
-                info.server, info.server
-            ),
+            Text::around(|l| format!("{}; {p}", text(l)), &[unit]),
+            |l| msg::service_fix(l, &info.server),
         ),
     }
 }
@@ -1653,6 +1644,12 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+
+    /// The English of these messages, fixed here.
+    const NO_SERVER: &str = "no server is known";
+    const SERVICE_NOT_INSTALLED: &str =
+        "not installed (optional: `cosmea runner service install` starts the runner at sign-in)";
+    const ACCEPT_NEEDS: &str = "[accept] scope = \"any\" takes other accounts' tasks only with a model sign-in kind that is read and is not a personal subscription (an API key, cloud credentials or a Team/Enterprise plan), and never on Windows";
 
     /// Every id, in the order of the report.
     const IDS: [&str; 15] = [
@@ -1986,11 +1983,11 @@ mod tests {
         let t = Text::around("cosmea_abcd1234_FAKE", &[Path::new("cosmea")]);
         assert_eq!(t.line(), "<redacted>");
         assert_eq!(
-            run_on("chmod 700", p),
+            run_on(Lang::En, "chmod 700", p),
             format!("run `chmod 700 '{}'`", p.display())
         );
         for odd in ["/a'; b", "/a\nb", "/a\u{202e}b"] {
-            let fix = run_on("chmod 700", Path::new(odd));
+            let fix = run_on(Lang::En, "chmod 700", Path::new(odd));
             assert_eq!(fix, format!("run `chmod 700` with the path {odd}"));
         }
     }
@@ -2093,11 +2090,15 @@ esac"#,
             &long,
             &"9".repeat(500),
         ] {
-            assert_eq!(ok(text), Err("its first line holds none"), "{text}");
+            let why = ok(text).unwrap_err();
+            assert_eq!(why.get(Lang::En), "its first line holds none", "{text}");
         }
         assert!(version_of(Ok(Some((false, b"1.0".to_vec())))).is_err());
         assert!(version_of(Ok(None)).is_err());
-        assert_eq!(version_of(Err("it timed out")), Err("it timed out"));
+        assert_eq!(
+            version_of(Err("it timed out")),
+            Err(Said::same("it timed out"))
+        );
     }
 
     #[test]
@@ -2178,12 +2179,13 @@ esac"#,
             assert!(c.fix.unwrap().starts_with(&run), "{all}");
         }
         chmod(&f, 0o620);
+        let why = |p: &Path| load_settings(p).unwrap_err().why.get(Lang::En).to_string();
         let bad = load_settings(&f).unwrap_err();
-        assert!(bad.why.contains("other users") && bad.fix.contains("chmod go-w"));
-        assert!(load_settings(&d.0).unwrap_err().why.contains("plain file"));
+        assert!(why(&f).contains("other users") && bad.fix.get(Lang::En).contains("chmod go-w"));
+        assert!(why(&d.0).contains("plain file"));
         let link = d.0.join("link.toml");
         std::os::unix::fs::symlink(&f, &link).unwrap();
-        assert!(load_settings(&link).unwrap_err().why.contains("symbolic"));
+        assert!(why(&link).contains("symbolic"));
     }
 
     #[test]

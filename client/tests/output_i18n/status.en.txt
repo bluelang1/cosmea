@@ -1,0 +1,78 @@
+version:    <version>
+no runner is running for http://127.0.0.1:1 on this computer
+=====
+version:    <version> (the running runner is still cosmea 0.0.9, refused: this server needs cosmea 9.1 or newer (this is cosmea 0.0.9): update cosmea, then run the command again)
+server:     http://127.0.0.1:1
+runner:     laptop (pid 4242, account ada)
+since:      T-START
+refused:    since T-OLD: this server needs cosmea 9.1 or newer (this is cosmea 0.0.9): update cosmea, then run the command again; no work is taken
+following:  stream (cursor 1711)
+teams:      ["core"]
+would take: ["core#5"]
+accepts:    own account's tasks only (model sign-in kind: not read by this runner (it reads it only to take other accounts' tasks; `cosmea doctor` shows the sign-in))
+            not taken: not taken on Windows
+last change seen: T-CHANGE; presence reported: T-PRESENCE
+pool:       5 busy, 6 idle (pool_min 7, pool_max 8; suggested pool_max 9)
+            claude is at its usage limit until T-LIMIT
+worker 1:   claude idle since T-IDLE
+            so far: 100 tokens (11 input, 12 output, 13 cache read, 14 cache write), $1.5000 (+3 task(s) of unknown cost); 21 done, 22 released, 23 other
+worker 2:   claude working on core#3 since T-WORK
+            branch agent/core-3, worktree /w/3
+            permissions: shell on (sandboxed), 31 allowed command(s), 32 network domain(s)
+            refused so far: 33 (let through by the hook: 34)
+            used so far: 100 tokens (11 input, 12 output, 13 cache read, 14 cache write), cost $0.2500, 35 model call(s), 36 s, model(s) model-a; at most 37 tokens, at most $2.0000
+            continued from attempt 38's checkpoint
+            checkpoints: 39, last T-CP (pushed)
+            waiting for approval request 40 (high risk, push) since T-ASK (at most 41 s; the worker stays started)
+            waiting for the answer to question 42 since T-QUESTION (at most 43 s; the worker stays started)
+worker 3:   claude working on core#4 since T-WORK
+            workspace none: empty private directory /w/4 (no repository, no shell)
+            permissions: shell off, 0 allowed command(s), 0 network domain(s)
+            refused so far: 0 (let through by the hook: 0)
+            used so far: 100 tokens (11 input, 12 output, 13 cache read, 14 cache write), cost unknown (a model has no price; add [prices."<model>"] to the runner settings), 1 model call(s), 2 s, model(s) -; no limit
+            checkpoints: 1, last T-CP (on this computer only)
+worker 4:   claude preparing on core#6 since T-WORK
+            workspace: bundle (write-only)
+            branch agent/core-6, worktree /w/6 (removed when the run ends)
+            permissions: not set yet
+            refused so far: 0 (let through by the hook: 0)
+since start: 100 tokens (11 input, 12 output, 13 cache read, 14 cache write), $1.5000 (+3 task(s) of unknown cost); 21 done, 22 released, 23 other
+handed back at start: core#1; dropped at start: -
+cleanup:    51 worktree(s) removed, 52 branch(es) deleted, 53 kept (not merged or pushed), 54 tampered removed
+kept:       branch agent/core-7 of core#7 (55 h since its task ended; the only copy of its work: delete it with git when no longer wanted)
+tampered:   core#8 kept for inspection (56 h old; do not open it with git)
+relay:      2 results held for a person of this account (confirm or reject on the task page)
+review:     last core#9 pass at T-REVIEW (900 tokens; the issuer's own use, not charged to the task budget)
+record:     core#10 landing record not accepted at T-RECORD (gave up for this run; a restart tries again)
+landing:    core#11 landing failed on this computer at T-LAND (gave up for this run; a restart tries again)
+=====
+version:    <version> (accepted)
+server:     http://127.0.0.1:1
+runner:     laptop (pid 4242, account ada)
+since:      T-START
+following:  polling (cursor 0)
+teams:      ["core"]
+would take: []
+accepts:    not read (model sign-in kind: api_key)
+last change seen: -; presence reported: -
+pool:       0 busy, 0 idle (pool_min 0, pool_max 1; suggested pool_max 1)
+worker:     none open (no task waiting)
+handed back at start: -; dropped at start: -
+cleanup:    0 worktree(s) removed, 0 branch(es) deleted, 0 kept (not merged or pushed), 0 tampered removed
+relay:      1 result held for a person of this account (confirm or reject on the task page)
+review:     last core#9 fail at T-REVIEW (tokens not reported; the issuer's own use, not charged to the task budget)
+=====
+version:    <version> (the running runner is still cosmea 0.0.1, accepted)
+server:     http://127.0.0.1:1
+runner:     laptop (pid 4242, account ada)
+since:      T-START
+following:  polling (cursor 0)
+teams:      ["core"]
+would take: []
+accepts:    not read (model sign-in kind: api_key)
+last change seen: -; presence reported: -
+workers:    off
+handed back at start: -; dropped at start: -
+cleanup:    0 worktree(s) removed, 0 branch(es) deleted, 0 kept (not merged or pushed), 0 tampered removed
+relay:      1 result held for a person of this account (confirm or reject on the task page)
+review:     last core#9 fail at T-REVIEW (tokens not reported; the issuer's own use, not charged to the task budget)
