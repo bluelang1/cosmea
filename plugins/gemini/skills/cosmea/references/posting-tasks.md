@@ -70,7 +70,7 @@ Only `team` and `title` are required, but a task without a body is rarely worth 
 - `scope`: who may run it. `own` (the default) means only runners of your account. `any` means any member's runner that accepts it.
 - `capability`: what running it needs. `read` makes no writes, `code` (the default) changes files in a worktree.
 - `capability` can also be `secrets`, for work that needs credentials. Such a task never runs on another account's runner.
-- `repository` and `baseRef`: the repository the work is in, by name, and the branch or tag it starts from.
+- `repository` and `baseRef`: the repository the work is in, by name, and the branch it starts from. For `git` and `fork` it can also be a tag, written in full as `refs/tags/` and the tag's name: a short name is always read as a branch.
 - `workspace`: where the work happens. `local` (the default), `git`, `fork`, `none` (no repository) or `bundle`.
 - A `git` task is fetched from its `repository`, and its branch is pushed there. A `fork` task is fetched from its `repository` too, but its branch is pushed only to a fork that the runner's own settings name. Both need the remote's address in `repository`, exactly as the runner's settings write it: no other spelling counts.
 - A `local` task needs a `repository` that a runner lists under `[[repositories]]` in its settings. Without one the board still adds it, with a `warning` in the reply, but no runner takes it. Work that needs no files goes with `none`.
@@ -84,7 +84,7 @@ Only `team` and `title` are required, but a task without a body is rarely worth 
 - **Work on somebody else's repository.** Pick `fork` when the person contributes to a repository they cannot or should not push to, such as an open source project. Name the original in `repository`. The fork's address never goes in the task: if no runner has one set up, the person adds it to the runner's settings. Only runners of your own account take such a task, whatever its `scope`. The worker pushes a branch and nothing more; a person opens the pull request. On a public fork the work is public before anyone has looked at it, so ask the person first.
 - **Reading for other accounts.** With `scope` `any` and `capability` `read`, another account's runner takes the task only when `workspace` is `none` and the task names no `repository` and no `baseRef`. The worker then has the task's text and nothing else, so put what it needs in the body.
 - **Code for other accounts.** With `scope` `any` and `capability` `code`, another account's runner takes the task only when `workspace` is `bundle` and `review` is true. The runner on the issuer's computer first uploads the code to the board's server, and until then nobody can take the task. Ask the person first: the code leaves this computer.
-- **Review.** Set `review` to true when a wrong result would cost something. Your own account cannot approve work its own runner did, so with `scope` `own` a member with another account has to review it. If there is nobody, leave `review` out and read the finished result yourself.
+- **Review.** Set `review` to true when a wrong result would cost something. When your account posts the task and decides it, you can approve or reject what your own account's runner did, and so can any other account. When you name another lead as the decider, that lead reviews it, not you.
 
 ## After posting
 
