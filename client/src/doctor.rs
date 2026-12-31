@@ -1630,10 +1630,9 @@ fn service_line(info: &ServiceInfo) -> Check {
     let text = |l| msg::service_installed(l, info.kind.name(), info.manager.name(), &info.unit);
     match &info.problem {
         None => Check::new("service", State::Ok, false, Text::around(text, &[unit])),
-        // The problem is in the words of `cosmea runner service status`, which are English.
         Some(p) => Check::failed(
             "service",
-            Text::around(|l| format!("{}; {p}", text(l)), &[unit]),
+            Text::around(|l| msg::service_problem(l, text(l), p.get(l)), &[unit]),
             |l| msg::service_fix(l, &info.server),
         ),
     }

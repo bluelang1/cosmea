@@ -62,7 +62,8 @@ pub(super) fn offer(
     };
     if installed(host, server) {
         let info = service::inspect(host, &**manager, server, None);
-        return match info.problem {
+        let problem = info.problem.as_ref();
+        return match problem.map(|p| p.get(crate::help_i18n::Lang::En)) {
             None => skip(out, INSTALLED),
             Some(p) => skip(
                 out,

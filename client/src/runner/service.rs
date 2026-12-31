@@ -874,8 +874,8 @@ pub struct ServiceInfo {
     pub target: Option<Target>,
     /// The unit on disk is what `install` would write now.
     pub up_to_date: bool,
-    /// Why it is not, in one line.
-    pub problem: Option<String>,
+    /// Why it is not, in one line; the JSON and [`ServiceInfo::lines`] have it in English.
+    pub problem: Option<crate::msg_i18n::Said>,
     pub manager: ManagerState,
 }
 
@@ -907,6 +907,7 @@ impl ServiceInfo {
             v.push(format!("manager:    {}", self.manager.name()));
         }
         if let Some(p) = &self.problem {
+            let p = p.get(crate::help_i18n::Lang::En);
             v.push(format!("problem:    {}", printable(p)));
         }
         v
@@ -946,7 +947,7 @@ pub fn inspect(
     }
     let text = read_unit(&unit.path).unwrap_or_default();
     let Some(c) = parse(host.kind, &text) else {
-        info.problem = Some("the unit is not one cosmea wrote: run install again".into());
+        info.problem = Some(crate::msg_i18n::unit_not_ours.into());
         return info;
     };
     let owned = |s: Option<&str>| s.map(String::from);
@@ -972,15 +973,14 @@ pub fn inspect(
         req.path_dirs = given_folders(target.path.as_deref().unwrap_or(""), &p.programs);
         plan(host, &req)
     });
+    use crate::msg_i18n as msg;
     info.problem = if !target.binary_exists {
-        Some("the program the unit starts is missing: run install again".into())
+        Some(msg::unit_program_missing.into())
     } else {
         match now {
             Ok(p) if p.text == text => None,
-            Ok(_) => {
-                Some("the unit differs from what install would write now: run install again".into())
-            }
-            Err(e) => Some(format!("install would refuse now: {e}")),
+            Ok(_) => Some(msg::unit_differs.into()),
+            Err(e) => Some((|l| msg::unit_refused(l, &e)).into()),
         }
     };
     info.up_to_date = info.problem.is_none();

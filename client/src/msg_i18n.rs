@@ -46,6 +46,13 @@ impl Said {
     }
 }
 
+/// JSON is English in every language.
+impl serde::Serialize for Said {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.get(Lang::En))
+    }
+}
+
 /// A message of this module (`not_found`), or a closure that gives one its values
 /// (`|l| signed_in_to(l, server)`). There is no conversion from a string: text that stays
 /// English says so with [`Said::same`].
@@ -408,8 +415,8 @@ messages! {
     }
     version_status(status) {
         "it answered {status} to /version",
-        "/version 요청에 {status}(으)로 응답했습니다",
-        "/version に {status} と応答しました",
+        "/version 요청에 다음 상태로 응답했습니다: {status}",
+        "/version に次のステータスで応答しました: {status}",
     }
     version_not_a_boards() {
         "its /version is not that of a board server",
@@ -819,6 +826,32 @@ messages! {
         "installed ({kind}, {state}): {unit}",
         "설치되어 있습니다({kind}, {state}): {unit}",
         "インストールされています({kind}、{state}): {unit}",
+    }
+    /// `line`: [`service_installed`]; `problem`: one of the four below.
+    service_problem(line, problem) {
+        "{line}; {problem}",
+        "{line}. {problem}",
+        "{line}。{problem}",
+    }
+    unit_not_ours() {
+        "the unit is not one cosmea wrote: run install again",
+        "cosmea가 쓴 유닛이 아닙니다. install을 다시 실행하세요",
+        "cosmea が書いたユニットではありません。install をもう一度実行してください",
+    }
+    unit_program_missing() {
+        "the program the unit starts is missing: run install again",
+        "유닛이 시작하는 프로그램이 없습니다. install을 다시 실행하세요",
+        "ユニットが起動するプログラムがありません。install をもう一度実行してください",
+    }
+    unit_differs() {
+        "the unit differs from what install would write now: run install again",
+        "유닛이 지금 install이 쓸 내용과 다릅니다. install을 다시 실행하세요",
+        "ユニットが、install が今書く内容と違います。install をもう一度実行してください",
+    }
+    unit_refused(error) {
+        "install would refuse now: {error}",
+        "지금은 install이 거부합니다: {error}",
+        "現在は install が拒否します: {error}",
     }
     service_fix(server) {
         "run `cosmea runner service install --server {server}` again (or `cosmea runner service uninstall --server {server}`)",
