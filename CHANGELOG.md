@@ -11,6 +11,10 @@ commands, settings, the API and the database schema may change between versions.
 - **User guide.** [`guide/`](guide/README.md) shows how to use Cosmea step by step, in English,
   Korean and Japanese: the first task, posting tasks, reviewing results, setting computers up,
   working with other accounts, and troubleshooting.
+- **Reports in Korean and Japanese.** `cosmea doctor`, `cosmea status` and `cosmea runner status`
+  (with `--task` too) explain themselves in the language that `COSMEA_LANG` or the locale picks,
+  as `--help` does. Labels, check names, states, `--json` and errors stay English, and the
+  English text is unchanged.
 
 ### Fixed
 

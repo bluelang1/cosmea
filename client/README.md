@@ -34,8 +34,12 @@ The Cosmea client, one program for macOS and Linux:
 `--help` (and `cosmea help`) is shown in Korean or Japanese when `COSMEA_LANG` is `ko` or `ja`,
 or, without `COSMEA_LANG`, when the locale says so: the first of `LC_ALL`, `LC_MESSAGES` and
 `LANG` that is set, like `ko_KR.UTF-8` or `ja_JP.UTF-8`. `COSMEA_LANG=en` keeps it English.
-Only the help text is translated; everything else the program prints (errors, prompts, logs,
-`doctor` and `status`) is English.
+
+The same choice applies to the explanations in the reports of `cosmea doctor`, `cosmea status`
+and `cosmea runner status` (with `--task` too). In every language these stay English: the
+labels at the start of a line, `doctor`'s check names and states (`ok`, `note`, `skipped`,
+`FAILED`) and `fix:`, `--json`, and what the runner or an error says inside a report.
+Everything else the program prints (errors, prompts, logs, the other commands) is English.
 
 `--server` is the server's address only, like `https://board.example.com`. It must be https;
 plain http is accepted only to this computer (`localhost`, `127.0.0.1`, `::1`). With one server

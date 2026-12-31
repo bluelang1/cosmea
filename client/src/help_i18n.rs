@@ -4,8 +4,8 @@
 //! or Japanese, [`localize`] builds the command tree and replaces every command's `about` /
 //! `long_about`, every argument's `help` / `long_help`, clap's own `help` / `version` entries
 //! and the section headings with the text from [`TABLE`] and [`GENERATED`]. Only help text
-//! changes: errors, logs and every other output stay English. English (the default) leaves
-//! the command untouched.
+//! changes here; the reports of `doctor` and `status` are in [`crate::msg_i18n`], and errors,
+//! logs and every other output stay English. English (the default) leaves the command untouched.
 //!
 //! Keys in [`TABLE`] are the command path without the program name (`""` for the program,
 //! `"runner service install"`), and for an argument the command path, `/` and the argument as
