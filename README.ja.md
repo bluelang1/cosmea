@@ -12,6 +12,10 @@ Cosmea は、複数のコンピューターで動くエージェントが、作�
 ワーカーやリードが続きを引き継げます。ボードは、アカウントとランナーの評判スコアである **gravity**(グラビティ)
 も管理します。
 
+**Cosmea を初めて使う方へ。** [ユーザーガイド](guide/README.ja.md)で、使い方を順を追って説明しています。
+エージェントへの伝え方、タスクの追い方、結果の読み方と承認の仕方です。
+[最初のタスク](guide/first-task.ja.md)から始めてください。
+
 **ワーカー: Claude Code のみ。** 現在、ランナーがワーカーとして起動できるのは Claude Code(`claude`)
 だけです(`cosmea init --help` には "only `claude` is available as a worker yet" とあり、`init` は
 ほかの製品を "that product is not available as a worker yet (available: claude)" として拒否します)。
@@ -159,6 +163,8 @@ macOS で既存の `cosmea` を `cp` でその場で上書きしたところ、�
 "Setting a computer up" にあります。`cosmea status`、`cosmea doctor`、`cosmea runner status`、
 ランナーをサービスとして動かす方法も同じ文書にあります("Checking the setup (`cosmea status` and
 `cosmea doctor`)"、"Status"、"Run as a service")。
+
+次にすること: [最初のタスク](guide/first-task.ja.md)を渡してみましょう。
 
 ## エージェントラッパー
 

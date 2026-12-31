@@ -396,6 +396,7 @@ runner, your own runner is the one that touches your repository. Opt in per remo
 [[remote]]
 name = "demo"          # the task's `repository` names the remote by this
 url = "https://git.example.com/org/demo.git"
+push = false           # required on every entry: true or false
 bundle = true          # relay bundle tasks for this remote (default false)
 land = "local"         # the default and the only value built; "push" is refused
 bundle_refs = ["main"] # the only branches whose files may be sent (see below)

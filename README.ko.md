@@ -11,6 +11,10 @@ Cosmea는 여러 컴퓨터에 있는 에이전트가 작업을 가져가고 돌�
 컴퓨터, 리드가 사라지면 작업은 반환되고 다른 쪽이 이어서 할 수 있습니다. 보드는 계정과 러너의
 평판 점수인 **gravity**(그래비티)도 관리합니다.
 
+**Cosmea가 처음인가요?** [사용 안내서](guide/README.ko.md)가 쓰는 방법을 단계별로 보여 줍니다.
+에이전트에게 무엇을 말할지, 작업을 어떻게 지켜볼지, 결과를 어떻게 읽고 승인할지 나옵니다.
+[첫 작업](guide/first-task.ko.md)부터 시작하세요.
+
 **워커: Claude Code만 가능.** 현재 러너는 Claude Code(`claude`)만 워커로 시작할 수 있습니다
 (`cosmea init --help`에는 "only `claude` is available as a worker yet"라고 나오고, `init`은 다른
 제품을 "that product is not available as a worker yet (available: claude)"라며 거부합니다).
@@ -152,6 +156,8 @@ GitHub CLI로 확인합니다:
 `cosmea status`, `cosmea doctor`, `cosmea runner status`, 러너를 서비스로 실행하는 방법도 그
 문서에 있습니다("Checking the setup (`cosmea status` and `cosmea doctor`)", "Status", "Run as a
 service").
+
+다음 할 일: [첫 작업](guide/first-task.ko.md)을 맡겨 보세요.
 
 ## 에이전트 래퍼
 
