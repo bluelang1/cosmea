@@ -6,6 +6,18 @@ commands, settings, the API and the database schema may change between versions.
 
 ## Unreleased
 
+### Added
+
+- **User guide.** [`guide/`](guide/README.md) shows how to use Cosmea step by step, in English,
+  Korean and Japanese: the first task, posting tasks, reviewing results, setting computers up,
+  working with other accounts, and troubleshooting.
+
+### Fixed
+
+- **Skill and client README.** The skill no longer says that an account cannot review work its
+  own runner did on its own task, and says that a tag in `baseRef` is written `refs/tags/…`. The
+  `bundle` example in `client/README.md` has the `push` line that the settings require.
+
 ## 0.1.6 - 2026-12-31
 
 ### Upgrading

@@ -47,7 +47,7 @@ answer:
 
 The command reads this computer's `runner.toml`, so it knows only the repositories that have a
 `[[repositories]]` entry there. For a `git` or `fork` task without such an entry it says that no
-local checkout belongs to the task. The work is then only on the remote. The examples below use a
+local checkout belongs to the task. The table shows where the work is then. The examples below use a
 main branch called `main`.
 
 | Workspace | Where the work is | How to read it |

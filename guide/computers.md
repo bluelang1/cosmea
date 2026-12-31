@@ -66,7 +66,7 @@ what is done.
 takes only tasks with the workspace `none`. See
 [Settings most people change](#settings-most-people-change).
 
-To see every step without doing anything, add `--dry-run`. In a terminal, it asks nothing.
+To see every step without doing anything, add `--dry-run`. It asks nothing.
 
 ### Connect Claude Code
 
@@ -210,8 +210,8 @@ read = ["~/.cargo", "~/.rustup"]            # what they may read in your home fo
 ```
 
 - Without `commands`, a worker has no shell at all.
-- Write each command as a program with its words. Broad entries such as `bash`, `python`, `git` or
-  `npm` alone are refused.
+- Write each command as a program with its words. Broad entries such as `bash`, `python`, `git`, or
+  `npm` with no word after it, are refused.
 - Without `network`, the commands reach no address.
 - Without `read`, the commands can read nothing in your home folder except the task's worktree.
 

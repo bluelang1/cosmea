@@ -66,7 +66,7 @@ Examples that the settings accept:
 | Any | `["./scripts/test.sh"]`, a script in your repository | The folders that the script needs |
 
 - An entry also allows the same command with more words after it. `pytest` allows `pytest -q` too.
-- Commands that can run anything are refused, such as `npm` alone, `npx`, `node`, `python`,
+- Commands that can run anything are refused, such as `npm` with no word after it, `npx`, `node`, `python`,
   `python3 -m pytest`, `bash` and `git`. Commands that install packages, such as `npm ci` and
   `pip install`, are refused too. One refused entry makes the whole file invalid.
 - The worker starts from a fresh copy of the commit. Folders that git ignores, such as

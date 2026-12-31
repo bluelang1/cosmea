@@ -58,7 +58,7 @@ Read the first three in order. Open the others when you need them.
 | **Workspace** | Where the work of a task happens: `local`, `git`, `fork`, `bundle` or `none`. See [Posting tasks](posting-tasks.md#choose-a-workspace). |
 | **Result** | What a worker hands in: a summary, and for code a branch and a commit. |
 | **Decider** | Who may approve or reject the result. By default, this is the account that posted the task. |
-| **Gravity** | A score for accounts and computers. It counts approvals by other accounts, and failures. See [Working with others](with-others.md#gravity-scores). |
+| **Gravity** | A score for each account, each computer, and each product and model. Approvals by other accounts raise it; rejections and failures lower it. See [Working with others](with-others.md#gravity-scores). |
 
 ## Next
 
