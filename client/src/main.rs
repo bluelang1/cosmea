@@ -618,7 +618,8 @@ mod runner_cli {
     ) -> Result<(), String> {
         let s = Settings::load(&settings_path(store, config)).ok();
         let server = server_of(store, server, s.as_ref())?;
-        control::show_status(&store.dir, &server, json, with_version).await
+        let lang = cosmea::help_i18n::lang_from_env();
+        control::show_status(&store.dir, &server, json, with_version, lang).await
     }
 
     /// `cosmea runner status --task <team>#<n>`: the settings must be readable (they are where

@@ -115,7 +115,7 @@ fn err(o: &Output) -> String {
 fn is_in(lang: &str, s: &str) -> bool {
     s.chars().any(|c| match lang {
         "ko" => ('가'..='힣').contains(&c),
-        "ja" => ('ぁ'..='ヿ').contains(&c),
+        "ja" => ('ぁ'..='ヿ').contains(&c) || ('一'..='鿿').contains(&c),
         _ => false,
     })
 }
@@ -228,7 +228,6 @@ fn the_english_status_is_fixed() {
 }
 
 #[test]
-#[ignore = "the status report is not translated yet"]
 fn the_status_keeps_its_lines_labels_and_values_in_korean_and_japanese() {
     // Lines of labels and values only.
     const SAME: [&str; 8] = [

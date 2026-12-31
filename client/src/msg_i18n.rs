@@ -1049,8 +1049,8 @@ messages! {
     /// `what`: the runner's words.
     relay_gave_up(task, what, at) {
         "{task} {what} at {at} (gave up for this run; a restart tries again)",
-        "{task} {what}, {at} (이번 실행에서는 포기했습니다. 다시 시작하면 또 시도합니다)",
-        "{task} {what}、{at} (今回の実行ではあきらめました。再起動するともう一度試します)",
+        "{task}: {what} ({at}. 이번 실행에서는 포기했습니다. 다시 시작하면 또 시도합니다)",
+        "{task}: {what} ({at}。今回の実行ではあきらめました。再起動するともう一度試します)",
     }
 
     // ---- status --task ----
