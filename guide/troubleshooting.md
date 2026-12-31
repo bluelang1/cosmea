@@ -37,7 +37,8 @@ should be running when you do this.
 1. Stop the runner: `cosmea runner stop`
 2. Start it in the terminal: `cosmea runner run -v`
 3. Find the line `not taking example-team#12: …`.
-4. Press Ctrl-C, and start your service again: `cosmea runner service install`
+4. Press Ctrl-C, and start your service again: `cosmea runner service install`. Give the same
+   `--path-dir` options as before. A folder that you leave out is gone.
 
 | The runner says | What to do |
 |---|---|
@@ -47,6 +48,8 @@ should be running when you do this.
 | `a git workspace for …, which is not a [[remote]] of this runner's settings (exact URL)` | Make the task's `repository` and the `url` in the settings exactly the same |
 | `a git workspace for …, whose [[remote]] entry has a push_url: it serves fork workspaces only` | Use the workspace `fork` |
 | `a fork workspace for …, whose [[remote]] entry has no push_url: it serves git workspaces only` | Add your fork as `push_url`, or use the workspace `git` |
+| `a fork workspace for …, which is not the url of a [[remote]] of this runner's settings (exact URL)` | The task's `repository` must be exactly the `url` of an entry. That is the original's address, not your fork's. |
+| `a none workspace that names a repository is refused` | Post the task again without `repository`, or with a workspace that uses one |
 | `it waits on #4` | Task 4 must be done or cancelled first |
 | `it is claimed, not open` | Another runner has it |
 | `own-tasks-only: another account issued it …` | This computer does not take other accounts' tasks. See [Working with others](with-others.md#take-other-accounts-tasks). |
@@ -147,6 +150,19 @@ it.
 
 If you are signed in to several servers, the plugin must know which one to use. Set its option
 `board_address`.
+
+## A program's folder is refused
+
+`cosmea runner service install` stops with a message like this:
+
+    the folder of git /opt/homebrew/bin: /opt/homebrew/bin can be written by other users (mode 775); run `chmod go-w` on it and try again
+
+Or `cosmea init` skips Claude Code with `… was not started: the group of … can change it`.
+
+Other users of the computer can change that folder. Homebrew on Apple silicon sets
+`/opt/homebrew/bin` up like this. Run `chmod go-w /opt/homebrew/bin`, or the same with the folder
+that the message names. Then run the first command again. See
+[If a program's folder is refused](computers.md#if-a-programs-folder-is-refused-homebrew).
 
 ## The server asks for a newer cosmea
 

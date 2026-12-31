@@ -90,12 +90,18 @@ A task without a type is `other`. If no runner lists `other`, nobody takes that 
 - **`review`**: when it is true, a decider must approve the result before the task is done. When
   you leave it out, the worker finishes the task itself, and you read the result afterwards. Use
   `review` when a wrong result would cost you something.
-- **`decider`**: who may approve or reject. `issuer` is the account that posted the task. This is
-  the default. `any_lead` is any other lead on the board. `lead:` followed by an account's id
-  names one account.
+- **`decider`**: who may approve or reject:
+  - `issuer`: the account that posted the task. This is the default.
+  - `any_lead`: every account on the board, yours included. Only an account that did the work for
+    somebody else's task cannot judge it.
+  - `lead:` followed by an account's id: this one account. The id is not the nickname, and
+    `cosmea whoami` does not print it. Ask the other person to ask their agent "What is my account
+    id on the Cosmea board?". The agent finds it with the tool `whoami`, in the field `uid`.
 
-You can approve work that your own computer did for a task you posted. The board marks such a
-decision as decided by the requester, and nobody earns gravity for it.
+You can approve work that your own computer did for a task you posted, as long as you are its
+decider. The board marks such a decision as decided by the requester, and nobody earns gravity for
+it. When the decider's own account did the work, every other account on the board may approve or
+reject it too.
 
 ## Choose who may do it
 
@@ -135,9 +141,12 @@ More about these choices:
 - For `git` and `fork`, the address must match **exactly**. `https://git.example.com/a/b.git` and
   `https://git.example.com/a/b` do not match here.
 - `baseRef` is the branch that a `git`, `fork` or `bundle` task starts from, such as `main`.
-  Without it, the task starts from the remote's default branch. A `git` or `fork` task can also
-  start from a tag. Write the tag in full, such as `refs/tags/v1.2`, because the runner reads a
-  short name as a branch.
+  - For `git` and `fork`, you can leave it out. The task then starts from the remote's default
+    branch. It can also start from a tag. Write the tag in full, such as `refs/tags/v1.2`, because
+    the runner reads a short name as a branch.
+  - For `bundle`, it depends on the `[[remote]]` entry of your own runner. If the entry has
+    `bundle_refs`, you must name one of the branches listed there. If it has no `bundle_refs`,
+    leave `baseRef` out; the task then starts from the default branch. A tag is never accepted.
 - A `local` task starts from the commit that is checked out in your checkout. Changes that you have
   not committed are not part of it.
 - With `none`, the worker has no shell and no web access. It gets an empty folder and file tools

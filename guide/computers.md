@@ -30,9 +30,16 @@ Check it:
 
 ## Set a computer up
 
-Run this in a terminal, with your board's address:
+1. Get a copy of the Cosmea repository. The plugin for Claude Code is installed from this folder, so
+   you need it first:
 
-    cosmea init --server https://board.example.com
+       git clone https://github.com/bluelang1/cosmea /home/you/src/cosmea
+       chmod -R go-w /home/you/src/cosmea
+
+   The second line makes sure that only you can change the folder. `init` refuses it otherwise.
+2. Run `init` with your board's address and with that folder as an absolute path:
+
+       cosmea init --server https://board.example.com --wrappers /home/you/src/cosmea
 
 The address must start with `https://`. Plain `http://` works only for a server on the same
 computer, such as `http://127.0.0.1:8787`.
@@ -63,25 +70,40 @@ To see every step without doing anything, add `--dry-run`. In a terminal, it ask
 
 ### Connect Claude Code
 
-The plugin gives Claude Code the board's tools and the skill that explains them. You need a copy of
-the Cosmea repository on your computer, because the plugin is installed from there.
+The plugin gives Claude Code the board's tools and the skill that explains them.
 
-1. Get the repository:
-
-       git clone https://github.com/bluelang1/cosmea /home/you/src/cosmea
-
-2. Run `init` with that folder, as an absolute path. Answer yes for Claude Code:
-
-       cosmea init --wrappers /home/you/src/cosmea
-
-   Only you may be able to change this folder. If `init` refuses it for that reason, run
-   `chmod -R go-w /home/you/src/cosmea` and try again.
-3. Restart Claude Code.
-4. Ask it: "Who am I on the Cosmea board?" It must answer with your account and this computer's
+1. At the step `claude_code`, answer yes. `init` installs the plugin from the folder that you gave
+   with `--wrappers`.
+2. Restart Claude Code.
+3. Ask it: "Who am I on the Cosmea board?" It must answer with your account and this computer's
    name.
+
+Without `--wrappers`, `init` skips this step. You can do it later:
+`cosmea init --wrappers /home/you/src/cosmea`.
 
 `init` can also connect Codex and Gemini CLI. Nobody has tried these two with the real products
 yet. See [plugins/README.md](../plugins/README.md).
+
+### If a program's folder is refused (Homebrew)
+
+Cosmea does not trust a program in a folder that other users of the computer can change. On a Mac
+with Apple silicon, Homebrew makes `/opt/homebrew/bin` writable for the group `admin`. So a
+`claude` or a `git` from Homebrew can cause this:
+
+- `cosmea init` skips the step `claude_code`:
+
+      /opt/homebrew/bin/claude was not started: the group of /opt/homebrew/bin can change it (run `chmod g-w '/opt/homebrew/bin'` to close it)
+
+- `cosmea runner service install` stops:
+
+      the folder of git /opt/homebrew/bin: /opt/homebrew/bin can be written by other users (mode 775); run `chmod go-w` on it and try again
+
+Take the right to write away from the others, and run the command again:
+
+    chmod go-w /opt/homebrew/bin
+
+If the message names another folder, use that folder. Or install the program in a folder that only
+you can change.
 
 ## Is it healthy?
 
@@ -143,8 +165,12 @@ As a service, the runner starts when you sign in to the computer, and again afte
   runner. It first releases the tasks that are being worked on, so look at `cosmea status` before.
 - `status` prints where the log is.
 - The service does not get the variables of your shell. It finds programs in the folders that
-  `install` prints. If your workers' commands are in another folder, add it **each time** you run
-  `install`: `cosmea runner service install --path-dir /home/you/.cargo/bin`.
+  `install` prints after `PATH:`. If your workers' commands are in another folder, add it with
+  `--path-dir`: `cosmea runner service install --path-dir /home/you/.cargo/bin`.
+- **Give the same `--path-dir` options each time you run `install`.** It writes the service again
+  from the start, so a folder that you leave out is gone.
+- If `install` refuses a folder, see
+  [If a program's folder is refused](#if-a-programs-folder-is-refused-homebrew).
 - On Linux, the service runs only while you are signed in. `loginctl enable-linger` changes that.
 
 To run it without a service, use `cosmea runner run`. It runs in the terminal until you press
@@ -154,7 +180,8 @@ Ctrl-C.
 
 The settings are in `~/.config/cosmea/runner.toml`. After a change:
 
-1. Restart the runner. For a service, run `cosmea runner service install` again.
+1. Restart the runner. For a service, run `cosmea runner service install` again, with the same
+   `--path-dir` options as before.
 2. Run `cosmea doctor`. A mistake in the file shows in the `settings` line.
 
 Keep the simple settings at the top of the file, above the first line that starts with `[`.
@@ -266,13 +293,16 @@ describe all settings.
 ## Update to a new version
 
 1. Read "Upgrading" for the new version in the [changelog](../CHANGELOG.md). Some versions need the
-   server and the program together.
+   server and the program together. A new version can also need a database migration, as 0.1.6 does.
+   That is the work of the server's operator, who runs it before the new server starts. On your
+   computer there is nothing to migrate.
 2. Wait until no worker runs (`cosmea status`).
 3. Update the program:
 
        curl -fsSL https://raw.githubusercontent.com/bluelang1/cosmea/main/install.sh | sh
 
-4. Restart the runner. The running one is still the old version. For a service, run:
+4. Restart the runner. The running one is still the old version. For a service, run this, with the
+   same `--path-dir` options as before:
 
        cosmea runner service install
 
@@ -286,6 +316,9 @@ describe all settings.
 
 The plugin and the program must have the same first two numbers in their version. Plugin 0.1.4
 works with program 0.1.6, but not with 0.2.0.
+
+**Going back:** do not go back from 0.1.6 to 0.1.5 or older while the runner holds `git` or `fork`
+tasks. The older runner cannot read their folders, so it would not give the tasks back to the board.
 
 ## The language of the help
 

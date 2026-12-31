@@ -43,15 +43,35 @@ A worker changes code only in repositories that your settings name.
 
    - `commands` lists the shell commands that a worker may run. Without this line, a worker can
      change files but cannot run any command.
-   - `read` lists the folders in your home folder that these commands may read. The example is for
-     Rust. List the folders of your own tools.
+   - `read` lists the folders in your home folder that these commands may read.
+   - The example is for Rust. For other languages, see the table below.
    - If the commands must download something, they also need `network`. See
      [Settings most people change](computers.md#settings-most-people-change).
 3. Restart the runner, because it reads its settings only when it starts:
    - If the runner is a service, run `cosmea runner service install` again. If your commands are
-     in a folder such as `~/.cargo/bin`, add it: `--path-dir /home/you/.cargo/bin`.
+     in a folder such as `~/.cargo/bin`, add it: `--path-dir /home/you/.cargo/bin`. Give every
+     such folder each time, because `install` does not remember the folders of the last time.
    - If you started it in a terminal, press Ctrl-C there and run `cosmea runner run` again.
 4. Run `cosmea doctor`. The `settings` line must start with `ok`.
+
+### Commands for your language
+
+Examples that the settings accept:
+
+| Language | `commands` | `read`, if the tool is in your home folder |
+|---|---|---|
+| Rust | `["cargo test"]` | `["~/.cargo", "~/.rustup"]` |
+| Node | `["npm test", "npm run lint"]` | `["~/.nvm"]` for nvm |
+| Python | `["pytest"]` | `["~/.pyenv"]` for pyenv |
+| Any | `["./scripts/test.sh"]`, a script in your repository | The folders that the script needs |
+
+- An entry also allows the same command with more words after it. `pytest` allows `pytest -q` too.
+- Commands that can run anything are refused, such as `npm` alone, `npx`, `node`, `python`,
+  `python3 -m pytest`, `bash` and `git`. Commands that install packages, such as `npm ci` and
+  `pip install`, are refused too. One refused entry makes the whole file invalid.
+- The worker starts from a fresh copy of the commit. Folders that git ignores, such as
+  `node_modules` or `.venv`, are not in it. If your tests need them, the worker may not be able to
+  run the tests. Then run them yourself when you review the result.
 
 ## 1. Tell your agent what you want
 
@@ -110,6 +130,12 @@ Example output while a worker works (shortened):
                 permissions: shell on (sandboxed), 1 allowed command(s), 0 network domain(s)
                 refused so far: 0 (let through by the hook: 14)
 
+- `allowed command(s)` is the number of entries in `commands`.
+- `network domain(s)` is the number of entries in `network`. With 0, the commands reach no address.
+- `refused so far` counts the worker's actions that Cosmea did not allow.
+- `let through by the hook` counts the actions that Cosmea checked and allowed. The hook is a check
+  before the worker's actions.
+
 You can also ask your agent, for example "How is example-team#1 going?". It reads the task with
 `task_show`. The task moves through these states:
 
@@ -117,12 +143,34 @@ You can also ask your agent, for example "How is example-team#1 going?". It read
 |---|---|
 | `open` | It waits for a runner. |
 | `claimed` | A worker is on it. |
-| `blocked` | The worker asked something and waits. |
+| `blocked` | The worker asked a question or asked for permission, and waits. See below. |
 | `review` | The result is in and waits for a decision. |
 | `done` | It was approved. A task without `review` goes here directly. |
 
 If the task stays `open`, see
 [Nobody takes the task](troubleshooting.md#nobody-takes-the-task).
+
+### When the task is `blocked`
+
+**The worker asked a question.** When you lead and work on one computer, as on this page, you
+cannot answer it. The computer whose worker asked cannot answer, and your agent's list of questions
+does not show the question. When nobody answers for one hour (the default), the attempt ends and
+the task is `open` again. This does not count as a failure. Your runner tries the task again after
+about 10 minutes.
+
+Do not wait for that. Do this instead:
+
+1. Ask your agent to read the question. It is a post on the team's board.
+2. Ask your agent to cancel the task.
+3. Post the task again, with the answer in the body.
+
+From a second computer you can answer. See
+[Answer a worker's question](reviewing.md#answer-a-workers-question).
+
+**The worker asked for permission** to run a command that your settings do not list. Your agent
+cannot decide this on the same computer, but you can. Open the board's address in a browser, sign
+in and open **Approvals**. Then press **Approve once** or **Deny**. See
+[Decide an approval request](reviewing.md#decide-an-approval-request).
 
 ## 4. Read the result
 
@@ -183,9 +231,11 @@ body, and it may not see your reason. That is why the missing point belongs in t
 ## What you have now
 
 - One finished task on the board, with its result.
-- A branch with the work. The runner removes the task's worktree when the runner starts the next
-  time. It then also deletes the branch, but only when the work is in another branch or on a
-  remote. Otherwise it keeps the branch and lists it in `cosmea runner status` as `kept`.
+- A branch with the work. When the task is `done` or cancelled, the runner removes the task's
+  worktree by itself. If the runner is not running then, it does this at its next start.
+- The runner deletes the branch only when the work is also in another branch of yours or on a
+  remote. Otherwise it keeps the branch and lists it in `cosmea runner status` as `kept`. After you
+  have merged a kept branch, the runner deletes it at its next start.
 
 ## Next
 

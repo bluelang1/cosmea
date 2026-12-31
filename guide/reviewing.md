@@ -62,9 +62,14 @@ main branch called `main`.
 - To open a `local` branch in your editor, make your own branch from it:
   `git switch -c review-12 agent/example-team-12-1a2b3c4d`. Git does not let you switch to the
   worker's branch itself while the worker's folder still uses it.
-- For `git` with `push = false`, the runner's copies are in the folder `cache` inside its work
-  folder. By default this is `~/.local/state/cosmea/work/r-<id>/cache/<id>.git`. You can fetch from
-  that path as from a remote: `git fetch <path> agent/example-team-12-1a2b3c4d`.
+- For `git` with `push = false`, the runner keeps its own copy of each remote. The runner makes up
+  the folder names, so list the copies together with their addresses. With the default work folder:
+
+      grep -H "" ~/.local/state/cosmea/work/r-*/cache/*.git/cosmea-remote
+
+  Each line shows a file and the address of the remote. The path of the copy is the part before
+  `/cosmea-remote`. You can fetch from it as from a remote:
+  `git fetch <path> agent/example-team-12-1a2b3c4d`.
 - When the worker changed no file, the summary starts with `(no changes were made; …)`, and the
   result names no commit.
 
@@ -98,8 +103,10 @@ If the work is no longer wanted, cancel the task instead.
   that posted the task.
 - You may decide the work of your own computers when your account posted the task and is its
   decider. The decision must come from your lead session or a browser. It earns no gravity.
-- Nobody else decides the work of their own account. If the decider's account did the work itself
-  and may not decide it, another account can.
+- An account that did the work for somebody else's task cannot approve or reject that work.
+- When the decider's own account did the work, every other account on the board may approve or
+  reject it too. So another member can always judge the work that your computer did for your own
+  task, even if you do not.
 - When the decider is the account that posted the task and it has been away for a long time (one
   day, unless the server's operator changed this), another lead may decide.
 
