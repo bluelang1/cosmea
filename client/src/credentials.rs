@@ -527,6 +527,9 @@ impl Store {
 
     /// As [`Store::pick`], as the file holds it: the secure store is not asked.
     pub fn find(&self, server: Option<&str>) -> Result<(String, Saved), String> {
+        // `doctor` says the same in the person's language; an error is English.
+        use crate::help_i18n::Lang::En;
+        use crate::msg_i18n as msg;
         let c = self.load()?;
         match server {
             Some(s) => c
@@ -534,14 +537,20 @@ impl Store {
                 .get(s)
                 .cloned()
                 .map(|e| (s.to_string(), e))
-                .ok_or_else(|| format!("not signed in to {s}: run `cosmea login --server {s}`")),
+                .ok_or_else(|| {
+                    let what = msg::not_signed_in_to(En, s);
+                    format!("{what}: run `cosmea login --server {s}`")
+                }),
             None => match c.servers.len() {
-                0 => Err("not signed in to any server: run `cosmea login --server <url>`".into()),
+                0 => {
+                    let what = msg::not_signed_in_anywhere(En);
+                    Err(format!("{what}: run `cosmea login --server <url>`"))
+                }
                 1 => Ok(c.servers.into_iter().next().expect("one entry")),
-                _ => Err(format!(
-                    "signed in to several servers ({}): choose one with --server",
-                    c.servers.keys().cloned().collect::<Vec<_>>().join(", ")
-                )),
+                _ => {
+                    let servers: Vec<_> = c.servers.keys().cloned().collect();
+                    Err(msg::several_servers(En, servers.join(", ")))
+                }
             },
         }
     }

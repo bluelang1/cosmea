@@ -285,7 +285,7 @@ pub async fn run(o: Options) -> Report {
 pub(crate) async fn run_for_init(o: Options, s: Surroundings) -> Report {
     let service = move |w: &Where| match w.server {
         Some(server) => installed_check(&s.host, server, w.config, || s.manager),
-        None => Check::new("service", State::Skipped, false, NO_SERVER),
+        None => Check::new("service", State::Skipped, false, msg::no_server),
     };
     run_with(o, service, SERVICE_TIMEOUT).await
 }
@@ -360,7 +360,7 @@ async fn run_with(
     checks.extend(server_checks(&o.store, server.as_deref(), signed_in).await);
     checks.push(settings_check(&settings_path, named, &settings));
     checks.push(match &server {
-        None => Check::new("runner", State::Skipped, false, NO_SERVER),
+        None => Check::new("runner", State::Skipped, false, msg::no_server),
         Some(s) => runner_check(&dir, s).await,
     });
     let mut sign_in_kind = None;
@@ -386,7 +386,7 @@ async fn run_with(
     checks.push(match (docker, loaded) {
         (Some(task), _) => match tokio::time::timeout(CONTAINER_TIMEOUT, task).await {
             Ok(Ok(c)) => c,
-            _ => Check::failed("container", msg::container_timed_out, DOCKER_FIX),
+            _ => Check::failed("container", msg::container_timed_out, msg::container_fix),
         },
         (None, Some(_)) => Check::new("container", State::Skipped, false, msg::container_host_mode),
         (None, None) => Check::new(
@@ -420,8 +420,6 @@ async fn run_with(
 
 /// A message without values.
 type Say = fn(Lang) -> String;
-
-const NO_SERVER: Say = msg::no_server;
 
 fn login_fix(lang: Lang, server: Option<&str>) -> String {
     msg::run_login(lang, server.unwrap_or("<address>"))
@@ -576,7 +574,9 @@ fn secret_like(word: &str) -> bool {
     let key = word.match_indices("sk-").any(|(i, _)| {
         word.len() - i >= 16 && !word[..i].ends_with(|c: char| c.is_ascii_alphanumeric())
     });
-    let mail = word.rsplit_once('@').is_some_and(|(name, host)| {
+    // A dot after the address ends the sentence.
+    let address = word.trim_end_matches('.').rsplit_once('@');
+    let mail = address.is_some_and(|(name, host)| {
         !name.is_empty()
             && host.rsplit_once('.').is_some_and(|(h, tld)| {
                 !h.is_empty() && tld.len() >= 2 && tld.chars().all(char::is_alphabetic)
@@ -704,25 +704,36 @@ fn find_sign_in(store: &Store, wanted: Option<&str>) -> Result<(String, Text), C
             };
             Ok((server, place))
         }
-        Err(_) if wanted.is_none() && creds.servers.len() > 1 => {
-            let servers = creds.servers.keys().cloned().collect::<Vec<_>>().join(", ");
-            Err(Check::failed(
-                ID,
-                |l| msg::several_servers(l, &servers),
-                msg::several_servers_fix,
-            ))
-        }
         Err(e) => {
-            let text = match wanted {
-                Some(s) if !creds.servers.contains_key(s) => {
-                    Said::from(|l| msg::not_signed_in_to(l, s))
-                }
-                None => msg::not_signed_in_anywhere.into(),
-                // The file changed between the two looks at it.
-                _ => Said::same(e),
-            };
-            Err(Check::failed(ID, text, |l| login_fix(l, wanted)))
+            let servers: Vec<&str> = creds.servers.keys().map(String::as_str).collect();
+            let text = not_found_text(wanted, &servers, &e);
+            Err(if wanted.is_none() && servers.len() > 1 {
+                Check::failed(ID, text, msg::several_servers_fix)
+            } else {
+                Check::failed(ID, text, |l| login_fix(l, wanted))
+            })
         }
+    }
+}
+
+/// The error `e` of [`Store::find`] for `wanted`, with `servers` signed in to, without its
+/// advice, which is the fix. `find` reads the file again: when that went wrong, `e` is another
+/// error and is shown as it is.
+fn not_found_text(wanted: Option<&str>, servers: &[&str], e: &str) -> Said {
+    let several = wanted.is_none() && servers.len() > 1;
+    let said = Said::from(|l| match wanted {
+        Some(s) => msg::not_signed_in_to(l, s),
+        None if several => msg::several_servers(l, servers.join(", ")),
+        None => msg::not_signed_in_anywhere(l),
+    });
+    let e = match e.split_once(": run `") {
+        Some((what, _)) if !several => what,
+        _ => e,
+    };
+    if said.get(Lang::En) == e {
+        said
+    } else {
+        Said::same(e)
     }
 }
 
@@ -880,7 +891,7 @@ async fn get_version(server: &str) -> Result<Value, NoVersion> {
 async fn server_checks(store: &Store, server: Option<&str>, signed_in: bool) -> [Check; 3] {
     let skipped = |id, text: Say| Check::new(id, State::Skipped, true, text);
     let Some(server) = server else {
-        return ["server", "version", "account"].map(|id| skipped(id, NO_SERVER));
+        return ["server", "version", "account"].map(|id| skipped(id, msg::no_server));
     };
     let got = get_version(server).await;
     let server_check = match &got {
@@ -1255,10 +1266,22 @@ fn ask_product(p: &Program, safe_path: &str, args: &[&str]) -> Probe {
     plan::probe(product_command(p, safe_path, args, None))
 }
 
-/// The version a `--version` printed ([`version_token`]); Err: fixed words on why there is none
-/// (those of [`plan::probe`] are English in every language: the runner uses them too).
+/// One of the fixed reasons of `plan.rs` why a product's answer was not read. The runner logs
+/// and sends them in English, so they are translated here; any other text stays as it is.
+fn reason(why: &str) -> Said {
+    match why {
+        "it timed out" => msg::it_timed_out.into(),
+        "it could not be run" => msg::could_not_be_run.into(),
+        "its output was over 16 KiB" => msg::output_too_long.into(),
+        "it exited with an error" => msg::ended_with_an_error.into(),
+        "its answer does not say it" => msg::answer_unclear.into(),
+        _ => Said::same(why),
+    }
+}
+
+/// The version a `--version` printed ([`version_token`]); Err: fixed words on why there is none.
 fn version_of(run: Probe) -> Result<String, Said> {
-    match run.map_err(Said::same)? {
+    match run.map_err(reason)? {
         None => Err(msg::output_too_long.into()),
         Some((false, _)) => Err(msg::ended_with_an_error.into()),
         Some((true, out)) => version_token(&String::from_utf8_lossy(&out))
@@ -1312,7 +1335,8 @@ fn product_check_read(
                 }
                 SignIn::Unknown(why) => {
                     state = State::Note;
-                    Said::from(|l| msg::product_sign_in_unknown(l, why))
+                    let why = reason(why);
+                    Said::from(|l| msg::product_sign_in_unknown(l, why.get(l)))
                 }
             }
         }
@@ -1373,11 +1397,11 @@ fn accept_check(
         windows,
     );
     let a = AcceptStatus::of(&s.accept, &f, read);
-    // `takes`, `not_taken`, the kind and how it was read are the runner's words.
+    // `takes`, `not_taken` and the kind are the runner's words.
     Check::note(ID, |l| {
         let needs = msg::accept_needs(l);
         let kind = match read {
-            Some(r) => msg::accept_kind(l, r.kind.name(), r.how),
+            Some(r) => msg::accept_kind(l, r.kind.name(), reason(r.how).get(l)),
             None => msg::accept_kind_not_read(l),
         };
         let line = if f.any() {
@@ -1459,8 +1483,6 @@ fn memory_check(cores: Option<usize>, free: Option<i64>) -> Check {
 
 // ---- Container and service -----------------------------------------------------------------
 
-const DOCKER_FIX: Say = msg::container_fix;
-
 /// The container runtime of the settings: a name is looked up in `PATH`, else it is absolute
 /// (the settings accept nothing else). Judged by the same rules either way.
 fn find_docker(docker: &Path, path: &OsStr, me: Option<u32>) -> Result<Program, NotStarted> {
@@ -1506,7 +1528,9 @@ fn container_check(docker: &Path, path: &OsStr, me: Option<u32>) -> Check {
     const ID: &str = "container";
     let p = match find_docker(docker, path, me) {
         Ok(p) => p,
-        Err(NotStarted::Missing) => return Check::failed(ID, msg::docker_missing, DOCKER_FIX),
+        Err(NotStarted::Missing) => {
+            return Check::failed(ID, msg::docker_missing, msg::container_fix)
+        }
         Err(NotStarted::Unsafe(text, fix)) => return Check::failed(ID, text, fix),
     };
     let mut env = isolation::docker_cli_env(env_text());
@@ -1560,7 +1584,7 @@ fn container_check(docker: &Path, path: &OsStr, me: Option<u32>) -> Check {
         }
         Err(why) => {
             let text = |l| format!("{found}: {}", why(l));
-            Check::failed(ID, Text::around(text, &[&p.found]), DOCKER_FIX)
+            Check::failed(ID, Text::around(text, &[&p.found]), msg::container_fix)
         }
     }
 }
@@ -1576,14 +1600,12 @@ struct Where<'a> {
     me: Option<u32>,
 }
 
-const SERVICE_NOT_INSTALLED: Say = msg::service_not_installed;
-
 /// The user service for the server, as `cosmea runner service status` reads it.
 /// Optional: only an installed unit that would not start this runner as `install` writes it
 /// now is a failure. The service manager is asked only when the unit file is there. Blocking.
 fn service_check<M: Manager + Send + 'static>(w: &Where, manager: impl FnOnce(Kind) -> M) -> Check {
     let Some(server) = w.server else {
-        return Check::new("service", State::Skipped, false, NO_SERVER);
+        return Check::new("service", State::Skipped, false, msg::no_server);
     };
     let Some(kind) = Kind::host() else {
         return Check::note("service", msg::service_none);
@@ -1616,7 +1638,7 @@ fn installed_check(
     manager: impl FnOnce() -> Box<dyn Manager + Send>,
 ) -> Check {
     if std::fs::symlink_metadata(host.unit(server).path).is_err() {
-        return Check::note("service", SERVICE_NOT_INSTALLED);
+        return Check::note("service", msg::service_not_installed);
     }
     service_line(&inspect(host, &*manager(), server, config))
 }
@@ -1624,7 +1646,7 @@ fn installed_check(
 /// The check of an installed unit.
 fn service_line(info: &ServiceInfo) -> Check {
     if !info.installed {
-        return Check::note("service", SERVICE_NOT_INSTALLED);
+        return Check::note("service", msg::service_not_installed);
     }
     let unit = Path::new(&info.unit);
     let text = |l| msg::service_installed(l, info.kind.name(), info.manager.name(), &info.unit);
@@ -2096,7 +2118,7 @@ esac"#,
         assert!(version_of(Ok(None)).is_err());
         assert_eq!(
             version_of(Err("it timed out")),
-            Err(Said::same("it timed out"))
+            Err(msg::it_timed_out.into())
         );
     }
 
@@ -2126,11 +2148,95 @@ esac"#,
                 "<redacted> <redacted>",
             ),
             ("a\u{202e}b\u{2066}c \u{200f} d", "abc d"),
+            // The end of a sentence, or a word of another language, right after it.
+            ("from a@example.com. Then", "from <redacted> Then"),
+            ("a@example.com... cosmea_abcd1234.", "<redacted> <redacted>"),
+            (
+                "a@example.com에서, cosmea_abcd1234를",
+                "<redacted>, <redacted>",
+            ),
+            (
+                "a@example.com。sk-abcdefghijklmnopから",
+                "<redacted>。<redacted>",
+            ),
         ] {
             assert_eq!(Text::from(text).line(), want);
         }
         let long = Text::from("x".repeat(TEXT_MAX + 1)).line();
         assert_eq!(long, format!("{}…", "x".repeat(TEXT_MAX)));
+    }
+
+    /// Whatever a message puts before and after a value, a secret in it is not shown.
+    #[test]
+    fn no_message_hides_a_secret_from_the_redaction() {
+        for e in msg::ALL {
+            for secret in ["ada@example.com", "cosmea_abcd1234_SECRET"] {
+                let args = vec![secret; e.args.len()];
+                let text = Text::from(|l| (e.say)(l, &args));
+                for l in [Lang::En, Lang::Ko, Lang::Ja] {
+                    let line = text.line_in(l);
+                    assert!(!line.contains(secret), "{}: {line}", e.name);
+                }
+            }
+        }
+    }
+
+    /// The reasons as the runner's code gives them, so that a changed one is seen here.
+    #[test]
+    fn the_reasons_of_a_products_silence_are_translated() {
+        let mut whys = vec!["it timed out"];
+        whys.push(plan::probe(Command::new("/nonexistent/claude")).unwrap_err());
+        for run in [
+            Ok(None),
+            Ok(Some((false, vec![]))),
+            Ok(Some((true, vec![]))),
+        ] {
+            match plan::signed_in_of_run(run) {
+                SignIn::Unknown(why) => whys.push(why),
+                s => panic!("{s:?}"),
+            }
+        }
+        for why in whys {
+            let said = reason(why);
+            assert_eq!(said.get(Lang::En), why);
+            assert_ne!(said.get(Lang::Ko), why);
+            assert_ne!(said.get(Lang::Ja), why);
+        }
+        assert_eq!(reason("read"), Said::same("read"));
+    }
+
+    #[test]
+    fn a_sign_in_not_found_is_said_and_another_error_is_shown_as_it_is() {
+        const A: &str = "https://a.example.com";
+        let ko = |wanted, servers: &[&str], e: &str| {
+            let said = not_found_text(wanted, servers, e);
+            (
+                said.get(Lang::En).to_string(),
+                said.get(Lang::Ko) != said.get(Lang::En),
+            )
+        };
+        let e = format!("not signed in to {A}: run `cosmea login --server {A}`");
+        assert_eq!(
+            ko(Some(A), &[], &e),
+            (format!("not signed in to {A}"), true)
+        );
+        let e = "not signed in to any server: run `cosmea login --server <url>`";
+        assert_eq!(
+            ko(None, &[], e),
+            ("not signed in to any server".into(), true)
+        );
+        let e = "signed in to several servers (a, b): choose one with --server";
+        assert_eq!(ko(None, &["a", "b"], e), (e.into(), true));
+        // The second read of the file failed, whatever the first one had found.
+        let e = "cannot read /x/credentials.toml: denied";
+        for (wanted, servers) in [
+            (None, &[][..]),
+            (None, &[A]),
+            (None, &[A, "b"]),
+            (Some(A), &[A]),
+        ] {
+            assert_eq!(ko(wanted, servers, e), (e.into(), false));
+        }
     }
 
     #[test]

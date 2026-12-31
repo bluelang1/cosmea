@@ -57,7 +57,7 @@ pub struct TaskPath {
     pub branch: Option<String>,
     pub commit: Option<String>,
     /// Whether the task's workspace is `fork`: its branch is then never in `path`, but on
-    /// `remote` ([`FORK_NOTE`]).
+    /// `remote` ([`crate::msg_i18n::task_fork_note`]).
     pub fork: bool,
     /// Of a `fork` task only: the remote its result names, when it is one the runner could use
     /// ([`check_git_remote`]).
@@ -66,10 +66,6 @@ pub struct TaskPath {
     /// plain, so not handed on (someone may put them on a git command line).
     pub withheld: Vec<&'static str>,
 }
-
-/// Said with every answer about a `fork` task whose repository has a checkout here.
-pub const FORK_NOTE: &str =
-    "the branch of a fork task is on the remote its result names, not in this checkout";
 
 /// A branch name that is safe to hand to git as one argument: 1 to 200 bytes of ASCII letters,
 /// digits, `.`, `_`, `/`, `-`; not starting with `-`, `/` or `.`; not ending with `/` or `.`;
@@ -245,7 +241,8 @@ impl TaskPath {
         });
         if self.fork {
             v["remote"] = json!(self.remote);
-            v["note"] = json!(FORK_NOTE);
+            let note = crate::msg_i18n::task_fork_note(crate::help_i18n::Lang::En);
+            v["note"] = json!(note);
         }
         if !self.withheld.is_empty() {
             v["withheld"] = json!(self.withheld);

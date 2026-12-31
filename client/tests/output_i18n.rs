@@ -222,9 +222,17 @@ fn values(line: &str) -> Vec<&str> {
 }
 
 #[test]
-fn the_english_status_is_fixed() {
-    let want = include_str!("output_i18n/status.en.txt").replace("<version>", VERSION);
-    assert_eq!(status_reports("en"), want);
+fn the_status_is_fixed_in_every_language() {
+    // After a change that is meant, run this test with COSMEA_WRITE_GOLDEN=1.
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/output_i18n");
+    for lang in LANGS {
+        let path = folder.join(format!("status.{lang}.txt"));
+        let text = status_reports(lang).replace(VERSION, "<version>");
+        if std::env::var_os("COSMEA_WRITE_GOLDEN").is_some() {
+            fs::write(&path, &text).unwrap();
+        }
+        assert_eq!(text, fs::read_to_string(&path).unwrap(), "{lang}");
+    }
 }
 
 #[test]

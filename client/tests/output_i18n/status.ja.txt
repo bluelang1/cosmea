@@ -1,0 +1,78 @@
+version:    <version>
+このコンピューターで http://127.0.0.1:1 用に動いているランナーはありません
+=====
+version:    <version> (動いているランナーはまだ cosmea 0.0.9、サーバーが拒否しています: このサーバーには cosmea 9.1 以降が必要です(現在は cosmea 0.0.9)。cosmea を更新してから、コマンドをもう一度実行してください)
+server:     http://127.0.0.1:1
+runner:     laptop (pid 4242、アカウント ada)
+since:      T-START
+refused:    T-OLD から: このサーバーには cosmea 9.1 以降が必要です(現在は cosmea 0.0.9)。cosmea を更新してから、コマンドをもう一度実行してください。タスクは引き受けません
+following:  stream (cursor 1711)
+teams:      ["core"]
+would take: ["core#5"]
+accepts:    own account's tasks only (モデルのサインインの種類: このランナーは読み取っていません。ほかのアカウントのタスクを引き受けるときだけ読み取ります。サインインは `cosmea doctor` で確認できます)
+            not taken: not taken on Windows
+last change seen: T-CHANGE; presence reported: T-PRESENCE
+pool:       作業中 5、アイドル 6 (pool_min 7、pool_max 8、推奨の pool_max 9)
+            claude: T-LIMIT まで利用上限に達しています
+worker 1:   claude アイドル、T-IDLE から
+            so far: 100 トークン(入力 11、出力 12、キャッシュ読み取り 13、キャッシュ書き込み 14)、$1.5000 (+費用が不明なタスク 3 件)。完了 21、解放 22、その他 23
+worker 2:   claude working、タスク core#3、T-WORK から
+            ブランチ agent/core-3、ワークツリー /w/3
+            permissions: シェル 有効(サンドボックス内)、許可されたコマンド 31 個、ネットワークドメイン 32 個
+            refused so far: 33 (フックが通した数: 34)
+            used so far: 100 トークン(入力 11、出力 12、キャッシュ読み取り 13、キャッシュ書き込み 14)、費用 $0.2500、モデル呼び出し 35 回、36 秒、モデル model-a。最大 37 トークン, 最大 $2.0000
+            試行 38 のチェックポイントから続けています
+            checkpoints: 39、最後 T-CP (push 済み)
+            承認リクエスト 40 を T-ASK から待っています(リスク high、push)。最大 41 秒待ち、ワーカーは起動したままです
+            質問 42 への回答を T-QUESTION から待っています。最大 43 秒待ち、ワーカーは起動したままです
+worker 3:   claude working、タスク core#4、T-WORK から
+            workspace none: 空の専用フォルダー /w/4 (リポジトリとシェルなし)
+            permissions: シェル 無効、許可されたコマンド 0 個、ネットワークドメイン 0 個
+            refused so far: 0 (フックが通した数: 0)
+            used so far: 100 トークン(入力 11、出力 12、キャッシュ読み取り 13、キャッシュ書き込み 14)、費用 不明(価格のないモデルがあります。ランナーの設定に [prices."<model>"] を追加してください)、モデル呼び出し 1 回、2 秒、モデル -。上限なし
+            checkpoints: 1、最後 T-CP (このコンピューターのみ)
+worker 4:   claude preparing、タスク core#6、T-WORK から
+            workspace: bundle (書き込み専用)
+            ブランチ agent/core-6、ワークツリー /w/6 (実行が終わると削除されます)
+            permissions: まだ決まっていません
+            refused so far: 0 (フックが通した数: 0)
+since start: 100 トークン(入力 11、出力 12、キャッシュ読み取り 13、キャッシュ書き込み 14)、$1.5000 (+費用が不明なタスク 3 件)。完了 21、解放 22、その他 23
+handed back at start: core#1; dropped at start: -
+cleanup:    ワークツリー 51 個を削除、ブランチ 52 個を削除、53 個を保持(マージも push もされていません)、改ざんされたワークツリー 54 個を削除
+kept:       core#7 のブランチ agent/core-7 (タスクが終わってから 55 時間。この作業の唯一のコピーです。不要になったら git で削除してください)
+tampered:   core#8: 調査用に残しています(56 時間経過。git で開かないでください)
+relay:      このアカウントの人の確認を待っている結果が 2 件あります(タスクのページで確認または却下してください)
+review:     最後 core#9 pass、T-REVIEW (900 トークン。タスクを投稿したアカウント自身の利用で、タスクの予算には含まれません)
+record:     core#10: landing record not accepted (T-RECORD。今回の実行ではあきらめました。再起動するともう一度試します)
+landing:    core#11: landing failed on this computer (T-LAND。今回の実行ではあきらめました。再起動するともう一度試します)
+=====
+version:    <version> (サーバーは受け入れています)
+server:     http://127.0.0.1:1
+runner:     laptop (pid 4242、アカウント ada)
+since:      T-START
+following:  polling (cursor 0)
+teams:      ["core"]
+would take: []
+accepts:    読み取れず (モデルのサインインの種類: api_key)
+last change seen: -; presence reported: -
+pool:       作業中 0、アイドル 0 (pool_min 0、pool_max 1、推奨の pool_max 1)
+worker:     開いているワーカーはありません(待っているタスクがありません)
+handed back at start: -; dropped at start: -
+cleanup:    ワークツリー 0 個を削除、ブランチ 0 個を削除、0 個を保持(マージも push もされていません)、改ざんされたワークツリー 0 個を削除
+relay:      このアカウントの人の確認を待っている結果が 1 件あります(タスクのページで確認または却下してください)
+review:     最後 core#9 fail、T-REVIEW (トークン数の報告なし。タスクを投稿したアカウント自身の利用で、タスクの予算には含まれません)
+=====
+version:    <version> (動いているランナーはまだ cosmea 0.0.1、サーバーは受け入れています)
+server:     http://127.0.0.1:1
+runner:     laptop (pid 4242、アカウント ada)
+since:      T-START
+following:  polling (cursor 0)
+teams:      ["core"]
+would take: []
+accepts:    読み取れず (モデルのサインインの種類: api_key)
+last change seen: -; presence reported: -
+workers:    無効
+handed back at start: -; dropped at start: -
+cleanup:    ワークツリー 0 個を削除、ブランチ 0 個を削除、0 個を保持(マージも push もされていません)、改ざんされたワークツリー 0 個を削除
+relay:      このアカウントの人の確認を待っている結果が 1 件あります(タスクのページで確認または却下してください)
+review:     最後 core#9 fail、T-REVIEW (トークン数の報告なし。タスクを投稿したアカウント自身の利用で、タスクの予算には含まれません)

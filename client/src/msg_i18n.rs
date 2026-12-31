@@ -97,7 +97,6 @@ macro_rules! messages {
     )*) => {
         $(
             $(#[$doc])*
-            #[allow(clippy::too_many_arguments)]
             pub fn $name(lang: Lang, $($arg: impl Display),*) -> String {
                 match lang {
                     Lang::En => format!($en),
@@ -176,8 +175,8 @@ messages! {
     }
     run_with_path(command, path) {
         "run `{command}` with the path {path}",
-        "`{command}` 명령을 경로 {path}에 대해 실행하세요",
-        "`{command}` をパス {path} に対して実行してください",
+        "경로 {path}에 `{command}` 명령을 실행하세요",
+        "パス {path} に対して `{command}` を実行してください",
     }
     run_login(server) {
         "run `cosmea login --server {server}`",
@@ -604,6 +603,21 @@ messages! {
         "it exited with an error",
         "오류로 끝났습니다",
         "エラーで終了しました",
+    }
+    it_timed_out() {
+        "it timed out",
+        "시간이 초과되었습니다",
+        "時間切れです",
+    }
+    could_not_be_run() {
+        "it could not be run",
+        "실행할 수 없었습니다",
+        "実行できませんでした",
+    }
+    answer_unclear() {
+        "its answer does not say it",
+        "응답에 그 내용이 없습니다",
+        "応答にその内容がありません",
     }
     no_version_in_line() {
         "its first line holds none",
@@ -1057,6 +1071,8 @@ messages! {
 
     // ---- status: the relay ----
 
+    /// Only English has a plural: in Korean and Japanese this and [`relay_held`] are the same
+    /// on purpose.
     relay_held_one(n) {
         "{n} result held for a person of this account (confirm or reject on the task page)",
         "이 계정의 사람이 확인해야 할 결과 {n}개를 보류 중입니다(작업 페이지에서 확인하거나 반려하세요)",
@@ -1118,7 +1134,8 @@ messages! {
         "없습니다(작업에 원격이 있는 결과가 없습니다)",
         "ありません(タスクにリモートのある結果がありません)",
     }
-    /// In English the `note` of the JSON, [`crate::runner::task_path::FORK_NOTE`].
+    /// Said with every answer about a `fork` task whose repository has a checkout here; in
+    /// English the `note` of the JSON.
     task_fork_note() {
         "the branch of a fork task is on the remote its result names, not in this checkout",
         "fork 작업의 브랜치는 이 체크아웃이 아니라 결과에 적힌 원격에 있습니다",
@@ -1193,19 +1210,42 @@ mod tests {
         }
     }
 
-    /// Texts that errors, the log or the JSON also carry in English are the same words here.
+    /// `main` knows the refusal of a too old client by these words of the error.
     #[test]
-    fn shared_english_texts_are_the_same() {
+    fn the_refusal_of_an_old_version_holds_its_fixed_words() {
         for m in [None, Some("9.1"), Some("https://evil.invalid/x")] {
-            assert_eq!(
-                too_old(Lang::En, "0.0.9", m),
-                crate::api::too_old_text("0.0.9", m)
-            );
+            let text = too_old(Lang::En, "0.0.9", m);
+            assert!(text.ends_with(crate::api::TOO_OLD_TEXT), "{text}");
+            assert!(!text.contains("evil"), "{text}");
         }
-        #[cfg(unix)]
-        assert_eq!(
-            task_fork_note(Lang::En),
-            crate::runner::task_path::FORK_NOTE
-        );
+    }
+
+    /// Every message as `tests/output_i18n/messages.*.txt` has it, with `<name>` for the value
+    /// `name`: a changed word, or a value in another's place, shows in the review of these
+    /// files. After a change that is meant, run this test with COSMEA_WRITE_GOLDEN=1.
+    #[test]
+    fn the_wording_is_the_reviewed_one() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/output_i18n");
+        for (lang, file) in [
+            (Lang::En, "messages.en.txt"),
+            (Lang::Ko, "messages.ko.txt"),
+            (Lang::Ja, "messages.ja.txt"),
+        ] {
+            let mut text = String::new();
+            for e in ALL {
+                let values: Vec<String> = e.args.iter().map(|a| format!("<{a}>")).collect();
+                let args: Vec<&str> = values.iter().map(String::as_str).collect();
+                text += &format!("{}: {}\n", e.name, (e.say)(lang, &args));
+            }
+            let path = folder.join(file);
+            if std::env::var_os("COSMEA_WRITE_GOLDEN").is_some() {
+                std::fs::write(&path, &text).unwrap();
+            }
+            let want = std::fs::read_to_string(&path).unwrap();
+            for (line, want) in text.lines().zip(want.lines()) {
+                assert_eq!(line, want, "{file}");
+            }
+            assert_eq!(text.lines().count(), want.lines().count(), "{file}");
+        }
     }
 }

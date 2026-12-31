@@ -335,6 +335,14 @@ fn assert_absent(markers: &[&str], what: &str, text: &str) {
     }
 }
 
+/// [`assert_absent`] in the text of `r` in every language.
+fn assert_absent_in_text(markers: &[&str], r: &Report) {
+    use cosmea::help_i18n::Lang;
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
+        assert_absent(markers, "the text", &r.text_in(lang));
+    }
+}
+
 // ---- A real Barycenter (as in `min_version.rs`) ----
 
 fn pg_url() -> Option<String> {
@@ -602,7 +610,7 @@ async fn no_token_address_or_product_answer_is_printed() {
     for id in ["product_claude", "product_codex"] {
         assert!(check(&r, id).text.ends_with(", signed in"), "{}", r.text());
     }
-    assert_absent(&markers, "the text", &r.text());
+    assert_absent_in_text(&markers, &r);
     assert_absent(&markers, "the JSON", &r.json().to_string());
 
     for args in [&["doctor"][..], &["doctor", "--json"]] {
@@ -642,14 +650,14 @@ async fn a_broken_file_or_a_server_that_echoes_the_token_puts_no_secret_in_the_r
     ];
     let r = c.doctor().await;
     assert_eq!(check(&r, "account").state, State::Failed, "{}", r.text());
-    assert_absent(&markers, "the text", &r.text());
+    assert_absent_in_text(&markers, &r);
     for (file, text, id) in bad {
         let p = c.at("cfg").join(file);
         fs::write(&p, text).unwrap();
         chmod(&p, 0o600);
         let r = c.doctor().await;
         assert_eq!(check(&r, id).state, State::Failed, "{}", r.text());
-        assert_absent(&markers, "the text", &r.text());
+        assert_absent_in_text(&markers, &r);
         assert_absent(&markers, "the JSON", &r.json().to_string());
         let ran = c.cosmea(&["doctor"]).await;
         assert_eq!(ran.code, 1);
@@ -1052,7 +1060,7 @@ async fn a_product_that_prints_megabytes_does_not_grow_the_report() {
     assert!(started.elapsed() < Duration::from_secs(40));
     let text = r.text();
     assert!(text.len() < 6 * 1024, "{} bytes", text.len());
-    assert_absent(&["FLOOD"], "the text", &text);
+    assert_absent_in_text(&["FLOOD"], &r);
     assert!(
         check(&r, "product_claude").text.contains("over 16 KiB"),
         "{text}"
@@ -1140,8 +1148,7 @@ async fn of_a_hostile_version_line_only_a_version_is_shown() {
                 gemini.display()
             )
         );
-        let text = r.text();
-        assert_absent(&["@example.com", "NOTREAL", "MARKER"], "the text", &text);
+        assert_absent_in_text(&["@example.com", "NOTREAL", "MARKER"], &r);
     }
 }
 
@@ -1508,9 +1515,13 @@ async fn nothing_docker_says_or_its_address_holds_is_printed() {
         assert_eq!(s["state"], state, "{s}");
         assert!(s["text"].as_str().unwrap().ends_with(want), "{want}: {s}");
         assert_absent(&["MARKER", "10.0.0.5"], "the JSON", &ran.out);
-        let ran = c.cosmea_with(&["doctor"], &env).await;
-        assert_absent(&["MARKER", "10.0.0.5"], "the text", &ran.out);
-        assert_absent(&["MARKER", "10.0.0.5"], "stderr", &ran.err);
+        for lang in ["en", "ko", "ja"] {
+            let mut env = env.clone();
+            env.push(("COSMEA_LANG", OsStr::new(lang)));
+            let ran = c.cosmea_with(&["doctor"], &env).await;
+            assert_absent(&["MARKER", "10.0.0.5"], "the text", &ran.out);
+            assert_absent(&["MARKER", "10.0.0.5"], "stderr", &ran.err);
+        }
     }
 }
 
@@ -1547,8 +1558,13 @@ async fn refused_values_and_server_errors_are_not_quoted() {
     );
     // An address given by hand, refused with its password.
     let given = format!("http://u:{key}@board.example.com");
-    for args in [&["doctor", "--server", &given][..], &["doctor"]] {
-        let ran = c.cosmea(args).await;
+    let runs = [&["doctor", "--server", &given][..], &["doctor"]];
+    for (args, lang) in runs
+        .iter()
+        .flat_map(|args| ["en", "ko", "ja"].map(|lang| (*args, lang)))
+    {
+        let env = [("COSMEA_LANG", OsStr::new(lang))];
+        let ran = c.cosmea_with(args, &env).await;
         assert_eq!(ran.code, 1);
         assert_absent(&markers, "stdout", &ran.out);
         assert_absent(&markers, "stderr", &ran.err);
