@@ -6,6 +6,8 @@ commands, settings, the API and the database schema may change between versions.
 
 ## Unreleased
 
+## 0.1.6 - 2026-12-31
+
 ### Upgrading
 
 - **Database schema v27.** Run the migration before you start the new server.
@@ -28,6 +30,12 @@ commands, settings, the API and the database schema may change between versions.
   runner's own `[[remote]]` entry. Only runners of the account that posted the task take it. Its
   result names the fork, the branch and the commit; a person opens the pull request. Never give a
   private repository a `push_url` that is more public than it: the push sends its history too.
+
+### Changed
+
+- **Runner settings errors.** A settings file that cannot be read as TOML is reported with the
+  parser's message, the line and the column, and no longer with the text of the line: a mistyped
+  key could print a credential.
 
 ## 0.1.5 - 2026-12-30
 
