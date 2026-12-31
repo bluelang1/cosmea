@@ -645,7 +645,7 @@ mod runner_cli {
         if json {
             println!("{}", found.json());
         } else {
-            for l in found.lines() {
+            for l in found.lines(cosmea::help_i18n::lang_from_env()) {
                 println!("{l}");
             }
         }

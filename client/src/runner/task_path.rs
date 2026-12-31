@@ -188,54 +188,46 @@ pub fn find(
 }
 
 impl TaskPath {
-    /// The text of `cosmea runner status --task`.
-    pub fn lines(&self) -> Vec<String> {
+    /// The text of `cosmea runner status --task`: the labels are English in every language.
+    pub fn lines(&self, lang: crate::help_i18n::Lang) -> Vec<String> {
+        use crate::msg_i18n as msg;
+        let path = clean(&self.path.to_string_lossy());
+        let path = if self.available {
+            path
+        } else {
+            msg::task_not_a_checkout(lang, path)
+        };
         let mut out = vec![
             format!("task: {}", self.task),
             format!("repository: {}", self.repository),
-            format!(
-                "path: {}{}",
-                clean(&self.path.to_string_lossy()),
-                if self.available {
-                    ""
-                } else {
-                    " (not a git checkout now)"
-                }
-            ),
+            format!("path: {path}"),
         ];
         let held = |k: &str| self.withheld.contains(&k);
         match (&self.branch, &self.commit) {
             (None, None) if !held("branch") && !held("commit") => {
-                out.push("branch: none yet (the task has no result with a branch)".into())
+                out.push(format!("branch: {}", msg::task_no_branch(lang)))
             }
             (b, c) => {
                 if let Some(b) = b {
                     out.push(format!("branch: {b}"));
                 } else if held("branch") {
-                    out.push(
-                        "branch: not shown (the result names one that is not a plain branch name)"
-                            .into(),
-                    );
+                    out.push(format!("branch: {}", msg::task_branch_withheld(lang)));
                 }
                 if let Some(c) = c {
                     out.push(format!("commit: {c}"));
                 } else if held("commit") {
-                    out.push(
-                        "commit: not shown (the result names one that is not a commit id)".into(),
-                    );
+                    out.push(format!("commit: {}", msg::task_commit_withheld(lang)));
                 }
             }
         }
         if self.fork {
-            out.push(match &self.remote {
-                Some(r) => format!("remote: {r}"),
-                None if held("remote") => {
-                    "remote: not shown (the result names one that is not a plain remote address)"
-                        .into()
-                }
-                None => "remote: none (the task has no result with a remote)".into(),
-            });
-            out.push(format!("note: {FORK_NOTE}"));
+            let remote = match &self.remote {
+                Some(r) => r.clone(),
+                None if held("remote") => msg::task_remote_withheld(lang),
+                None => msg::task_no_remote(lang),
+            };
+            out.push(format!("remote: {remote}"));
+            out.push(format!("note: {}", msg::task_fork_note(lang)));
         }
         out
     }
@@ -372,7 +364,7 @@ mod tests {
         }}))
         .unwrap();
         assert_eq!(
-            p.lines(),
+            p.lines(crate::help_i18n::Lang::En),
             [
                 "task: core#12",
                 "repository: app",
@@ -394,7 +386,7 @@ mod tests {
         assert_eq!(p.path, PathBuf::from("/src/app"));
         // No result yet: said, and null in the JSON.
         assert_eq!(
-            p.lines().last().unwrap(),
+            p.lines(crate::help_i18n::Lang::En).last().unwrap(),
             "branch: none yet (the task has no result with a branch)"
         );
         assert_eq!(p.json()["branch"], Value::Null);
@@ -411,7 +403,10 @@ mod tests {
             Path::new(SETTINGS),
         )
         .unwrap();
-        assert_eq!(p.lines()[2], "path: /src/app (not a git checkout now)");
+        assert_eq!(
+            p.lines(crate::help_i18n::Lang::En)[2],
+            "path: /src/app (not a git checkout now)"
+        );
         assert_eq!(p.json()["available"], false);
     }
 
@@ -487,7 +482,7 @@ mod tests {
             "result": { "branch": "agent/core-12-0a1b2c3d", "commit": "0123abcd", "remote": FORK } } }))
         .unwrap();
         assert_eq!(
-            p.lines(),
+            p.lines(crate::help_i18n::Lang::En),
             [
                 "task: core#12",
                 "repository: https://git.example.com/org/app.git",
@@ -513,7 +508,7 @@ mod tests {
         };
         let p = with(json!({ "branch": "agent/x", "remote": "--upload-pack=x" }));
         assert_eq!(
-            p.lines()[3..],
+            p.lines(crate::help_i18n::Lang::En)[3..],
             [
                 "branch: agent/x",
                 "remote: not shown (the result names one that is not a plain remote address)",
@@ -525,7 +520,7 @@ mod tests {
         // No result yet: nothing to look for anywhere.
         let p = with(Value::Null);
         assert_eq!(
-            p.lines()[3..],
+            p.lines(crate::help_i18n::Lang::En)[3..],
             [
                 "branch: none yet (the task has no result with a branch)",
                 "remote: none (the task has no result with a remote)",
@@ -541,7 +536,7 @@ mod tests {
             let p = of(json!({ "repository": UPSTREAM, "workspace": kind,
                 "result": { "branch": "main", "commit": "0123abcd", "remote": FORK } }))
             .unwrap();
-            assert_eq!(p.lines().len(), 5, "{kind}");
+            assert_eq!(p.lines(crate::help_i18n::Lang::En).len(), 5, "{kind}");
             assert_eq!(
                 p.json(),
                 json!({ "task": "core#12", "repository": UPSTREAM, "path": "/src/app",
@@ -557,14 +552,14 @@ mod tests {
         let p = of(json!({ "task": { "repository": "app",
             "result": { "branch": "agent/x\u{1b}[2J", "commit": "ab\ncd" } } }))
         .unwrap();
-        let text = p.lines().join("\n");
+        let text = p.lines(crate::help_i18n::Lang::En).join("\n");
         // Nothing of the values reaches the text, cleaned or not.
         assert!(
             !text.contains('\u{1b}') && !text.contains("[2J") && !text.contains("abcd"),
             "{text}"
         );
         assert_eq!(
-            p.lines()[3..],
+            p.lines(crate::help_i18n::Lang::En)[3..],
             [
                 "branch: not shown (the result names one that is not a plain branch name)",
                 "commit: not shown (the result names one that is not a commit id)",
@@ -582,7 +577,7 @@ mod tests {
             "result": { "branch": "--output=/tmp/x", "commit": "0123abcd" } } }))
         .unwrap();
         assert_eq!(
-            p.lines()[3..],
+            p.lines(crate::help_i18n::Lang::En)[3..],
             [
                 "branch: not shown (the result names one that is not a plain branch name)",
                 "commit: 0123abcd",
@@ -597,7 +592,7 @@ mod tests {
             "result": { "branch": "main", "commit": "--all" } } }))
         .unwrap();
         assert_eq!(
-            p.lines()[3..],
+            p.lines(crate::help_i18n::Lang::En)[3..],
             [
                 "branch: main",
                 "commit: not shown (the result names one that is not a commit id)",

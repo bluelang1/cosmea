@@ -1636,6 +1636,63 @@ async fn runner_status_task_prints_the_local_path_without_a_runner_and_nothing_s
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn runner_status_task_explains_in_the_language_asked_for() {
+    let t = json!({ "task": {
+        "seq": 12, "state": "review", "repository": "app", "workspace": "fork",
+        "result": { "branch": "--upload-pack=x", "commit": "0123abcd" },
+    }});
+    let (_rec, origin) = Recorder::serve(good_version(), (200, String::new(), t.to_string())).await;
+    let c = Computer::signed_in(&origin, FAKE_TOKEN);
+    let app = c.at("src-app");
+    fs::create_dir_all(&app).unwrap();
+    c.settings(&format!(
+        "server = \"{origin}\"\nteams = [\"core\"]\nproducts = [\"claude\"]\ntypes = [\"implement\"]\n\n[[repositories]]\nname = \"app\"\npath = \"{}\"\n",
+        app.display()
+    ));
+    let args = ["runner", "status", "--task", "core#12", "--json"];
+    let mut json = Vec::new();
+    for (lang, gone, branch, remote, note) in [
+        (
+            "en",
+            "not a git checkout now",
+            "not shown (the result names one that is not a plain branch name)",
+            "none (the task has no result with a remote)",
+            "the branch of a fork task is on the remote its result names, not in this checkout",
+        ),
+        (
+            "ko",
+            "지금은 git 체크아웃이 아닙니다",
+            "표시하지 않습니다(결과에 적힌 값이 일반적인 브랜치 이름이 아닙니다)",
+            "없습니다(작업에 원격이 있는 결과가 없습니다)",
+            "fork 작업의 브랜치는 이 체크아웃이 아니라 결과에 적힌 원격에 있습니다",
+        ),
+        (
+            "ja",
+            "現在は git のチェックアウトではありません",
+            "表示しません(結果にある値が通常のブランチ名ではありません)",
+            "ありません(タスクにリモートのある結果がありません)",
+            "fork タスクのブランチは、このチェックアウトではなく、結果にあるリモートにあります",
+        ),
+    ] {
+        let env = [("COSMEA_LANG", OsStr::new(lang))];
+        let ran = c.cosmea_with(&args[..4], &env).await;
+        assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+        assert_eq!(
+            ran.out,
+            format!(
+                "task: core#12\nrepository: app\npath: {} ({gone})\nbranch: {branch}\ncommit: 0123abcd\nremote: {remote}\nnote: {note}\n",
+                app.display()
+            )
+        );
+        let ran = c.cosmea_with(&args, &env).await;
+        assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+        json.push(ran.out);
+    }
+    assert!(json[0].contains("the branch of a fork task"), "{}", json[0]);
+    assert!(json.iter().all(|j| *j == json[0]), "{json:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn runner_status_task_says_when_the_repository_is_not_here_or_not_named() {
     for (repository, said) in [
         (
