@@ -27,12 +27,19 @@ The task stays `open`. Check in this order:
 5. **Did it fail a short time ago?** After a release, the same runner waits about 10 minutes before
    it tries the task again.
 6. **Does the runner want the task?** `would take:` in the status lists the tasks that it would
-   take. If yours is missing, ask the runner why.
+   take. If yours is missing, `not taking:` says why.
 
 ### Ask the runner why
 
-The runner tells you why it does not take a task, but only when you start it with `-v`. No worker
-should be running when you do this.
+`cosmea status` shows the open tasks that the runner does not take, each with the reason:
+
+    not taking: example-team#12: type other is not served here
+
+It shows at most 20 of them, and then how many more there are. `cosmea status --json` has them too,
+up to 500.
+
+For more detail, such as why a remote is refused, read the runner's log with `-v`. No worker should
+be running when you do this.
 
 1. Stop the runner: `cosmea runner stop`
 2. Start it in the terminal: `cosmea runner run -v`
@@ -77,7 +84,7 @@ otherwise, the task is `discarded`.
 | Reason in the note | Usual cause | What to do | Counts |
 |---|---|---|---|
 | `workspace could not be prepared` | The remote could not be fetched, or the `Read first` line or its file was not accepted. For `Read first`, the note says which rule was broken. | Test the access as in [Access to a git host](computers.md#access-to-a-git-host). Commit the file, or correct the line. | No |
-| `base ref not found on the remote` | The branch or tag in `baseRef` does not exist there | Push the branch, or change `baseRef` | Yes |
+| `base ref not found on the remote` | The branch in `baseRef` does not exist there, or `baseRef` is the short name of a tag | Push the branch, or change `baseRef`. Write a tag in full, such as `refs/tags/v1.2`. | Yes |
 | `base tree refused (too large, submodules or links leaving it)` | The repository is over 1024 MiB, has submodules, or has links that point outside it | Raise `checkout_max_mb` if only the size is the problem | Yes |
 | `repository uses git filters (not supported yet)` | The repository uses git filters, such as Git LFS | Such a repository cannot be used now | No |
 | `git configuration rewrites the remote` | Your git settings send this address to another place (`insteadOf` and similar) | Read the log. It names the setting and the file. | No |

@@ -148,6 +148,42 @@ status_unsaid: サーバーが受け入れているかを、動いているラ�
 status_other_version: 動いているランナーはまだ cosmea <version>、<said>
 status_refused_since: <since> から: <why>。タスクは引き受けません
 status_runner: <runner> (pid <pid>、アカウント <account>)
+status_and_more: ほか <n> 件
+skip_unknown: <code> (この cosmea が知らない理由です。cosmea を更新してください)
+skip_not_open: タスクの状態が open ではなく <state> です
+skip_waiting: ほかのタスクを待っています
+skip_waiting_on: <tasks> を待っています
+skip_not_own_task: own-tasks-only: ほかのアカウントが投稿したタスクです。このランナーはほかのアカウントのタスクを引き受けません([accept] scope = "own")
+skip_type_not_served: このランナーは種類が <kind> のタスクを扱いません
+skip_product_not_served: このランナーは製品 <product> を提供していません
+skip_product_limited: 製品 <product> が利用上限に達しています
+skip_no_product_available: このランナーで今使える製品がありません
+skip_no_repository_named: ワークスペースが local なのに、リポジトリが指定されていません。このランナーの設定の [[repositories]] にあるリポジトリを指定して投稿するか、ファイルが不要ならワークスペース none で投稿してください
+skip_repository_not_here: リポジトリ <repository> はこのコンピューターにありません
+skip_remote_refused: ワークスペースが git か fork ですが、このランナーはそのリモートを拒否します。理由は `cosmea runner run -v` のログに出ます
+skip_remote_not_allowed: ワークスペースが git ですが、<repository> はこのランナーの設定の [[remote]] にありません(URL は完全に一致する必要があります)
+skip_fork_not_allowed: ワークスペースが fork ですが、<repository> はこのランナーの設定にあるどの [[remote]] の url でもありません(URL は完全に一致する必要があります)
+skip_remote_is_fork: ワークスペースが git ですが、<repository> の [[remote]] エントリに push_url があります。このエントリはワークスペース fork 専用です
+skip_remote_not_fork: ワークスペースが fork ですが、<repository> の [[remote]] エントリに push_url がありません。このエントリはワークスペース git 専用です
+skip_product_not_for_remote: [[remote]] エントリ <repository> が許可する製品のうち、今使えるものがありません
+skip_bad_base_ref: タスクの base ref を拒否します。ブランチ名を指定するか、タグは完全な名前(`refs/tags/<name>`)で指定してください
+skip_git_too_old: このコンピューターの git は <minimum> より古いものです(ワークスペース git と fork に必要です)
+skip_workspace_not_served: このランナーはワークスペース <workspace> を扱いません
+skip_none_turned_off: このランナーはワークスペース none を扱いません(無効: none_workspace = false)
+skip_none_with_repository: ワークスペースが none なのにリポジトリが指定されているため、拒否します
+skip_foreign_refused: own-tasks-only: ほかのアカウントが投稿したタスクです。このランナーは今、ほかのアカウントのタスクを引き受けません(理由はこのレポートの `accepts:` にあります)
+skip_foreign_scope: ほかのアカウントが投稿したタスクです。スコープが <scope> です(投稿したアカウントのランナーだけが引き受けます)
+skip_foreign_other_company: ほかのアカウントが投稿したタスクです。同じ会社ではありません(このランナーは同じ会社のタスクだけを引き受けます)
+skip_foreign_company_not_said: ほかのアカウントが投稿したタスクです。ボードが同じ会社のタスクと示していません(このランナーは同じ会社のタスクだけを引き受けます)
+skip_foreign_secrets: ほかのアカウントが投稿したタスクです。capability が secrets のタスクは、ほかのアカウントのものなら決して引き受けません
+skip_foreign_read_not_accepted: ほかのアカウントが投稿したタスクです。このランナーは capability が read のタスクを受け付けません([accept] classes)
+skip_foreign_read_workspace: ほかのアカウントが投稿したタスクです。capability が read なら、ワークスペースが none のときだけ引き受けますが、<workspace> です
+skip_foreign_code_not_built: ほかのアカウントが投稿したタスクです。書き込み専用のジョブにはまだ対応していません
+skip_foreign_code_not_accepted: ほかのアカウントが投稿したタスクです。このランナーは capability が code のタスクを受け付けません([accept] classes)
+skip_foreign_code_workspace: ほかのアカウントが投稿したタスクです。capability が code なら、書き込み専用(ワークスペース bundle)のときだけ引き受けますが、<workspace> です
+skip_foreign_base_not_ready: ほかのアカウントが投稿したタスクです。元になるファイルがまだボードに保存されていません(baseReady false)
+skip_foreign_no_review: ほかのアカウントが投稿したタスクです。レビューのない bundle タスクです(投稿したアカウントがレビューを設定するまで、サーバーはほかのアカウントを拒否します)
+skip_foreign_class_unknown: ほかのアカウントが投稿したタスクです。このランナーが知らない capability です: <class>
 status_not_read: 読み取れず
 status_accepts: <takes> (モデルのサインインの種類: <kind>)
 status_kind_not_read: このランナーは読み取っていません。ほかのアカウントのタスクを引き受けるときだけ読み取ります。サインインは `cosmea doctor` で確認できます

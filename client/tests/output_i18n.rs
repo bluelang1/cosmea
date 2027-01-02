@@ -133,6 +133,12 @@ fn busy_runner() -> Value {
         "startedAt": "T-START", "mode": "stream", "cursor": 1711,
         "clientVersion": { "state": "too_old", "version": "0.0.9", "minimum": "9.1", "since": "T-OLD" },
         "teams": ["core"], "wouldTake": ["core#5"],
+        "notTaking": [
+            { "task": "core#12", "reason": "type_not_served", "value": "review" },
+            { "task": "core#13", "reason": "waiting_on", "waitingOn": [5, 12] },
+            { "task": "core#14", "reason": "not_own_task" },
+        ],
+        "notTakingCount": 17,
         "accepts": { "takes": "own account's tasks only", "planKind": null,
             "notTaken": ["not taken on Windows"] },
         "lastChangeAt": "T-CHANGE", "presenceAt": "T-PRESENCE",

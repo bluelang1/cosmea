@@ -9,6 +9,10 @@ refused:    T-OLD から: このサーバーには cosmea 9.1 以降が必要で
 following:  stream (cursor 1711)
 teams:      ["core"]
 would take: ["core#5"]
+not taking: core#12: このランナーは種類が review のタスクを扱いません
+            core#13: #5, #12 を待っています
+            core#14: own-tasks-only: ほかのアカウントが投稿したタスクです。このランナーはほかのアカウントのタスクを引き受けません([accept] scope = "own")
+            ほか 14 件
 accepts:    own account's tasks only (モデルのサインインの種類: このランナーは読み取っていません。ほかのアカウントのタスクを引き受けるときだけ読み取ります。サインインは `cosmea doctor` で確認できます)
             not taken: not taken on Windows
 last change seen: T-CHANGE; presence reported: T-PRESENCE

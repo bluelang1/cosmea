@@ -904,6 +904,189 @@ messages! {
         "{runner} (pid {pid}, 계정 {account})",
         "{runner} (pid {pid}、アカウント {account})",
     }
+    status_and_more(n) { "and {n} more", "외 {n}개", "ほか {n} 件" }
+
+    // ---- status: why an open task is not taken ----
+    // The English of a reason is that of the runner's log (`matching::Skip`) where the log has
+    // no words that only it knows.
+
+    /// `code`: of a runner newer than this program.
+    skip_unknown(code) {
+        "{code} (this cosmea does not know this reason: update cosmea)",
+        "{code} (지금의 cosmea가 모르는 이유입니다. cosmea를 업데이트하세요)",
+        "{code} (この cosmea が知らない理由です。cosmea を更新してください)",
+    }
+    skip_not_open(state) {
+        "it is {state}, not open",
+        "작업 상태가 open이 아니라 {state}입니다",
+        "タスクの状態が open ではなく {state} です",
+    }
+    skip_waiting() {
+        "it waits on other tasks",
+        "다른 작업을 기다리고 있습니다",
+        "ほかのタスクを待っています",
+    }
+    skip_waiting_on(tasks) {
+        "it waits on {tasks}",
+        "{tasks} 작업을 기다리고 있습니다",
+        "{tasks} を待っています",
+    }
+    skip_not_own_task() {
+        "own-tasks-only: another account issued it and this runner takes no other account's tasks ([accept] scope = \"own\")",
+        "own-tasks-only: 다른 계정이 올린 작업이며, 이 러너는 다른 계정의 작업을 가져가지 않습니다([accept] scope = \"own\")",
+        "own-tasks-only: ほかのアカウントが投稿したタスクです。このランナーはほかのアカウントのタスクを引き受けません([accept] scope = \"own\")",
+    }
+    skip_type_not_served(kind) {
+        "type {kind} is not served here",
+        "이 러너는 유형이 {kind}인 작업을 받지 않습니다",
+        "このランナーは種類が {kind} のタスクを扱いません",
+    }
+    skip_product_not_served(product) {
+        "product {product} is not offered here",
+        "이 러너에는 제품 {product}이(가) 없습니다",
+        "このランナーは製品 {product} を提供していません",
+    }
+    skip_product_limited(product) {
+        "product {product} is at its usage limit",
+        "제품 {product}이(가) 사용량 한도에 걸려 있습니다",
+        "製品 {product} が利用上限に達しています",
+    }
+    skip_no_product_available() {
+        "no product is available here",
+        "지금 이 러너에서 쓸 수 있는 제품이 없습니다",
+        "このランナーで今使える製品がありません",
+    }
+    skip_no_repository_named() {
+        "its workspace is local but it names no repository; post it with a repository this runner lists under [[repositories]] in its settings, or with workspace none if it needs no files",
+        "작업 공간이 local인데 저장소가 적혀 있지 않습니다. 이 러너 설정의 [[repositories]]에 있는 저장소를 적어서 올리거나, 파일이 필요 없으면 작업 공간 none으로 올리세요",
+        "ワークスペースが local なのに、リポジトリが指定されていません。このランナーの設定の [[repositories]] にあるリポジトリを指定して投稿するか、ファイルが不要ならワークスペース none で投稿してください",
+    }
+    skip_repository_not_here(repository) {
+        "repository {repository} is not on this computer",
+        "저장소 {repository}이(가) 이 컴퓨터에 없습니다",
+        "リポジトリ {repository} はこのコンピューターにありません",
+    }
+    skip_remote_refused() {
+        "a git or fork workspace whose remote is refused here; `cosmea runner run -v` logs why",
+        "작업 공간이 git이나 fork인데, 이 러너가 그 원격을 거부합니다. 이유는 `cosmea runner run -v` 로그에 나옵니다",
+        "ワークスペースが git か fork ですが、このランナーはそのリモートを拒否します。理由は `cosmea runner run -v` のログに出ます",
+    }
+    skip_remote_not_allowed(repository) {
+        "a git workspace for {repository}, which is not a [[remote]] of this runner's settings (exact URL)",
+        "작업 공간이 git인데, {repository}이(가) 이 러너 설정의 [[remote]]에 없습니다(URL이 정확히 같아야 합니다)",
+        "ワークスペースが git ですが、{repository} はこのランナーの設定の [[remote]] にありません(URL は完全に一致する必要があります)",
+    }
+    skip_fork_not_allowed(repository) {
+        "a fork workspace for {repository}, which is not the url of a [[remote]] of this runner's settings (exact URL)",
+        "작업 공간이 fork인데, {repository}이(가) 이 러너 설정에 있는 어느 [[remote]]의 url도 아닙니다(URL이 정확히 같아야 합니다)",
+        "ワークスペースが fork ですが、{repository} はこのランナーの設定にあるどの [[remote]] の url でもありません(URL は完全に一致する必要があります)",
+    }
+    skip_remote_is_fork(repository) {
+        "a git workspace for {repository}, whose [[remote]] entry has a push_url: it serves fork workspaces only",
+        "작업 공간이 git인데, {repository}의 [[remote]] 항목에 push_url이 있습니다. 이 항목은 작업 공간 fork에만 쓰입니다",
+        "ワークスペースが git ですが、{repository} の [[remote]] エントリに push_url があります。このエントリはワークスペース fork 専用です",
+    }
+    skip_remote_not_fork(repository) {
+        "a fork workspace for {repository}, whose [[remote]] entry has no push_url: it serves git workspaces only",
+        "작업 공간이 fork인데, {repository}의 [[remote]] 항목에 push_url이 없습니다. 이 항목은 작업 공간 git에만 쓰입니다",
+        "ワークスペースが fork ですが、{repository} の [[remote]] エントリに push_url がありません。このエントリはワークスペース git 専用です",
+    }
+    skip_product_not_for_remote(repository) {
+        "no product the [[remote]] entry {repository} allows is available",
+        "[[remote]] 항목 {repository}에서 허용한 제품 중에 지금 쓸 수 있는 것이 없습니다",
+        "[[remote]] エントリ {repository} が許可する製品のうち、今使えるものがありません",
+    }
+    skip_bad_base_ref() {
+        "its base ref is refused: give a branch name, or a tag in full (`refs/tags/<name>`)",
+        "작업의 base ref를 거부합니다. 브랜치 이름을 쓰거나, 태그는 전체 이름(`refs/tags/<name>`)으로 쓰세요",
+        "タスクの base ref を拒否します。ブランチ名を指定するか、タグは完全な名前(`refs/tags/<name>`)で指定してください",
+    }
+    skip_git_too_old(minimum) {
+        "git on this computer is older than {minimum} (needed for git and fork workspaces)",
+        "이 컴퓨터의 git이 {minimum}보다 오래되었습니다(작업 공간 git과 fork에 필요합니다)",
+        "このコンピューターの git は {minimum} より古いものです(ワークスペース git と fork に必要です)",
+    }
+    skip_workspace_not_served(workspace) {
+        "workspace {workspace} is not served here",
+        "이 러너는 작업 공간 {workspace}을(를) 받지 않습니다",
+        "このランナーはワークスペース {workspace} を扱いません",
+    }
+    skip_none_turned_off() {
+        "workspace none (turned off: none_workspace = false) is not served here",
+        "이 러너는 작업 공간 none을 받지 않습니다(꺼져 있음: none_workspace = false)",
+        "このランナーはワークスペース none を扱いません(無効: none_workspace = false)",
+    }
+    skip_none_with_repository() {
+        "a none workspace that names a repository is refused",
+        "작업 공간이 none인데 저장소가 적혀 있어 거부합니다",
+        "ワークスペースが none なのにリポジトリが指定されているため、拒否します",
+    }
+    skip_foreign_refused() {
+        "own-tasks-only: another account issued it, and this runner takes no other account's tasks now (`accepts:` in this report says why)",
+        "own-tasks-only: 다른 계정이 올린 작업이며, 이 러너는 지금 다른 계정의 작업을 가져가지 않습니다(이유는 이 보고서의 `accepts:`에 나옵니다)",
+        "own-tasks-only: ほかのアカウントが投稿したタスクです。このランナーは今、ほかのアカウントのタスクを引き受けません(理由はこのレポートの `accepts:` にあります)",
+    }
+    skip_foreign_scope(scope) {
+        "another account issued it: its scope is {scope} (only its issuer's runners take it)",
+        "다른 계정이 올린 작업입니다. 범위가 {scope}입니다(올린 계정의 러너만 가져갑니다)",
+        "ほかのアカウントが投稿したタスクです。スコープが {scope} です(投稿したアカウントのランナーだけが引き受けます)",
+    }
+    skip_foreign_other_company() {
+        "another account issued it: not the same company (this runner takes same-company tasks only)",
+        "다른 계정이 올린 작업입니다. 같은 회사가 아닙니다(이 러너는 같은 회사의 작업만 가져갑니다)",
+        "ほかのアカウントが投稿したタスクです。同じ会社ではありません(このランナーは同じ会社のタスクだけを引き受けます)",
+    }
+    skip_foreign_company_not_said() {
+        "another account issued it: the board did not mark it as the same company (this runner takes same-company tasks only)",
+        "다른 계정이 올린 작업입니다. 보드가 같은 회사의 작업으로 표시하지 않았습니다(이 러너는 같은 회사의 작업만 가져갑니다)",
+        "ほかのアカウントが投稿したタスクです。ボードが同じ会社のタスクと示していません(このランナーは同じ会社のタスクだけを引き受けます)",
+    }
+    skip_foreign_secrets() {
+        "another account issued it: class secrets is never taken for another account",
+        "다른 계정이 올린 작업입니다. capability가 secrets인 작업은 다른 계정의 것이면 절대 가져가지 않습니다",
+        "ほかのアカウントが投稿したタスクです。capability が secrets のタスクは、ほかのアカウントのものなら決して引き受けません",
+    }
+    skip_foreign_read_not_accepted() {
+        "another account issued it: class read is not accepted here ([accept] classes)",
+        "다른 계정이 올린 작업입니다. 이 러너는 capability가 read인 작업을 받지 않습니다([accept] classes)",
+        "ほかのアカウントが投稿したタスクです。このランナーは capability が read のタスクを受け付けません([accept] classes)",
+    }
+    skip_foreign_read_workspace(workspace) {
+        "another account issued it: its class is read: taken only with workspace none, not {workspace}",
+        "다른 계정이 올린 작업입니다. capability가 read이면 작업 공간이 none일 때만 가져가는데, {workspace}입니다",
+        "ほかのアカウントが投稿したタスクです。capability が read なら、ワークスペースが none のときだけ引き受けますが、{workspace} です",
+    }
+    skip_foreign_code_not_built() {
+        "another account issued it: write-only jobs are not built yet",
+        "다른 계정이 올린 작업입니다. 쓰기 전용 작업은 아직 지원하지 않습니다",
+        "ほかのアカウントが投稿したタスクです。書き込み専用のジョブにはまだ対応していません",
+    }
+    skip_foreign_code_not_accepted() {
+        "another account issued it: class code is not accepted here ([accept] classes)",
+        "다른 계정이 올린 작업입니다. 이 러너는 capability가 code인 작업을 받지 않습니다([accept] classes)",
+        "ほかのアカウントが投稿したタスクです。このランナーは capability が code のタスクを受け付けません([accept] classes)",
+    }
+    skip_foreign_code_workspace(workspace) {
+        "another account issued it: its class is code: taken only in write-only mode (workspace bundle), not {workspace}",
+        "다른 계정이 올린 작업입니다. capability가 code이면 쓰기 전용(작업 공간 bundle)일 때만 가져가는데, {workspace}입니다",
+        "ほかのアカウントが投稿したタスクです。capability が code なら、書き込み専用(ワークスペース bundle)のときだけ引き受けますが、{workspace} です",
+    }
+    skip_foreign_base_not_ready() {
+        "another account issued it: its base is not stored on the board yet (baseReady false)",
+        "다른 계정이 올린 작업입니다. 시작할 파일이 아직 보드에 저장되지 않았습니다(baseReady false)",
+        "ほかのアカウントが投稿したタスクです。元になるファイルがまだボードに保存されていません(baseReady false)",
+    }
+    skip_foreign_no_review() {
+        "another account issued it: a bundle task without review (the server refuses other accounts' claims until its issuer sets review)",
+        "다른 계정이 올린 작업입니다. 리뷰가 없는 bundle 작업입니다(올린 계정이 리뷰를 지정할 때까지 서버가 다른 계정을 거부합니다)",
+        "ほかのアカウントが投稿したタスクです。レビューのない bundle タスクです(投稿したアカウントがレビューを設定するまで、サーバーはほかのアカウントを拒否します)",
+    }
+    skip_foreign_class_unknown(class) {
+        "another account issued it: class {class} is not known here",
+        "다른 계정이 올린 작업입니다. 이 러너가 모르는 capability입니다: {class}",
+        "ほかのアカウントが投稿したタスクです。このランナーが知らない capability です: {class}",
+    }
+
     status_not_read() { "not read", "읽지 못함", "読み取れず" }
     /// `takes`: the runner's words; `kind`: its word or [`status_kind_not_read`].
     status_accepts(takes, kind) {

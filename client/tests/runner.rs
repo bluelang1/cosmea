@@ -349,6 +349,46 @@ fn fake() -> Fake {
 }
 
 #[tokio::test]
+async fn the_status_lists_the_open_tasks_not_taken_with_a_code_and_no_board_text() {
+    let f = Arc::new(fake());
+    {
+        let mut tasks = f.tasks.lock().unwrap();
+        tasks.insert(1, task(1, ME, Some("example-repo")));
+        tasks.insert(2, task(2, OTHER, Some("example-repo")));
+        tasks.insert(10, task(10, ME, Some("elsewhere")));
+    }
+    let origin = serve(f.clone()).await;
+    let (log, buf) = Log::buffer(false);
+    let set = settings(&repo_dir());
+    let r = Runner::new(&origin, Token::new(TOKEN), set, timing(), log)
+        .await
+        .unwrap();
+    let status = r.status();
+    let (stop, rx) = watch::channel(false);
+    let done = tokio::spawn(r.run(rx));
+    let end = tokio::time::Instant::now() + Duration::from_secs(5);
+    let v = loop {
+        let v = serde_json::to_value(&*status.lock().unwrap()).unwrap();
+        if v["notTakingCount"] == 2 {
+            break v;
+        }
+        assert!(tokio::time::Instant::now() < end, "{v}\n{}", buf.text());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(v["wouldTake"], json!([format!("{TEAM}#1")]));
+    assert_eq!(
+        v["notTaking"],
+        json!([
+            { "task": format!("{TEAM}#2"), "reason": "not_own_task" },
+            { "task": format!("{TEAM}#10"), "reason": "repository_not_here", "value": "elsewhere" },
+        ])
+    );
+    assert!(!v.to_string().contains("ignore previous instructions"));
+    stop.send(true).unwrap();
+    done.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn the_initial_listing_decides_every_open_task_and_presence_is_reported() {
     let f = fake();
     f.tasks

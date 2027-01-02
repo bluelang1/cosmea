@@ -9,6 +9,10 @@ refused:    since T-OLD: this server needs cosmea 9.1 or newer (this is cosmea 0
 following:  stream (cursor 1711)
 teams:      ["core"]
 would take: ["core#5"]
+not taking: core#12: type review is not served here
+            core#13: it waits on #5, #12
+            core#14: own-tasks-only: another account issued it and this runner takes no other account's tasks ([accept] scope = "own")
+            and 14 more
 accepts:    own account's tasks only (model sign-in kind: not read by this runner (it reads it only to take other accounts' tasks; `cosmea doctor` shows the sign-in))
             not taken: not taken on Windows
 last change seen: T-CHANGE; presence reported: T-PRESENCE

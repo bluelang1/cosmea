@@ -415,6 +415,9 @@ ssh 에이전트에 올라가 있지 않은 암호(passphrase) 걸린 키이면 
 - `running`(실행 중인 러너가 없으면 `false`이고 `server`만 있음), `pid`, `server`, `runner`,
   `account`, `startedAt`, `mode`(`starting`, `stream`, `polling`), `cursor`, `teams`,
   `wouldTake`(`team#n`), `lastChangeAt`, `presenceAt`;
+- `notTaking`: 가져가지 않는 열린 작업(`[{task, reason, value, waitingOn}]`, 최대 500개. `reason`은
+  `type_not_served` 같은 고정 코드. `value`와 `waitingOn`은 그 이유에 값이 있을 때만),
+  `notTakingCount`: 그 전체 개수;
 - `pool`: 워커가 꺼져 있으면 `null`, 아니면 `min`, `max`, `idle`, `busy`, `suggestedMax`,
   `suggestion`(근거), `limited`(`[{product, until, untilUnix}]`);
 - `workers`: 열린 슬롯마다 객체 하나, `id`별: `state`(`idle`, `claiming`, `preparing`,

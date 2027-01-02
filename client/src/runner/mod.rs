@@ -161,6 +161,11 @@ pub struct Status {
     pub teams: Vec<String>,
     /// `team#n` of every task it would take now.
     pub would_take: Vec<String>,
+    /// The open tasks it does not take and why, by team and number: the first
+    /// [`MAX_NOT_TAKING`]. Older runners do not send it.
+    pub not_taking: Vec<NotTaking>,
+    /// How many open tasks it does not take, those left out of `not_taking` too.
+    pub not_taking_count: usize,
     pub last_change_at: Option<String>,
     pub presence_at: Option<String>,
     /// The pool (None while workers are off).
@@ -214,6 +219,49 @@ pub struct Status {
     pub relay_off: Option<String>,
     /// Whether the server refuses this client as too old, read when asked for.
     pub client_version: ClientVersion,
+}
+
+/// The most entries of [`Status::not_taking`]: the whole answer must stay below what
+/// [`control::ask`] reads.
+pub const MAX_NOT_TAKING: usize = 500;
+
+/// An open task this runner does not take. It holds no title and no body: those are
+/// other accounts' words.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NotTaking {
+    /// `team#n`.
+    pub task: String,
+    /// [`matching::SkipCode::name`].
+    pub reason: &'static str,
+    /// What the reason is about ([`matching::Skip::value`]): a type, a product, a repository, …
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// The numbers of the tasks it waits on (reason `waiting_on` only).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting_on: Vec<i64>,
+}
+
+/// The skipped tasks of `decisions` for the status, by team and number: the first
+/// [`MAX_NOT_TAKING`], and how many there are.
+fn not_taking(decisions: &HashMap<(String, i64), Decision>) -> (Vec<NotTaking>, usize) {
+    let mut skipped: Vec<(&(String, i64), &matching::Skip)> = decisions
+        .iter()
+        .filter_map(|(k, d)| d.as_ref().err().map(|why| (k, why)))
+        .collect();
+    skipped.sort_by_key(|(k, _)| *k);
+    let count = skipped.len();
+    let list = skipped
+        .into_iter()
+        .take(MAX_NOT_TAKING)
+        .map(|((team, seq), why)| NotTaking {
+            task: format!("{team}#{seq}"),
+            reason: why.code().name(),
+            value: why.value(),
+            waiting_on: why.waiting_on(),
+        })
+        .collect();
+    (list, count)
 }
 
 /// `clientVersion` of the status: `{"state": "ok" | "too_old", "version",
@@ -2118,9 +2166,12 @@ impl Runner {
             .map(|((t, n), _)| format!("{t}#{n}"))
             .collect();
         take.sort();
+        let (skipped, count) = not_taking(&self.decisions);
         let cursor = self.cursor;
         self.set_status(|s| {
             s.would_take = take;
+            s.not_taking = skipped;
+            s.not_taking_count = count;
             s.cursor = cursor;
         });
     }
