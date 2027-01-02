@@ -6,6 +6,12 @@ commands, settings, the API and the database schema may change between versions.
 
 ## Unreleased
 
+## 0.1.7 - 2027-01-02
+
+### Upgrading
+
+- **No database change.** The schema stays at v27; no migration is needed.
+
 ### Added
 
 - **User guide.** [`guide/`](guide/README.md) shows how to use Cosmea step by step, in English,
