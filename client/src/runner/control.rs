@@ -371,6 +371,103 @@ fn plan_kind_shown(lang: Lang, accepts: &Value) -> String {
     }
 }
 
+/// The most tasks under `not taking:`.
+const NOT_TAKING_LINES: usize = 20;
+
+/// The `not taking:` lines of the status answer `v`: the first [`NOT_TAKING_LINES`] skipped
+/// open tasks with their reasons, then how many more there are. None when the runner skips
+/// nothing, or is an older one that does not say. Pure.
+fn not_taking_lines(lang: Lang, v: &Value) -> Vec<String> {
+    let skipped = v["notTaking"].as_array().map_or(&[][..], Vec::as_slice);
+    let count = v["notTakingCount"].as_u64().unwrap_or(0) as usize;
+    let mut said: Vec<String> = skipped
+        .iter()
+        .take(NOT_TAKING_LINES)
+        .map(|t| {
+            let task = crate::login::clean(t["task"].as_str().unwrap_or("?"));
+            format!("{task}: {}", not_taking_reason(lang, t))
+        })
+        .collect();
+    let more = count.max(skipped.len()) - said.len();
+    if !said.is_empty() && more > 0 {
+        said.push(msg::status_and_more(lang, more));
+    }
+    said.iter()
+        .enumerate()
+        .map(|(i, l)| match i {
+            0 => format!("not taking: {l}"),
+            _ => format!("            {l}"),
+        })
+        .collect()
+}
+
+/// Why the task of an entry `t` of `notTaking` is not taken. Its value comes from the board: one
+/// with anything but plain ASCII characters in it is quoted and escaped.
+fn not_taking_reason(lang: Lang, t: &Value) -> String {
+    use super::matching::{shown, SkipCode as C};
+    let plain = |s: &str| {
+        let ok = !s.is_empty() && s.len() <= 80 && s.bytes().all(|b| b.is_ascii_graphic());
+        if ok {
+            s.to_string()
+        } else {
+            shown(&crate::login::clean(s))
+        }
+    };
+    let code = t["reason"].as_str().unwrap_or("?");
+    let Some(code) = C::from_name(code) else {
+        return msg::skip_unknown(lang, plain(code));
+    };
+    let value = || t["value"].as_str().map_or_else(|| "?".into(), plain);
+    match code {
+        C::NotOpen => msg::skip_not_open(lang, value()),
+        C::WaitingOn => {
+            let on: Vec<String> = t["waitingOn"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_i64)
+                .map(|n| format!("#{n}"))
+                .collect();
+            if on.is_empty() {
+                msg::skip_waiting(lang)
+            } else {
+                msg::skip_waiting_on(lang, on.join(", "))
+            }
+        }
+        C::NotOwnTask => msg::skip_not_own_task(lang),
+        C::TypeNotServed => msg::skip_type_not_served(lang, value()),
+        C::ProductNotServed => msg::skip_product_not_served(lang, value()),
+        C::ProductLimited => msg::skip_product_limited(lang, value()),
+        C::NoProductAvailable => msg::skip_no_product_available(lang),
+        C::NoRepositoryNamed => msg::skip_no_repository_named(lang),
+        C::RepositoryNotHere => msg::skip_repository_not_here(lang, value()),
+        C::RemoteRefused => msg::skip_remote_refused(lang),
+        C::RemoteNotAllowed => msg::skip_remote_not_allowed(lang, value()),
+        C::ForkNotAllowed => msg::skip_fork_not_allowed(lang, value()),
+        C::RemoteIsFork => msg::skip_remote_is_fork(lang, value()),
+        C::RemoteNotFork => msg::skip_remote_not_fork(lang, value()),
+        C::ProductNotForRemote => msg::skip_product_not_for_remote(lang, value()),
+        C::BadBaseRef => msg::skip_bad_base_ref(lang),
+        C::GitTooOld => msg::skip_git_too_old(lang, value()),
+        C::WorkspaceNotServed => msg::skip_workspace_not_served(lang, value()),
+        C::NoneTurnedOff => msg::skip_none_turned_off(lang),
+        C::NoneWithRepository => msg::skip_none_with_repository(lang),
+        C::ForeignRefused => msg::skip_foreign_refused(lang),
+        C::ForeignScope => msg::skip_foreign_scope(lang, value()),
+        C::ForeignOtherCompany => msg::skip_foreign_other_company(lang),
+        C::ForeignCompanyNotSaid => msg::skip_foreign_company_not_said(lang),
+        C::ForeignSecrets => msg::skip_foreign_secrets(lang),
+        C::ForeignReadNotAccepted => msg::skip_foreign_read_not_accepted(lang),
+        C::ForeignReadWorkspace => msg::skip_foreign_read_workspace(lang, value()),
+        C::ForeignCodeNotBuilt => msg::skip_foreign_code_not_built(lang),
+        C::ForeignCodeNotAccepted => msg::skip_foreign_code_not_accepted(lang),
+        C::ForeignCodeWorkspace => msg::skip_foreign_code_workspace(lang, value()),
+        C::ForeignBaseNotReady => msg::skip_foreign_base_not_ready(lang),
+        C::ForeignNoReview => msg::skip_foreign_no_review(lang),
+        C::ForeignClassUnknown => msg::skip_foreign_class_unknown(lang, value()),
+    }
+}
+
 /// The text of `cosmea runner status` for a running runner's answer `v`.
 fn print_status(lang: Lang, v: &Value) {
     use crate::login::clean;
@@ -393,6 +490,9 @@ fn print_status(lang: Lang, v: &Value) {
     println!("following:  {} (cursor {})", c("mode"), c("cursor"));
     println!("teams:      {}", c("teams"));
     println!("would take: {}", c("wouldTake"));
+    for l in not_taking_lines(lang, v) {
+        println!("{l}");
+    }
     // Other accounts' tasks, the plan kind and why not.
     let acc = &v["accepts"];
     let takes = acc["takes"]
@@ -856,6 +956,122 @@ mod relay_lines_tests {
 }
 
 #[cfg(test)]
+mod not_taking_tests {
+    use super::*;
+    use crate::runner::matching::{one_of_each, Decision, Skip};
+    use crate::runner::{not_taking, Status, MAX_NOT_TAKING};
+
+    /// The status answer of a runner with these decisions, as `status` reads it.
+    fn answer(decisions: Vec<(&str, i64, Skip)>) -> Value {
+        let decisions = decisions
+            .into_iter()
+            .map(|(t, n, why)| ((t.to_string(), n), Decision::Err(why)))
+            .collect();
+        let (not_taking, not_taking_count) = not_taking(&decisions);
+        let st = Status {
+            not_taking,
+            not_taking_count,
+            ..Status::default()
+        };
+        let text = serde_json::to_string(&st).unwrap();
+        assert!(text.len() < 512 * 1024, "{}", text.len());
+        serde_json::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn the_skipped_tasks_are_in_order_and_at_most_twenty_are_shown() {
+        let n = |n: i64| ("core", n, Skip::NoProductAvailable);
+        let v = answer(vec![n(10), ("app", 30, Skip::NotOwnTask), n(9)]);
+        let lines = not_taking_lines(Lang::En, &v);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[0].starts_with("not taking: app#30: own-tasks-only: "));
+        assert_eq!(
+            lines[1..],
+            [
+                "            core#9: no product is available here",
+                "            core#10: no product is available here"
+            ]
+        );
+        assert_eq!(
+            v["notTaking"][1],
+            json!({ "task": "core#9", "reason": "no_product_available" })
+        );
+        let of = |count: i64| not_taking_lines(Lang::En, &answer((1..=count).map(n).collect()));
+        assert_eq!(of(20).len(), 20);
+        assert!(of(20)[19].contains("core#20: "));
+        assert_eq!(of(21).len(), 21);
+        assert_eq!(of(21)[20], "            and 1 more");
+        // More than the answer lists: still counted.
+        let v = answer((1..=700).map(n).collect());
+        assert_eq!(v["notTaking"].as_array().unwrap().len(), MAX_NOT_TAKING);
+        assert_eq!(v["notTakingCount"], 700);
+        assert_eq!(
+            not_taking_lines(Lang::En, &v)[20],
+            "            and 680 more"
+        );
+    }
+
+    #[test]
+    fn nothing_is_shown_without_skipped_tasks_or_from_an_older_runner() {
+        for v in [
+            answer(vec![]),
+            json!({ "wouldTake": [] }),
+            json!({ "notTaking": null }),
+        ] {
+            assert!(not_taking_lines(Lang::En, &v).is_empty(), "{v}");
+        }
+    }
+
+    #[test]
+    fn every_reason_is_said_in_every_language() {
+        for (skip, log) in one_of_each() {
+            let v = answer(vec![("core", 1, skip.clone())]);
+            let say = |l: Lang| not_taking_reason(l, &v["notTaking"][0]);
+            let (en, ko, ja) = (say(Lang::En), say(Lang::Ko), say(Lang::Ja));
+            assert!(en != ko && en != ja && ko != ja, "{en} / {ko} / {ja}");
+            for t in [&en, &ko, &ja] {
+                // A `?` stands for a value that is missing.
+                assert!(!t.contains('?'), "{skip:?}: {t}");
+                if let Some(value) = skip.value() {
+                    assert!(t.contains(&value), "{skip:?}: {t}");
+                }
+            }
+            // The log's words, but for those that are prose of the runner and the quotes.
+            if !matches!(
+                skip,
+                Skip::RemoteRefused(_) | Skip::BadBaseRef(_) | Skip::ForeignRefused(_)
+            ) {
+                assert_eq!(en.replace('"', ""), log.replace('"', ""));
+            }
+        }
+    }
+
+    #[test]
+    fn a_value_from_the_board_cannot_change_the_report() {
+        // As another program on the socket could send it: not cleaned by the runner.
+        let hostile = format!("x\u{1b}[2J\n served \u{202e}{}", "y".repeat(5000));
+        let t = json!({ "task": "core#1\n", "reason": "type_not_served", "value": hostile });
+        let lines = not_taking_lines(Lang::En, &json!({ "notTaking": [t] }));
+        assert_eq!(lines.len(), 1);
+        assert!(!lines[0].chars().any(char::is_control));
+        assert!(lines[0].starts_with("not taking: core#1: type \"x[2J served yyy"));
+        assert!(lines[0].chars().count() < 150, "{}", lines[0]);
+        // A reason of a newer runner, a value and the numbers that are not there.
+        let say = |t: Value| not_taking_reason(Lang::En, &t);
+        assert!(say(json!({ "reason": "on_strike" })).starts_with("on_strike (this cosmea"));
+        assert!(say(json!({})).starts_with("? (this cosmea"));
+        assert_eq!(
+            say(json!({ "reason": "type_not_served" })),
+            "type ? is not served here"
+        );
+        assert_eq!(
+            say(json!({ "reason": "waiting_on" })),
+            "it waits on other tasks"
+        );
+    }
+}
+
+#[cfg(test)]
 mod status_json_tests {
     use super::*;
     use crate::runner::{LimitedStatus, PoolStatus, Status, WorkerStatus};
@@ -912,6 +1128,8 @@ mod status_json_tests {
                 "leaseFilesOtherTeams",
                 "mirrorsRemoved",
                 "mode",
+                "notTaking",
+                "notTakingCount",
                 "pid",
                 "pool",
                 "presenceAt",

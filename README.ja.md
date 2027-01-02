@@ -435,6 +435,9 @@ ssh エージェントに読み込まれていないパスフレーズ付きの�
 - `running`(ランナーが動いていなければ `false` で、`server` だけがあります)、`pid`、`server`、
   `runner`、`account`、`startedAt`、`mode`(`starting`、`stream`、`polling`)、`cursor`、`teams`、
   `wouldTake`(`team#n`)、`lastChangeAt`、`presenceAt`;
+- `notTaking`: 引き受けない開いているタスク(`[{task, reason, value, waitingOn}]`、最大 500 件。`reason` は
+  `type_not_served` のような固定のコード。`value` と `waitingOn` はその理由に値があるときだけ)、
+  `notTakingCount`: その総数;
 - `pool`: ワーカーが無効なら `null`、そうでなければ `min`、`max`、`idle`、`busy`、`suggestedMax`、
   `suggestion`(根拠)、`limited`(`[{product, until, untilUnix}]`);
 - `workers`: 開いているスロットごとに 1 つのオブジェクト、`id` ごと: `state`(`idle`、`claiming`、

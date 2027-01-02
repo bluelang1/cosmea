@@ -30,11 +30,18 @@
 5. **少し前に失敗していませんか。** 解放の後、同じランナーは約 10 分待ってから、そのタスクを
    もう一度試します。
 6. **ランナーはそのタスクを引き受けるつもりがありますか。** 状態の `would take:` に、引き受けるはずの
-   タスクが並びます。自分のタスクがなければ、ランナーに理由を聞きます。
+   タスクが並びます。自分のタスクがなければ、`not taking:` に理由が出ます。
 
 ### ランナーに理由を聞く
 
-ランナーはタスクを引き受けない理由を教えてくれますが、`-v` を付けて起動したときだけです。これを行うときは、
+`cosmea status` は、ランナーが引き受けない開いているタスクを、理由と一緒に表示します:
+
+    not taking: example-team#12: このランナーは種類が other のタスクを扱いません
+
+表示するのは最大 20 件で、それより多ければ残りの件数を示します。`cosmea status --json` にも 500 件まで
+出ます。下の表は英語の文言です。`COSMEA_LANG=en cosmea status` と実行すると、英語で表示されます。
+
+リモートを拒否する理由など、さらに詳しい内容は、`-v` を付けてランナーのログで確認します。これを行うときは、
 動いているワーカーがない状態にしてください。
 
 1. ランナーを停止します: `cosmea runner stop`
@@ -80,7 +87,7 @@
 | メモの理由 | よくある原因 | すること | 数える |
 |---|---|---|---|
 | `workspace could not be prepared` | リモートから fetch できなかったか、`Read first` の行またはそのファイルが受け付けられませんでした。`Read first` の場合、どのルールに反したかがメモに書かれています。 | [git ホストへのアクセス](computers.ja.md#git-ホストへのアクセス)のとおりにアクセスを試します。ファイルをコミットするか、行を直します。 | いいえ |
-| `base ref not found on the remote` | `baseRef` のブランチまたはタグがリモートにありません | ブランチを push するか、`baseRef` を変更します | はい |
+| `base ref not found on the remote` | `baseRef` のブランチがリモートにないか、`baseRef` にタグを短い名前で書いています | ブランチを push するか、`baseRef` を変更します。タグは `refs/tags/v1.2` のように完全な名前で書きます。 | はい |
 | `base tree refused (too large, submodules or links leaving it)` | リポジトリが 1024 MiB を超えているか、サブモジュールがあるか、外を指すリンクがあります | 問題がサイズだけなら `checkout_max_mb` を上げます | はい |
 | `repository uses git filters (not supported yet)` | リポジトリが Git LFS などの git フィルターを使っています | そのようなリポジトリは今は使えません | いいえ |
 | `git configuration rewrites the remote` | git の設定が、このアドレスを別の場所に向けています(`insteadOf` など) | ログを読みます。設定とファイルの名前が書かれています。 | いいえ |

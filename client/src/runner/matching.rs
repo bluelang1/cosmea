@@ -151,8 +151,10 @@ pub enum Skip {
     BadBaseRef(String),
     /// git on this computer is older than [`super::remote::MIN_GIT`].
     GitTooOld,
-    /// A workspace kind this runner does not know, or `none` turned off.
+    /// A workspace kind this runner does not know.
     WorkspaceNotServed(String),
+    /// A `none` task, and the settings turn these off (`none_workspace = false`).
+    NoneTurnedOff,
     /// A `none` task that names a repository (the board refuses that; checked
     /// again here).
     NoneWithRepository,
@@ -160,13 +162,259 @@ pub enum Skip {
     /// other than its settings (plan kind, platform, server): the reason.
     ForeignRefused(String),
     /// Another account's task that this runner's rules do not take: why.
-    Foreign(String),
+    Foreign(ForeignSkip),
 }
 
+/// Why this runner's rules do not take another account's task ([`decide_foreign`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForeignSkip {
+    /// Its scope (`own` when absent) is not `any`.
+    Scope(String),
+    /// Company-only, and the board says it is of another company.
+    OtherCompany,
+    /// Company-only, and the board does not say.
+    CompanyNotSaid,
+    Secrets,
+    ReadNotAccepted,
+    /// Its class is `read` and its workspace is not `none`.
+    ReadWorkspace(String),
+    CodeNotBuilt,
+    CodeNotAccepted,
+    /// Its class is `code` and its workspace is not `bundle`.
+    CodeWorkspace(String),
+    BaseNotReady,
+    /// [`NO_REVIEW_SKIP`].
+    NoReview,
+    ClassUnknown(String),
+}
+
+/// `SkipCode` with every code in `ALL`: one code for each reason in [`Skip`] and
+/// [`ForeignSkip`].
+macro_rules! skip_codes {
+    ($($name:ident = $code:literal),* $(,)?) => {
+        /// The kind of a [`Skip`], as the status answer names it. The names are read by other
+        /// versions and by programs: they do not change.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum SkipCode { $($name),* }
+
+        impl SkipCode {
+            pub const ALL: &[SkipCode] = &[$(SkipCode::$name),*];
+
+            pub fn name(self) -> &'static str {
+                match self { $(SkipCode::$name => $code),* }
+            }
+
+            /// None: a code of another version.
+            pub fn from_name(name: &str) -> Option<SkipCode> {
+                match name {
+                    $($code => Some(SkipCode::$name),)*
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+skip_codes! {
+    NotOpen = "not_open",
+    WaitingOn = "waiting_on",
+    NotOwnTask = "not_own_task",
+    TypeNotServed = "type_not_served",
+    ProductNotServed = "product_not_served",
+    ProductLimited = "product_limited",
+    NoProductAvailable = "no_product_available",
+    NoRepositoryNamed = "no_repository_named",
+    RepositoryNotHere = "repository_not_here",
+    RemoteRefused = "remote_refused",
+    RemoteNotAllowed = "remote_not_allowed",
+    ForkNotAllowed = "fork_not_allowed",
+    RemoteIsFork = "remote_is_fork",
+    RemoteNotFork = "remote_not_fork",
+    ProductNotForRemote = "product_not_for_remote",
+    BadBaseRef = "bad_base_ref",
+    GitTooOld = "git_too_old",
+    WorkspaceNotServed = "workspace_not_served",
+    NoneTurnedOff = "none_turned_off",
+    NoneWithRepository = "none_with_repository",
+    ForeignRefused = "foreign_refused",
+    ForeignScope = "foreign_scope",
+    ForeignOtherCompany = "foreign_other_company",
+    ForeignCompanyNotSaid = "foreign_company_not_said",
+    ForeignSecrets = "foreign_secrets",
+    ForeignReadNotAccepted = "foreign_read_not_accepted",
+    ForeignReadWorkspace = "foreign_read_workspace",
+    ForeignCodeNotBuilt = "foreign_code_not_built",
+    ForeignCodeNotAccepted = "foreign_code_not_accepted",
+    ForeignCodeWorkspace = "foreign_code_workspace",
+    ForeignBaseNotReady = "foreign_base_not_ready",
+    ForeignNoReview = "foreign_no_review",
+    ForeignClassUnknown = "foreign_class_unknown",
+}
+
+/// The most task numbers of [`Skip::WaitingOn`] in the status answer.
+const MAX_WAITING_SHOWN: usize = 20;
+
+impl Skip {
+    pub fn code(&self) -> SkipCode {
+        match self {
+            Skip::NotOpen(_) => SkipCode::NotOpen,
+            Skip::WaitingOn(_) => SkipCode::WaitingOn,
+            Skip::NotOwnTask => SkipCode::NotOwnTask,
+            Skip::TypeNotServed(_) => SkipCode::TypeNotServed,
+            Skip::ProductNotServed(_) => SkipCode::ProductNotServed,
+            Skip::ProductLimited(_) => SkipCode::ProductLimited,
+            Skip::NoProductAvailable => SkipCode::NoProductAvailable,
+            Skip::NoRepositoryNamed => SkipCode::NoRepositoryNamed,
+            Skip::RepositoryNotHere(_) => SkipCode::RepositoryNotHere,
+            Skip::RemoteRefused(_) => SkipCode::RemoteRefused,
+            Skip::RemoteNotAllowed(_) => SkipCode::RemoteNotAllowed,
+            Skip::ForkNotAllowed(_) => SkipCode::ForkNotAllowed,
+            Skip::RemoteIsFork(_) => SkipCode::RemoteIsFork,
+            Skip::RemoteNotFork(_) => SkipCode::RemoteNotFork,
+            Skip::ProductNotForRemote(_) => SkipCode::ProductNotForRemote,
+            Skip::BadBaseRef(_) => SkipCode::BadBaseRef,
+            Skip::GitTooOld => SkipCode::GitTooOld,
+            Skip::WorkspaceNotServed(_) => SkipCode::WorkspaceNotServed,
+            Skip::NoneTurnedOff => SkipCode::NoneTurnedOff,
+            Skip::NoneWithRepository => SkipCode::NoneWithRepository,
+            Skip::ForeignRefused(_) => SkipCode::ForeignRefused,
+            Skip::Foreign(f) => match f {
+                ForeignSkip::Scope(_) => SkipCode::ForeignScope,
+                ForeignSkip::OtherCompany => SkipCode::ForeignOtherCompany,
+                ForeignSkip::CompanyNotSaid => SkipCode::ForeignCompanyNotSaid,
+                ForeignSkip::Secrets => SkipCode::ForeignSecrets,
+                ForeignSkip::ReadNotAccepted => SkipCode::ForeignReadNotAccepted,
+                ForeignSkip::ReadWorkspace(_) => SkipCode::ForeignReadWorkspace,
+                ForeignSkip::CodeNotBuilt => SkipCode::ForeignCodeNotBuilt,
+                ForeignSkip::CodeNotAccepted => SkipCode::ForeignCodeNotAccepted,
+                ForeignSkip::CodeWorkspace(_) => SkipCode::ForeignCodeWorkspace,
+                ForeignSkip::BaseNotReady => SkipCode::ForeignBaseNotReady,
+                ForeignSkip::NoReview => SkipCode::ForeignNoReview,
+                ForeignSkip::ClassUnknown(_) => SkipCode::ForeignClassUnknown,
+            },
+        }
+    }
+
+    /// The one value the reason is about, for the status answer: without control characters
+    /// and at most 80 characters. A repository that holds what looks like a credential has
+    /// none, nor has a reason whose own text is English prose.
+    pub fn value(&self) -> Option<String> {
+        let v = match self {
+            Skip::NotOpen(v)
+            | Skip::TypeNotServed(v)
+            | Skip::ProductNotServed(v)
+            | Skip::ProductLimited(v)
+            | Skip::WorkspaceNotServed(v)
+            | Skip::Foreign(
+                ForeignSkip::Scope(v)
+                | ForeignSkip::ReadWorkspace(v)
+                | ForeignSkip::CodeWorkspace(v)
+                | ForeignSkip::ClassUnknown(v),
+            ) => v.clone(),
+            Skip::RepositoryNotHere(r)
+            | Skip::RemoteNotAllowed(r)
+            | Skip::ForkNotAllowed(r)
+            | Skip::RemoteIsFork(r)
+            | Skip::RemoteNotFork(r)
+            | Skip::ProductNotForRemote(r) => {
+                // Checked as it came and as it is shown: cleaning must not join a credential.
+                super::settings::check_remote(r).ok()?;
+                let shown = crate::login::clean(r);
+                super::settings::check_remote(&shown).ok()?;
+                shown
+            }
+            Skip::GitTooOld => {
+                let (major, minor) = super::remote::MIN_GIT;
+                format!("{major}.{minor}")
+            }
+            Skip::WaitingOn(_)
+            | Skip::NotOwnTask
+            | Skip::NoProductAvailable
+            | Skip::NoRepositoryNamed
+            | Skip::RemoteRefused(_)
+            | Skip::BadBaseRef(_)
+            | Skip::NoneTurnedOff
+            | Skip::NoneWithRepository
+            | Skip::ForeignRefused(_)
+            | Skip::Foreign(
+                ForeignSkip::OtherCompany
+                | ForeignSkip::CompanyNotSaid
+                | ForeignSkip::Secrets
+                | ForeignSkip::ReadNotAccepted
+                | ForeignSkip::CodeNotBuilt
+                | ForeignSkip::CodeNotAccepted
+                | ForeignSkip::BaseNotReady
+                | ForeignSkip::NoReview,
+            ) => return None,
+        };
+        let v = crate::login::clean(&v);
+        Some(match v.char_indices().nth(MAX_SHOWN) {
+            None => v,
+            Some(_) => v.chars().take(MAX_SHOWN - 1).chain(['…']).collect(),
+        })
+    }
+
+    /// The numbers of the tasks it waits on (the first [`MAX_WAITING_SHOWN`]).
+    pub fn waiting_on(&self) -> Vec<i64> {
+        match self {
+            Skip::WaitingOn(n) => n.iter().copied().take(MAX_WAITING_SHOWN).collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The most characters of a value from the board that are shown.
+const MAX_SHOWN: usize = 80;
+
 /// A value from the board for a local log line: at most 80 characters, escaped.
-fn shown(v: &str) -> String {
-    let s: String = v.chars().take(80).collect();
-    format!("{:?}{}", s, if v.chars().count() > 80 { "…" } else { "" })
+pub(super) fn shown(v: &str) -> String {
+    let s: String = v.chars().take(MAX_SHOWN).collect();
+    let more = v.chars().count() > MAX_SHOWN;
+    format!("{:?}{}", s, if more { "…" } else { "" })
+}
+
+impl std::fmt::Display for ForeignSkip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ForeignSkip::Scope(s) => write!(
+                f,
+                "its scope is {} (only its issuer's runners take it)",
+                shown(s)
+            ),
+            ForeignSkip::OtherCompany => {
+                write!(f, "not the same company (this runner takes same-company tasks only)")
+            }
+            ForeignSkip::CompanyNotSaid => write!(
+                f,
+                "the board did not mark it as the same company (this runner takes same-company tasks only)"
+            ),
+            ForeignSkip::Secrets => {
+                write!(f, "class secrets is never taken for another account")
+            }
+            ForeignSkip::ReadNotAccepted => {
+                write!(f, "class read is not accepted here ([accept] classes)")
+            }
+            ForeignSkip::ReadWorkspace(w) => write!(
+                f,
+                "its class is read: taken only with workspace none, not {}",
+                shown(w)
+            ),
+            ForeignSkip::CodeNotBuilt => write!(f, "write-only jobs are not built yet"),
+            ForeignSkip::CodeNotAccepted => {
+                write!(f, "class code is not accepted here ([accept] classes)")
+            }
+            ForeignSkip::CodeWorkspace(w) => write!(
+                f,
+                "its class is code: taken only in write-only mode (workspace bundle), not {}",
+                shown(w)
+            ),
+            ForeignSkip::BaseNotReady => {
+                write!(f, "its base is not stored on the board yet (baseReady false)")
+            }
+            ForeignSkip::NoReview => f.write_str(NO_REVIEW_SKIP),
+            ForeignSkip::ClassUnknown(c) => write!(f, "class {} is not known here", shown(c)),
+        }
+    }
 }
 
 impl std::fmt::Display for Skip {
@@ -204,19 +452,23 @@ impl std::fmt::Display for Skip {
             ),
             Skip::RemoteNotAllowed(r) => write!(
                 f,
-                "a git workspace for {r}, which is not a [[remote]] of this runner's settings (exact URL)"
+                "a git workspace for {}, which is not a [[remote]] of this runner's settings (exact URL)",
+                shown(r)
             ),
             Skip::ForkNotAllowed(r) => write!(
                 f,
-                "a fork workspace for {r}, which is not the url of a [[remote]] of this runner's settings (exact URL)"
+                "a fork workspace for {}, which is not the url of a [[remote]] of this runner's settings (exact URL)",
+                shown(r)
             ),
             Skip::RemoteIsFork(r) => write!(
                 f,
-                "a git workspace for {r}, whose [[remote]] entry has a push_url: it serves fork workspaces only"
+                "a git workspace for {}, whose [[remote]] entry has a push_url: it serves fork workspaces only",
+                shown(r)
             ),
             Skip::RemoteNotFork(r) => write!(
                 f,
-                "a fork workspace for {r}, whose [[remote]] entry has no push_url: it serves git workspaces only"
+                "a fork workspace for {}, whose [[remote]] entry has no push_url: it serves git workspaces only",
+                shown(r)
             ),
             Skip::ProductNotForRemote(r) => {
                 write!(f, "no product the [[remote]] entry {r} allows is available")
@@ -228,7 +480,13 @@ impl std::fmt::Display for Skip {
                 super::remote::MIN_GIT.0,
                 super::remote::MIN_GIT.1
             ),
-            Skip::WorkspaceNotServed(w) => write!(f, "workspace {w} is not served here"),
+            Skip::WorkspaceNotServed(w) => {
+                write!(f, "workspace {} is not served here", shown(w))
+            }
+            Skip::NoneTurnedOff => write!(
+                f,
+                "workspace \"none\" (turned off: none_workspace = false) is not served here"
+            ),
             Skip::NoneWithRepository => {
                 write!(f, "a none workspace that names a repository is refused")
             }
@@ -407,13 +665,8 @@ pub fn decide_with(
         Some("git") => return decide_git(task, s, product, Workspace::Git),
         Some("fork") => return decide_git(task, s, product, Workspace::Fork),
         Some("none") if s.none_ok => return decide_none(task, product),
-        Some("none") => {
-            return Err(Skip::WorkspaceNotServed(format!(
-                "{} (turned off: none_workspace = false)",
-                shown("none")
-            )))
-        }
-        Some(w) => return Err(Skip::WorkspaceNotServed(shown(w))),
+        Some("none") => return Err(Skip::NoneTurnedOff),
+        Some(w) => return Err(Skip::WorkspaceNotServed(w.to_string())),
     }
     let Some(wanted) = &task.repository else {
         return Err(Skip::NoRepositoryNamed);
@@ -546,44 +799,30 @@ pub fn decide_foreign(
     foreign: &Foreign,
     bundle_jobs_built: bool,
 ) -> Decision {
-    let skip = |why: String| Err(Skip::Foreign(why));
-    if task.scope.as_deref().unwrap_or("own") != "any" {
-        return skip(format!(
-            "its scope is {} (only its issuer's runners take it)",
-            shown(task.scope.as_deref().unwrap_or("own"))
-        ));
+    let skip = |why: ForeignSkip| Err(Skip::Foreign(why));
+    let scope = task.scope.as_deref().unwrap_or("own");
+    if scope != "any" {
+        return skip(ForeignSkip::Scope(scope.to_string()));
     }
     if foreign.company_only && task.same_company != Some(true) {
         return skip(match task.same_company {
-            Some(false) => "not the same company (this runner takes same-company tasks only)".into(),
-            _ => "the board did not mark it as the same company (this runner takes same-company tasks only)".into(),
+            Some(false) => ForeignSkip::OtherCompany,
+            _ => ForeignSkip::CompanyNotSaid,
         });
     }
     let workspace = task.workspace.as_deref().unwrap_or("local");
     match task.capability.as_deref().unwrap_or("code") {
-        "secrets" => skip("class secrets is never taken for another account".into()),
-        "read" if !foreign.read => {
-            skip("class read is not accepted here ([accept] classes)".into())
-        }
+        "secrets" => skip(ForeignSkip::Secrets),
+        "read" if !foreign.read => skip(ForeignSkip::ReadNotAccepted),
         "read" if workspace == "none" => {
             decide_none(task, product).map(|t| Take { foreign: true, ..t })
         }
-        "read" => skip(format!(
-            "its class is read: taken only with workspace none, not {}",
-            shown(workspace)
-        )),
-        "code" if !bundle_jobs_built => skip("write-only jobs are not built yet".into()),
-        "code" if !foreign.code => {
-            skip("class code is not accepted here ([accept] classes)".into())
-        }
-        "code" if workspace != "bundle" => skip(format!(
-            "its class is code: taken only in write-only mode (workspace bundle), not {}",
-            shown(workspace)
-        )),
-        "code" if !task.base_ready => {
-            skip("its base is not stored on the board yet (baseReady false)".into())
-        }
-        "code" if task.needs_review == Some(false) => skip(NO_REVIEW_SKIP.into()),
+        "read" => skip(ForeignSkip::ReadWorkspace(workspace.to_string())),
+        "code" if !bundle_jobs_built => skip(ForeignSkip::CodeNotBuilt),
+        "code" if !foreign.code => skip(ForeignSkip::CodeNotAccepted),
+        "code" if workspace != "bundle" => skip(ForeignSkip::CodeWorkspace(workspace.to_string())),
+        "code" if !task.base_ready => skip(ForeignSkip::BaseNotReady),
+        "code" if task.needs_review == Some(false) => skip(ForeignSkip::NoReview),
         "code" => Ok(Take {
             product,
             repository: String::new(),
@@ -593,7 +832,7 @@ pub fn decide_foreign(
             workspace: Workspace::Bundle,
             foreign: true,
         }),
-        c => skip(format!("class {} is not known here", shown(c))),
+        c => skip(ForeignSkip::ClassUnknown(c.to_string())),
     }
 }
 
@@ -632,12 +871,12 @@ fn decide_git(task: &TaskView, s: &Serves, product: String, kind: Workspace) -> 
         .iter()
         .find(|e| e.url == url)
         .ok_or_else(|| match fork {
-            true => Skip::ForkNotAllowed(shown(wanted)),
-            false => Skip::RemoteNotAllowed(shown(wanted)),
+            true => Skip::ForkNotAllowed(wanted.clone()),
+            false => Skip::RemoteNotAllowed(wanted.clone()),
         })?;
     match (fork, entry.is_fork()) {
-        (true, false) => return Err(Skip::RemoteNotFork(shown(wanted))),
-        (false, true) => return Err(Skip::RemoteIsFork(shown(wanted))),
+        (true, false) => return Err(Skip::RemoteNotFork(wanted.clone())),
+        (false, true) => return Err(Skip::RemoteIsFork(wanted.clone())),
         _ => {}
     }
     // The entry's own rule again (internal hosts need `allow_internal`).
@@ -681,9 +920,101 @@ fn decide_git(task: &TaskView, s: &Serves, product: String, kind: Workspace) -> 
     })
 }
 
+/// One [`Skip`] of every [`SkipCode`], in the order of [`SkipCode::ALL`], with its log text.
+#[cfg(test)]
+pub(crate) fn one_of_each() -> Vec<(Skip, &'static str)> {
+    let s = |v: &str| v.to_string();
+    let url = || "https://git.example.com/o/r.git".to_string();
+    vec![
+        (Skip::NotOpen(s("claimed")), "it is claimed, not open"),
+        (Skip::WaitingOn(vec![4, 7]), "it waits on #4, #7"),
+        (Skip::NotOwnTask, "own-tasks-only: another account issued it and this runner takes no other account's tasks ([accept] scope = \"own\")"),
+        (Skip::TypeNotServed(s("other")), "type other is not served here"),
+        (Skip::ProductNotServed(s("gemini")), "product gemini is not offered here"),
+        (Skip::ProductLimited(s("claude")), "product claude is at its usage limit"),
+        (Skip::NoProductAvailable, "no product is available here"),
+        (Skip::NoRepositoryNamed, "its workspace is local but it names no repository; post it with a repository this runner lists under [[repositories]] in its settings, or with workspace none if it needs no files"),
+        (Skip::RepositoryNotHere(s("elsewhere")), "repository elsewhere is not on this computer"),
+        (Skip::RemoteRefused(s("\"file:///x\": why")), "a git or fork workspace whose remote is refused here: \"file:///x\": why"),
+        (Skip::RemoteNotAllowed(url()), "a git workspace for \"https://git.example.com/o/r.git\", which is not a [[remote]] of this runner's settings (exact URL)"),
+        (Skip::ForkNotAllowed(url()), "a fork workspace for \"https://git.example.com/o/r.git\", which is not the url of a [[remote]] of this runner's settings (exact URL)"),
+        (Skip::RemoteIsFork(url()), "a git workspace for \"https://git.example.com/o/r.git\", whose [[remote]] entry has a push_url: it serves fork workspaces only"),
+        (Skip::RemoteNotFork(url()), "a fork workspace for \"https://git.example.com/o/r.git\", whose [[remote]] entry has no push_url: it serves git workspaces only"),
+        (Skip::ProductNotForRemote(url()), "no product the [[remote]] entry https://git.example.com/o/r.git allows is available"),
+        (Skip::BadBaseRef(s("\"-x\": why")), "its base ref is refused: \"-x\": why"),
+        (Skip::GitTooOld, "git on this computer is older than 2.40 (needed for git and fork workspaces)"),
+        (Skip::WorkspaceNotServed(s("s3")), "workspace \"s3\" is not served here"),
+        (Skip::NoneTurnedOff, "workspace \"none\" (turned off: none_workspace = false) is not served here"),
+        (Skip::NoneWithRepository, "a none workspace that names a repository is refused"),
+        (Skip::ForeignRefused(s("consumer plan")), "own-tasks-only: another account issued it: consumer plan"),
+        (Skip::Foreign(ForeignSkip::Scope(s("own"))), "another account issued it: its scope is \"own\" (only its issuer's runners take it)"),
+        (Skip::Foreign(ForeignSkip::OtherCompany), "another account issued it: not the same company (this runner takes same-company tasks only)"),
+        (Skip::Foreign(ForeignSkip::CompanyNotSaid), "another account issued it: the board did not mark it as the same company (this runner takes same-company tasks only)"),
+        (Skip::Foreign(ForeignSkip::Secrets), "another account issued it: class secrets is never taken for another account"),
+        (Skip::Foreign(ForeignSkip::ReadNotAccepted), "another account issued it: class read is not accepted here ([accept] classes)"),
+        (Skip::Foreign(ForeignSkip::ReadWorkspace(s("git"))), "another account issued it: its class is read: taken only with workspace none, not \"git\""),
+        (Skip::Foreign(ForeignSkip::CodeNotBuilt), "another account issued it: write-only jobs are not built yet"),
+        (Skip::Foreign(ForeignSkip::CodeNotAccepted), "another account issued it: class code is not accepted here ([accept] classes)"),
+        (Skip::Foreign(ForeignSkip::CodeWorkspace(s("git"))), "another account issued it: its class is code: taken only in write-only mode (workspace bundle), not \"git\""),
+        (Skip::Foreign(ForeignSkip::BaseNotReady), "another account issued it: its base is not stored on the board yet (baseReady false)"),
+        (Skip::Foreign(ForeignSkip::NoReview), "another account issued it: a bundle task without review (the server refuses other accounts' claims until its issuer sets review)"),
+        (Skip::Foreign(ForeignSkip::ClassUnknown(s("admin"))), "another account issued it: class \"admin\" is not known here"),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl ForeignSkip {
+        /// Whether its log text has `s` in it.
+        fn contains(&self, s: &str) -> bool {
+            self.to_string().contains(s)
+        }
+    }
+
+    #[test]
+    fn every_reason_has_a_code_of_its_own_and_its_log_text() {
+        let each = one_of_each();
+        let codes: Vec<SkipCode> = each.iter().map(|(s, _)| s.code()).collect();
+        assert_eq!(codes, SkipCode::ALL);
+        for (skip, log) in &each {
+            assert_eq!(skip.to_string(), *log);
+            let name = skip.code().name();
+            assert_eq!(SkipCode::from_name(name), Some(skip.code()));
+            assert!(
+                name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
+                "{name}"
+            );
+        }
+        assert_eq!(SkipCode::from_name("NotOpen"), None);
+    }
+
+    /// What the status answer holds of a board's value: no control characters, no long text,
+    /// nothing that looks like a credential.
+    #[test]
+    fn the_value_of_a_reason_is_cleaned_and_short() {
+        let value = |v: &str| Skip::TypeNotServed(v.into()).value().unwrap();
+        assert_eq!(value("a\u{1b}[2J\nb\u{202e}"), "a[2Jb");
+        assert_eq!(value(&"é".repeat(80)), "é".repeat(80));
+        let long = value(&"é".repeat(5000));
+        assert_eq!(long.chars().count(), 80);
+        assert!(long.ends_with('…'));
+        for r in [
+            "https://ada:hunter2@git.example.com/o/r.git",
+            "https://git.example.com/o/r.git?token=hunter2",
+        ] {
+            assert_eq!(Skip::RepositoryNotHere(r.into()).value(), None, "{r}");
+        }
+        // Their own words are English prose, and may quote a refused value.
+        assert_eq!(Skip::RemoteRefused("why".into()).value(), None);
+        assert_eq!(Skip::BadBaseRef("why".into()).value(), None);
+        assert_eq!(Skip::ForeignRefused("why".into()).value(), None);
+        assert_eq!(Skip::GitTooOld.value().as_deref(), Some("2.40"));
+        let many = Skip::WaitingOn((1..=64).collect());
+        assert_eq!(many.waiting_on(), (1..=20).collect::<Vec<i64>>());
+        assert!(Skip::NotOwnTask.waiting_on().is_empty());
+    }
 
     const ME: &str = "0190aaaa-0000-7000-8000-000000000001";
     const OTHER: &str = "0190bbbb-0000-7000-8000-000000000002";
@@ -784,7 +1115,10 @@ mod tests {
             let mut t = git_task(REMOTE);
             t.workspace = Some(w.into());
             assert!(
-                matches!(decide(&t, &s), Err(Skip::WorkspaceNotServed(_))),
+                matches!(
+                    decide(&t, &s),
+                    Err(Skip::WorkspaceNotServed(_) | Skip::NoneTurnedOff)
+                ),
                 "{w}"
             );
         }
@@ -940,7 +1274,7 @@ mod tests {
         // Turned off: not taken, and the reason says so.
         s.none_ok = false;
         let d = decide(&t, &s);
-        assert!(matches!(d, Err(Skip::WorkspaceNotServed(_))), "{d:?}");
+        assert_eq!(d, Err(Skip::NoneTurnedOff));
         assert!(d
             .unwrap_err()
             .to_string()
@@ -1059,7 +1393,7 @@ mod tests {
         t.needs_review = Some(false);
         assert_eq!(
             decide_with(&t, &s, &open_policy(true), true),
-            Err(Skip::Foreign(NO_REVIEW_SKIP.into()))
+            Err(Skip::Foreign(ForeignSkip::NoReview))
         );
         for r in [Some(true), None] {
             t.needs_review = r;
@@ -1446,10 +1780,7 @@ mod tests {
             ..open_policy(false)
         };
         let d = decide_with(&t, &s, &forced, false);
-        assert_eq!(
-            d,
-            Err(Skip::Foreign("write-only jobs are not built yet".into()))
-        );
+        assert_eq!(d, Err(Skip::Foreign(ForeignSkip::CodeNotBuilt)));
         let d = decide_with(&t, &s, &open_policy(false), false);
         assert!(d
             .unwrap_err()
@@ -1523,12 +1854,7 @@ mod tests {
                 let mut t = foreign_task("secrets", w);
                 t.base_ready = true;
                 let d = decide_with(&t, &s, &f, built);
-                assert_eq!(
-                    d,
-                    Err(Skip::Foreign(
-                        "class secrets is never taken for another account".into()
-                    ))
-                );
+                assert_eq!(d, Err(Skip::Foreign(ForeignSkip::Secrets)));
             }
             let mut odd = foreign_task("admin", Some("none"));
             odd.base_ready = true;

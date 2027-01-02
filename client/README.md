@@ -719,6 +719,12 @@ is cleaned of control characters. Keys (camelCase; new versions may add keys):
 
 - `pid`, `server`, `runner`, `account`, `startedAt`, `mode`, `cursor`, `teams`,
   `wouldTake`, `lastChangeAt`, `presenceAt`;
+- `notTaking` [{`task`, `reason`, `value`, `waitingOn`}]: the open tasks it does not take, by team
+  and number (the first 500; `notTakingCount` is how many there are). `reason` is a fixed code
+  (`type_not_served`, `waiting_on`, `not_own_task`, …; new versions may add codes). `value` is what
+  it is about (the type, the product, the repository, …; cut at 80 characters) and `waitingOn` the
+  numbers of the tasks it waits on (at most 20); each is absent when the reason has none. The text
+  shows at most 20 tasks under `not taking:`;
 - `pool` (null while workers are off): `min`, `max`, `idle`, `busy`, `suggestedMax`,
   `suggestion`, `limited` [{`product`, `until`, `untilUnix`}];
 - `workers` [ ]: `id`, `state`, `task`, `since`, `product`, `branch`, `worktree`, `profile`,

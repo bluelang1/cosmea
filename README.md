@@ -431,6 +431,9 @@ prints one JSON object (text fields without control characters):
 - `running` (`false` with only `server` when no runner runs), `pid`, `server`, `runner`,
   `account`, `startedAt`, `mode` (`starting`, `stream`, `polling`), `cursor`, `teams`,
   `wouldTake` (`team#n`), `lastChangeAt`, `presenceAt`;
+- `notTaking`: the open tasks it does not take (`[{task, reason, value, waitingOn}]`, at most 500;
+  `reason` is a fixed code such as `type_not_served`; `value` and `waitingOn` only when the reason
+  has one), `notTakingCount`: how many there are;
 - `pool`: `null` when workers are off, else `min`, `max`, `idle`, `busy`, `suggestedMax`,
   `suggestion` (the reasoning), `limited` (`[{product, until, untilUnix}]`);
 - `workers`: one object per open slot, by `id`: `state` (`idle`, `claiming`, `preparing`,

@@ -6,6 +6,18 @@ commands, settings, the API and the database schema may change between versions.
 
 ## Unreleased
 
+### Added
+
+- **`cosmea status` says why a task is not taken.** A `not taking:` block lists the open tasks that
+  the runner skips, each with its reason, in English, Korean or Japanese: at most 20, then how many
+  more there are. `--json` has them in `notTaking` (a fixed reason code and its value, at most 500)
+  and their number in `notTakingCount`. Before, only the log of `cosmea runner run -v` said it.
+
+### Fixed
+
+- **`baseRef` in the board tools and the guide.** They said that it takes a tag name. A short name
+  is always read as a branch, so a tag is written in full: `refs/tags/<name>`.
+
 ## 0.1.7 - 2027-01-02
 
 ### Upgrading

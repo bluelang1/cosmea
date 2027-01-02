@@ -30,12 +30,19 @@
 5. **조금 전에 실패했나요?** 작업을 반환한 뒤 같은 러너는 약 10분을 기다렸다가 그 작업을 다시
    시도합니다.
 6. **러너가 이 작업을 가져가려고 하나요?** 상태의 `would take:`에 러너가 가져갈 만한 작업이 나옵니다.
-   내 작업이 없으면 러너에게 이유를 물어보세요.
+   내 작업이 없으면 `not taking:`에 이유가 나옵니다.
 
 ### 러너에게 이유 묻기
 
-러너는 작업을 가져가지 않는 이유를 알려 줍니다. 단, `-v`를 붙여 시작했을 때만 알려 줍니다. 이 작업을 할
-때는 실행 중인 워커가 없어야 합니다.
+`cosmea status`는 러너가 가져가지 않는 열린 작업을 이유와 함께 보여 줍니다:
+
+    not taking: example-team#12: 이 러너는 유형이 other인 작업을 받지 않습니다
+
+최대 20개까지 보여 주고, 더 있으면 몇 개인지 알려 줍니다. `cosmea status --json`에도 500개까지 나옵니다.
+아래 표는 영어 문구로 되어 있습니다. `COSMEA_LANG=en cosmea status`로 실행하면 영어로 나옵니다.
+
+원격을 거부하는 이유처럼 더 자세한 내용은 `-v`를 붙여 러너의 로그에서 확인하세요. 이 작업을 할 때는 실행
+중인 워커가 없어야 합니다.
 
 1. 러너를 멈춥니다: `cosmea runner stop`
 2. 터미널에서 시작합니다: `cosmea runner run -v`
@@ -80,7 +87,7 @@
 | 메모의 이유 | 흔한 원인 | 해야 할 일 | 실패로 셈 |
 |---|---|---|---|
 | `workspace could not be prepared` | 원격을 fetch할 수 없었거나, `Read first` 줄이나 그 파일이 받아들여지지 않았습니다. `Read first`이면 어떤 규칙을 어겼는지 메모에 나옵니다. | [git 호스트 접근 권한](computers.ko.md#git-호스트-접근-권한)에 나온 대로 접근을 시험하세요. 파일을 커밋하거나 줄을 고치세요. | 아니요 |
-| `base ref not found on the remote` | `baseRef`의 브랜치나 태그가 원격에 없습니다 | 브랜치를 push하거나 `baseRef`를 바꾸세요 | 예 |
+| `base ref not found on the remote` | `baseRef`의 브랜치가 원격에 없거나, `baseRef`에 태그를 짧은 이름으로 썼습니다 | 브랜치를 push하거나 `baseRef`를 바꾸세요. 태그는 `refs/tags/v1.2`처럼 전체 이름으로 쓰세요. | 예 |
 | `base tree refused (too large, submodules or links leaving it)` | 저장소가 1024 MiB를 넘거나, 서브모듈이 있거나, 저장소 밖을 가리키는 링크가 있습니다 | 크기만 문제라면 `checkout_max_mb`를 올리세요 | 예 |
 | `repository uses git filters (not supported yet)` | 저장소가 Git LFS 같은 git 필터를 씁니다 | 이런 저장소는 지금 쓸 수 없습니다 | 아니요 |
 | `git configuration rewrites the remote` | git 설정이 이 주소를 다른 곳으로 보냅니다(`insteadOf` 등) | 로그를 읽으세요. 어떤 설정과 파일인지 나옵니다. | 아니요 |

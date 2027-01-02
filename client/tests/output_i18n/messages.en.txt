@@ -148,6 +148,42 @@ status_unsaid: the running runner does not say if it is accepted
 status_other_version: the running runner is still cosmea <version>, <said>
 status_refused_since: since <since>: <why>; no work is taken
 status_runner: <runner> (pid <pid>, account <account>)
+status_and_more: and <n> more
+skip_unknown: <code> (this cosmea does not know this reason: update cosmea)
+skip_not_open: it is <state>, not open
+skip_waiting: it waits on other tasks
+skip_waiting_on: it waits on <tasks>
+skip_not_own_task: own-tasks-only: another account issued it and this runner takes no other account's tasks ([accept] scope = "own")
+skip_type_not_served: type <kind> is not served here
+skip_product_not_served: product <product> is not offered here
+skip_product_limited: product <product> is at its usage limit
+skip_no_product_available: no product is available here
+skip_no_repository_named: its workspace is local but it names no repository; post it with a repository this runner lists under [[repositories]] in its settings, or with workspace none if it needs no files
+skip_repository_not_here: repository <repository> is not on this computer
+skip_remote_refused: a git or fork workspace whose remote is refused here; `cosmea runner run -v` logs why
+skip_remote_not_allowed: a git workspace for <repository>, which is not a [[remote]] of this runner's settings (exact URL)
+skip_fork_not_allowed: a fork workspace for <repository>, which is not the url of a [[remote]] of this runner's settings (exact URL)
+skip_remote_is_fork: a git workspace for <repository>, whose [[remote]] entry has a push_url: it serves fork workspaces only
+skip_remote_not_fork: a fork workspace for <repository>, whose [[remote]] entry has no push_url: it serves git workspaces only
+skip_product_not_for_remote: no product the [[remote]] entry <repository> allows is available
+skip_bad_base_ref: its base ref is refused: give a branch name, or a tag in full (`refs/tags/<name>`)
+skip_git_too_old: git on this computer is older than <minimum> (needed for git and fork workspaces)
+skip_workspace_not_served: workspace <workspace> is not served here
+skip_none_turned_off: workspace none (turned off: none_workspace = false) is not served here
+skip_none_with_repository: a none workspace that names a repository is refused
+skip_foreign_refused: own-tasks-only: another account issued it, and this runner takes no other account's tasks now (`accepts:` in this report says why)
+skip_foreign_scope: another account issued it: its scope is <scope> (only its issuer's runners take it)
+skip_foreign_other_company: another account issued it: not the same company (this runner takes same-company tasks only)
+skip_foreign_company_not_said: another account issued it: the board did not mark it as the same company (this runner takes same-company tasks only)
+skip_foreign_secrets: another account issued it: class secrets is never taken for another account
+skip_foreign_read_not_accepted: another account issued it: class read is not accepted here ([accept] classes)
+skip_foreign_read_workspace: another account issued it: its class is read: taken only with workspace none, not <workspace>
+skip_foreign_code_not_built: another account issued it: write-only jobs are not built yet
+skip_foreign_code_not_accepted: another account issued it: class code is not accepted here ([accept] classes)
+skip_foreign_code_workspace: another account issued it: its class is code: taken only in write-only mode (workspace bundle), not <workspace>
+skip_foreign_base_not_ready: another account issued it: its base is not stored on the board yet (baseReady false)
+skip_foreign_no_review: another account issued it: a bundle task without review (the server refuses other accounts' claims until its issuer sets review)
+skip_foreign_class_unknown: another account issued it: class <class> is not known here
 status_not_read: not read
 status_accepts: <takes> (model sign-in kind: <kind>)
 status_kind_not_read: not read by this runner (it reads it only to take other accounts' tasks; `cosmea doctor` shows the sign-in)
