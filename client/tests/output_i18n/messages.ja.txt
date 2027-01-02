@@ -1,0 +1,198 @@
+too_old_minimum: このサーバーには cosmea <minimum> 以降が必要です(現在は cosmea <version>)。cosmea を更新してから、コマンドをもう一度実行してください
+too_old_unknown: このサーバーにはより新しい cosmea が必要です(現在は cosmea <version>)。cosmea を更新してから、コマンドをもう一度実行してください
+report_server_unknown: 不明
+report_none_failed: 失敗した必須の点検はありません
+report_failed: 必須の点検が <n> 件失敗しました
+timed_out: 読み取れませんでした(時間切れです)
+no_server: サーバーがわかりません
+run_quoted: `<command> '<path>'` を実行してください
+run_with_path: パス <path> に対して `<command>` を実行してください
+run_login: `cosmea login --server <server>` を実行してください
+no_config_folder: 設定フォルダーがありません。HOME、XDG_CONFIG_HOME、COSMEA_CONFIG_DIR のどれも設定されていません
+no_config_folder_fix: HOME を設定するか、COSMEA_CONFIG_DIR に自分のフォルダーを設定してください
+no_config_folder_skipped: 点検していません(設定フォルダーがありません)
+cannot_inspect: <path> を確認できません: <error>
+make_readable: <path> を自分が読めるようにしてください
+not_a_folder: <path> は通常のフォルダーではありません(シンボリックリンクは拒否します)
+not_a_file: <path> は通常のファイルではありません(シンボリックリンクは拒否します)
+replace_with_folder: <path> を通常のフォルダーに置き換えてください
+replace_with_file: <path> を通常のファイルに置き換えてください
+another_users: <path> は別のユーザーのものです
+make_it_yours: <path> の所有者を自分にするか、COSMEA_CONFIG_DIR に自分のフォルダーを設定してください
+open_to_others: <path> をほかのユーザーが使えます(モード <mode>)
+written_by_others: <path> をほかのユーザーが書き換えられます
+not_signed_in_yet: まだサインインしていません(<folder> がありません)
+folder_closed: <folder> はほかのユーザーには閉じられています
+server_option_bad: --server の値がサーバーのアドレスではありません(https のみ。http はこのコンピューター宛てだけです。ユーザー名、パスワード、パスは付けられません)
+server_option_fix: --server https://board.example.com のように、サーバーのアドレスを指定してください
+signed_in_to: <server> にサインインしています
+token_in_file: トークンは認証情報ファイル <path> にあります
+token_in_store: トークンはシステムのセキュアストア(<store>)にあります
+not_signed_in: サインインしていません
+not_signed_in_to: <server> にサインインしていません
+not_signed_in_anywhere: どのサーバーにもサインインしていません
+several_servers: 複数のサーバーにサインインしています(<servers>)。--server で 1 つ選んでください
+several_servers_fix: そのうちの 1 つで `cosmea doctor --server <address>` を実行してください
+credentials_fix: ファイルを直すか削除してください。サインインの情報がなくなった場合は、<login>
+is_a_link: シンボリックリンクです
+is_not_a_file: 通常のファイルではありません
+is_written_by_others: ほかのユーザーが書き換えられます
+folder_written_by_others: ファイルのあるフォルダーをほかのユーザーが書き換えられます
+close_the_folder: <path> のあるフォルダーを、ほかのユーザーが使えないように閉じてください
+not_valid_at: 内容が正しくありません(<line> 行目、<column> 文字目)
+not_valid_or_readable: 内容が正しくないか、読み取れません
+see_the_message: <run>。メッセージの全文が出ます(ファイルの内容がそのまま表示されることがあります)。そのあとファイルを直してください
+settings_valid: <path> は正しい内容です
+settings_missing: 設定ファイル <path> がありません
+settings_missing_fix: --config に実在するファイルを指定するか、<path> を作ってください
+settings_default: 設定ファイルがないので既定値を使います。探したファイル: <path>
+settings_unusable: 設定ファイル <path> を使えません: <why>
+no_https: HTTPS を準備できません
+no_answer_in_time: 時間内に応答しませんでした
+cannot_connect: 接続できません
+request_failed: リクエストが失敗しました
+version_status: /version に次のステータスで応答しました: <status>
+version_not_a_boards: /version の応答がボードサーバーのものではありません
+server_answers: <server> は応答しています(<version>)
+version_is: バージョン <version>
+version_not_read: バージョンは読み取れず
+server_fix: サーバーのアドレスとネットワークを確認してから、`cosmea doctor` をもう一度実行してください
+minimum_unknown: サーバーが求める最低バージョンがわかりません
+server_silent: サーバーが応答しませんでした
+refused_as_old: サーバーが cosmea <version> を古すぎるとして拒否しています
+refused_version: サーバーがこのバージョンの cosmea を拒否しています
+token_refused: <server>: このコンピューターのトークンをもう受け付けません(HTTP <status>)
+no_account: <server>: アカウントを返しませんでした(HTTP <status>)
+no_answer_to_me: <server> が /v1/me に応答しませんでした
+not_an_account: <server> の応答にアカウントがありません
+account_on: <name> (<role>)、このコンピューターの名前は "<computer>" です
+version_no_minimum: cosmea <version> (サーバーは最低バージョンを定めていません)
+version_odd_minimum: cosmea <version>。サーバーが示した最低バージョンがバージョンの形式ではありません
+version_too_old: cosmea <version> はサーバーの最低バージョン <minimum> より古いものです
+version_new_enough: cosmea <version> (サーバーには <minimum> 以降が必要です)
+runner_silent: ランナーが応答しませんでした
+runner_none: このコンピューターで動いているランナーはありません
+runner_running: ランナーが動いています(cosmea <version>、<said>)
+runner_accepted: サーバーは受け入れています
+runner_too_old: 古すぎるためサーバーが拒否しています: cosmea を更新してランナーを再起動してください
+runner_unsaid: サーバーが受け入れているかをランナーが伝えていません
+an_empty_entry: 空の項目(現在のフォルダー)
+a_relative_entry: 相対パスの項目 "<entry>"
+found_through: <name> は PATH の<what>で見つかったので、起動しませんでした
+remove_from_path: PATH から<what>を外してください
+remove_or_move: PATH から <entry> を外してください(または、自分だけが変更できるフォルダーにプログラムを移してください)
+not_inspected: <path> を確認できないので、起動しませんでした
+make_readable_or: <path> を読めるようにしてください。または、<avoid>
+another_user_can_change: <program> を起動しませんでした: <path> は別のユーザーのもので、そのユーザーが変更できます
+install_as_yourself: <name> を自分のユーザーでインストールしてください。または、<avoid>
+everybody_can_change: <program> を起動しませんでした: このコンピューターのすべてのユーザーが <path> を変更できます
+not_found: 見つかりません
+output_too_long: 出力が 16 KiB を超えました
+ended_with_an_error: エラーで終了しました
+it_timed_out: 時間切れです
+could_not_be_run: 実行できませんでした
+answer_unclear: 応答にその内容がありません
+no_version_in_line: 最初の行にバージョンがありません
+version_not_read_why: バージョンは読み取れず(<why>)
+product_signed_in: サインイン済み
+product_signed_out: サインインしていません
+product_sign_in_unknown: サインインの状態は読み取れず(<why>)
+product_maybe_signed_out: サインインしていません(または読み取れません)
+gemini_sign_in_unknown: サインインの状態は読み取れず(Gemini CLI にそのためのコマンドがありません)
+product_line: <program>: <version>、<sign_in>
+group_can_change: <line>。<path> のグループが変更できます
+accept_not_read: 読み取っていません: この設定ファイルではランナーは起動しません(settings の行を見てください)
+accept_no_settings: ほかのアカウントのタスクは引き受けず、このアカウントのタスクだけを引き受けます(設定ファイルがないので、既定の [accept] scope = "own")
+accept_own: ほかのアカウントのタスクは引き受けず、このアカウントのタスクだけを引き受けます(既定、[accept] scope = "own")
+accept_needs: [accept] scope = "any" は、モデルのサインインの種類が読み取れて、それが個人のサブスクリプションでない場合(API キー、クラウドの認証情報、Team/Enterprise プラン)にだけ、ほかのアカウントのタスクを引き受けます。Windows では引き受けません
+accept_kind: このコンピューターのモデルのサインインの種類: <kind> (<how>)
+accept_kind_not_read: このコンピューターのモデルのサインインの種類: 読み取れず(claude を起動していません)
+accept_meets: <needs>。<kind>。このコンピューターは条件を満たしています。引き受けるタスク: <takes>
+accept_does_not_meet: <needs>。<kind>。このコンピューターは条件を満たしていません。引き受けるタスク: <takes>
+accept_not_taken: <line>。引き受けないタスク: <reasons>
+memory_unknown: 空きメモリを読み取れませんでした
+memory_pool: 推奨の pool_max: <n> (<why>)
+pool_why: コア数 <cores>、空きメモリ <free>、システム用の <reserved> を除いてワーカーごとに <per_worker>、最大 <cap>。実際の上限は、たいていメモリではなくモデル提供元の利用上限です
+pool_unknown: 不明
+container_timed_out: コンテナランタイムが時間内に応答しませんでした
+container_host_mode: 使いません([isolation] mode が "host" です)
+container_no_settings: 使いません(読み取った設定がありません)
+container_fix: Docker 互換のランタイムを起動(またはインストール)するか、[isolation] mode = "host" に設定してください
+docker_missing: 設定の docker プログラム([isolation] docker)が見つかりません
+docker_elsewhere: [isolation] docker を、自分だけが変更できるフォルダーのプログラムに設定してください
+docker_too_long: docker プログラムの出力が 16 KiB を超えました
+docker_timed_out: docker プログラムが時間内に応答しませんでした
+docker_not_run: docker プログラムを実行できませんでした
+docker_context_failed: docker context inspect が失敗しました
+docker_not_local: docker デーモンがこのコンピューターのものではありません(DOCKER_HOST または docker context がリモートのデーモンを指しています)
+docker_silent: docker デーモンが応答しませんでした(動いていますか)
+container_answers: <program> は応答しています(<version>)
+container_version: サーバーのバージョン <version>
+container_version_not_read: サーバーのバージョンは読み取れず
+service_not_installed: インストールされていません(任意: `cosmea runner service install` で、ログイン時にランナーが起動するようになります)
+service_none: このシステムにはユーザーサービスがありません
+service_unknown_user: 点検していません(このプログラムまたはそのユーザーがわかりません)
+service_root: 点検していません(root にはユーザーサービスがありません)
+service_not_looked_at: 点検していません: <error>
+service_installed: インストールされています(<kind>、<state>): <unit>
+service_problem: <line>。<problem>
+unit_not_ours: cosmea が書いたユニットではありません。install をもう一度実行してください
+unit_program_missing: ユニットが起動するプログラムがありません。install をもう一度実行してください
+unit_differs: ユニットが、install が今書く内容と違います。install をもう一度実行してください
+unit_refused: 現在は install が拒否します: <error>
+service_fix: `cosmea runner service install --server <server>` をもう一度実行してください(または `cosmea runner service uninstall --server <server>`)
+status_no_runner: このコンピューターで <server> 用に動いているランナーはありません
+status_accepted: サーバーは受け入れています
+status_refused: サーバーが拒否しています: <why>
+status_unsaid: サーバーが受け入れているかを、動いているランナーが伝えていません
+status_other_version: 動いているランナーはまだ cosmea <version>、<said>
+status_refused_since: <since> から: <why>。タスクは引き受けません
+status_runner: <runner> (pid <pid>、アカウント <account>)
+status_not_read: 読み取れず
+status_accepts: <takes> (モデルのサインインの種類: <kind>)
+status_kind_not_read: このランナーは読み取っていません。ほかのアカウントのタスクを引き受けるときだけ読み取ります。サインインは `cosmea doctor` で確認できます
+status_workers_off: 無効
+status_pool: 作業中 <busy>、アイドル <idle> (pool_min <min>、pool_max <max>、推奨の pool_max <suggested>)
+status_limited: <product>: <until> まで利用上限に達しています
+status_no_worker: 開いているワーカーはありません(待っているタスクがありません)
+status_worker_idle: <product> アイドル、<since> から
+status_worker_busy: <product> <state>、タスク <task>、<since> から
+status_no_workspace: 空の専用フォルダー <folder> (リポジトリとシェルなし)
+status_bundle: bundle (書き込み専用)
+status_branch: ブランチ <branch>、ワークツリー <worktree>
+status_branch_removed: ブランチ <branch>、ワークツリー <worktree> (実行が終わると削除されます)
+status_permissions_unset: まだ決まっていません
+status_permissions: シェル <shell>、許可されたコマンド <commands> 個、ネットワークドメイン <domains> 個
+status_shell_on: 有効(サンドボックス内)
+status_shell_off: 無効
+status_refused_calls: <refused> (フックが通した数: <allowed>)
+status_continued: 試行 <attempt> のチェックポイントから続けています
+status_checkpoints: <count>、最後 <last> (<place>)
+status_pushed: push 済み
+status_only_here: このコンピューターのみ
+status_waiting_approval: 承認リクエスト <id> を <since> から待っています(リスク <risk>、<rule>)。最大 <secs> 秒待ち、ワーカーは起動したままです
+status_waiting_answer: 質問 <id> への回答を <since> から待っています。最大 <secs> 秒待ち、ワーカーは起動したままです
+status_tokens: <total> トークン(入力 <input>、出力 <output>、キャッシュ読み取り <cache_read>、キャッシュ書き込み <cache_write>)
+status_totals: <tokens>、<cost>。完了 <done>、解放 <released>、その他 <other>
+status_cost_and_unknown: <cost> (+費用が不明なタスク <tasks> 件)
+status_cost_unknown: 不明(価格のないモデルがあります。ランナーの設定に [prices."<model>"] を追加してください)
+status_usage: <tokens>、費用 <cost>、モデル呼び出し <calls> 回、<secs> 秒、モデル <models>。<limit>
+status_no_limit: 上限なし
+status_token_limit: 最大 <tokens> トークン
+status_cost_limit: 最大 <cost>
+status_cleanup: ワークツリー <worktrees> 個を削除、ブランチ <branches> 個を削除、<kept> 個を保持(マージも push もされていません)、改ざんされたワークツリー <tampered> 個を削除
+status_kept: <task> のブランチ <branch> (タスクが終わってから <hours> 時間。この作業の唯一のコピーです。不要になったら git で削除してください)
+status_tampered: <task>: 調査用に残しています(<hours> 時間経過。git で開かないでください)
+relay_held_one: このアカウントの人の確認を待っている結果が <n> 件あります(タスクのページで確認または却下してください)
+relay_held: このアカウントの人の確認を待っている結果が <n> 件あります(タスクのページで確認または却下してください)
+relay_tokens: <n> トークン
+relay_tokens_unknown: トークン数の報告なし
+relay_review: 最後 <task> <result>、<at> (<tokens>。タスクを投稿したアカウント自身の利用で、タスクの予算には含まれません)
+relay_gave_up: <task>: <what> (<at>。今回の実行ではあきらめました。再起動するともう一度試します)
+task_not_a_checkout: <path> (現在は git のチェックアウトではありません)
+task_no_branch: まだありません(タスクにブランチのある結果がありません)
+task_branch_withheld: 表示しません(結果にある値が通常のブランチ名ではありません)
+task_commit_withheld: 表示しません(結果にある値がコミット ID ではありません)
+task_remote_withheld: 表示しません(結果にある値が通常のリモートのアドレスではありません)
+task_no_remote: ありません(タスクにリモートのある結果がありません)
+task_fork_note: fork タスクのブランチは、このチェックアウトではなく、結果にあるリモートにあります

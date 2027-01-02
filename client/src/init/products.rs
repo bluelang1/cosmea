@@ -18,6 +18,7 @@ use std::time::Instant;
 
 use super::*;
 use crate::doctor::{NotStarted, Product, Program};
+use crate::help_i18n::Lang;
 use crate::runner::worker::claude::kill_group;
 use crate::skill::{self, Copied};
 
@@ -236,7 +237,7 @@ impl Products<'_> {
             "{} was not started: the group of {} can change it ({} to close it)",
             program.found.display(),
             g.display(),
-            doctor::run_on("chmod g-w", g)
+            doctor::run_on(Lang::En, "chmod g-w", g)
         )))
     }
 

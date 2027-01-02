@@ -17,6 +17,8 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 
 use super::SharedStatus;
+use crate::help_i18n::Lang;
+use crate::msg_i18n as msg;
 
 /// FNV-1a, 64 bits (stable across versions, unlike the std hasher).
 fn fnv(s: &str) -> u64 {
@@ -204,12 +206,13 @@ mod tests {
     /// A runner that did not read the sign-in kind says why, and points at `cosmea doctor`.
     #[test]
     fn a_sign_in_kind_not_read_says_why() {
+        const PLAN_KIND_NOT_READ: &str = "not read by this runner (it reads it only to take other accounts' tasks; `cosmea doctor` shows the sign-in)";
         assert_eq!(
-            plan_kind_shown(&json!({ "planKind": "api_key" })),
+            plan_kind_shown(Lang::En, &json!({ "planKind": "api_key" })),
             "api_key"
         );
         for accepts in [json!({ "planKind": null, "takes": "none" }), Value::Null] {
-            assert_eq!(plan_kind_shown(&accepts), PLAN_KIND_NOT_READ);
+            assert_eq!(plan_kind_shown(Lang::En, &accepts), PLAN_KIND_NOT_READ);
         }
         assert!(PLAN_KIND_NOT_READ.contains("cosmea doctor"));
     }
@@ -299,21 +302,21 @@ pub fn status_json(mut v: serde_json::Value) -> String {
 /// The line of `cosmea runner status` while the server refuses the running runner
 /// as too old (None: it does not). The version is the runner's, not this program's: they
 /// differ when cosmea was updated and the runner not restarted yet. Pure.
-pub fn too_old_line(v: &serde_json::Value) -> Option<String> {
+pub fn too_old_line(lang: Lang, v: &serde_json::Value) -> Option<String> {
     let c = &v["clientVersion"];
     let s = |k: &str| crate::login::clean(c[k].as_str().unwrap_or("?"));
     (c["state"] == "too_old").then(|| {
+        let why = msg::too_old(lang, &s("version"), c["minimum"].as_str());
         format!(
-            "refused:    since {}: {}; no work is taken",
-            s("since"),
-            crate::api::too_old_text(&s("version"), c["minimum"].as_str())
+            "refused:    {}",
+            msg::status_refused_since(lang, s("since"), why)
         )
     })
 }
 
 /// The first line of `cosmea status`: this program's version and, while a runner
 /// runs (`v` is its status answer), whether the server accepts the runner's version. Pure.
-pub fn version_line(v: Option<&Value>) -> String {
+pub fn version_line(lang: Lang, v: Option<&Value>) -> String {
     let ours = crate::api::VERSION;
     let line = format!("version:    {ours}");
     let Some(v) = v else {
@@ -322,56 +325,54 @@ pub fn version_line(v: Option<&Value>) -> String {
     let c = &v["clientVersion"];
     let theirs = crate::login::clean(c["version"].as_str().unwrap_or("?"));
     let said = match c["state"].as_str() {
-        Some("ok") => "accepted".to_string(),
-        Some("too_old") => format!(
-            "refused: {}",
-            crate::api::too_old_text(&theirs, c["minimum"].as_str())
-        ),
-        _ => return format!("{line} (the running runner does not say if it is accepted)"),
+        Some("ok") => msg::status_accepted(lang),
+        Some("too_old") => {
+            msg::status_refused(lang, msg::too_old(lang, &theirs, c["minimum"].as_str()))
+        }
+        _ => return format!("{line} ({})", msg::status_unsaid(lang)),
     };
     if theirs == ours {
         format!("{line} ({said})")
     } else {
-        format!("{line} (the running runner is still cosmea {theirs}, {said})")
+        format!("{line} ({})", msg::status_other_version(lang, theirs, said))
     }
 }
 
 /// `cosmea runner status`, and with `with_version` `cosmea status` (its text begins with
 /// [`version_line`]; the JSON is the same): what the runner for `server` says, on stdout.
+/// `lang`: of the text's explanations; the labels, the runner's own words and the JSON are
+/// English.
 pub async fn show_status(
     dir: &Path,
     server: &str,
     json: bool,
     with_version: bool,
+    lang: Lang,
 ) -> Result<(), String> {
     let v = ask(dir, server, "status").await?;
     if with_version && !json {
-        println!("{}", version_line(v.as_ref()));
+        println!("{}", version_line(lang, v.as_ref()));
     }
     match v {
         None if json => println!("{}", json!({ "running": false, "server": server })),
-        None => println!("no runner is running for {server} on this computer"),
+        None => println!("{}", msg::status_no_runner(lang, server)),
         Some(v) if json => println!("{}", status_json(v)),
-        Some(v) => print_status(&v),
+        Some(v) => print_status(lang, &v),
     }
     Ok(())
 }
 
-/// Said for the sign-in kind when the runner has not read it: it reads it only to take other
-/// accounts' tasks (`[accept]` asks for some and workers are on), and only after it starts.
-pub const PLAN_KIND_NOT_READ: &str = "not read by this runner (it reads it only to take other accounts' tasks; `cosmea doctor` shows the sign-in)";
-
 /// The sign-in kind in `accepts` of a running runner's answer, as the status shows it.
-fn plan_kind_shown(accepts: &Value) -> String {
+fn plan_kind_shown(lang: Lang, accepts: &Value) -> String {
     use crate::login::clean;
     match accepts["planKind"].as_str() {
         Some(k) => clean(k),
-        None => PLAN_KIND_NOT_READ.into(),
+        None => msg::status_kind_not_read(lang),
     }
 }
 
 /// The text of `cosmea runner status` for a running runner's answer `v`.
-fn print_status(v: &Value) {
+fn print_status(lang: Lang, v: &Value) {
     use crate::login::clean;
     let c = |k: &str| {
         clean(&match &v[k] {
@@ -382,13 +383,11 @@ fn print_status(v: &Value) {
     };
     println!("server:     {}", c("server"));
     println!(
-        "runner:     {} (pid {}, account {})",
-        c("runner"),
-        c("pid"),
-        c("account")
+        "runner:     {}",
+        msg::status_runner(lang, c("runner"), c("pid"), c("account"))
     );
     println!("since:      {}", c("startedAt"));
-    if let Some(l) = too_old_line(v) {
+    if let Some(l) = too_old_line(lang, v) {
         println!("{l}");
     }
     println!("following:  {} (cursor {})", c("mode"), c("cursor"));
@@ -396,11 +395,12 @@ fn print_status(v: &Value) {
     println!("would take: {}", c("wouldTake"));
     // Other accounts' tasks, the plan kind and why not.
     let acc = &v["accepts"];
-    let w = |k: &str| clean(acc[k].as_str().unwrap_or("not read"));
+    let takes = acc["takes"]
+        .as_str()
+        .map_or_else(|| msg::status_not_read(lang), clean);
     println!(
-        "accepts:    {} (model sign-in kind: {})",
-        w("takes"),
-        plan_kind_shown(acc)
+        "accepts:    {}",
+        msg::status_accepts(lang, takes, plan_kind_shown(lang, acc))
     );
     for n in acc["notTaken"].as_array().into_iter().flatten() {
         println!("            not taken: {}", clean(n.as_str().unwrap_or("")));
@@ -411,16 +411,19 @@ fn print_status(v: &Value) {
         c("presenceAt")
     );
     match v["pool"].as_object() {
-        None => println!("workers:    off"),
+        None => println!("workers:    {}", msg::status_workers_off(lang)),
         Some(p) => {
             let n = |k: &str| p.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
             println!(
-                "pool:       {} busy, {} idle (pool_min {}, pool_max {}; suggested pool_max {})",
-                n("busy"),
-                n("idle"),
-                n("min"),
-                n("max"),
-                n("suggestedMax")
+                "pool:       {}",
+                msg::status_pool(
+                    lang,
+                    n("busy"),
+                    n("idle"),
+                    n("min"),
+                    n("max"),
+                    n("suggestedMax")
+                )
             );
             for l in p
                 .get("limited")
@@ -429,22 +432,25 @@ fn print_status(v: &Value) {
                 .flatten()
             {
                 println!(
-                    "            {} is at its usage limit until {}",
-                    clean(l["product"].as_str().unwrap_or("?")),
-                    clean(l["until"].as_str().unwrap_or("?"))
+                    "            {}",
+                    msg::status_limited(
+                        lang,
+                        clean(l["product"].as_str().unwrap_or("?")),
+                        clean(l["until"].as_str().unwrap_or("?"))
+                    )
                 );
             }
         }
     }
     let workers = v["workers"].as_array().cloned().unwrap_or_default();
     for w in workers.iter().filter_map(|w| w.as_object()) {
-        print_worker(w);
+        print_worker(lang, w);
     }
     if workers.is_empty() && v["pool"].is_object() {
-        println!("worker:     none open (no task waiting)");
+        println!("worker:     {}", msg::status_no_worker(lang));
     }
     if let Some(t) = v.get("totals").filter(|t| t.is_object()) {
-        println!("since start: {}", totals_line(t));
+        println!("since start: {}", totals_line(lang, t));
     }
     // The hand-back at start and the cleanup of finished work.
     let list = |k: &str| -> String {
@@ -466,35 +472,44 @@ fn print_status(v: &Value) {
     let c = &v["cleanup"];
     let n = |k: &str| c[k].as_u64().unwrap_or(0);
     println!(
-        "cleanup:    {} worktree(s) removed, {} branch(es) deleted, {} kept (not merged or pushed), {} tampered removed",
-        n("worktreesRemoved"),
-        n("branchesDeleted"),
-        n("branchesKept"),
-        n("tamperedRemoved")
+        "cleanup:    {}",
+        msg::status_cleanup(
+            lang,
+            n("worktreesRemoved"),
+            n("branchesDeleted"),
+            n("branchesKept"),
+            n("tamperedRemoved")
+        )
     );
     for k in c["keptBranches"].as_array().cloned().unwrap_or_default() {
         println!(
-            "kept:       branch {} of {} ({} h since its task ended; the only copy of its work: delete it with git when no longer wanted)",
-            clean(k["branch"].as_str().unwrap_or("?")),
-            clean(k["task"].as_str().unwrap_or("?")),
-            k["ageSecs"].as_u64().unwrap_or(0) / 3600
+            "kept:       {}",
+            msg::status_kept(
+                lang,
+                clean(k["branch"].as_str().unwrap_or("?")),
+                clean(k["task"].as_str().unwrap_or("?")),
+                k["ageSecs"].as_u64().unwrap_or(0) / 3600
+            )
         );
     }
     for t in c["tampered"].as_array().cloned().unwrap_or_default() {
         println!(
-            "tampered:   {} kept for inspection ({} h old; do not open it with git)",
-            clean(t["task"].as_str().unwrap_or("?")),
-            t["ageSecs"].as_u64().unwrap_or(0) / 3600
+            "tampered:   {}",
+            msg::status_tampered(
+                lang,
+                clean(t["task"].as_str().unwrap_or("?")),
+                t["ageSecs"].as_u64().unwrap_or(0) / 3600
+            )
         );
     }
     // Held results, the last review, capped landings.
-    for l in relay_lines(v) {
+    for l in relay_lines(lang, v) {
         println!("{l}");
     }
 }
 
 /// One worker's lines of [`print_status`].
-fn print_worker(w: &serde_json::Map<String, Value>) {
+fn print_worker(lang: Lang, w: &serde_json::Map<String, Value>) {
     use crate::login::clean;
     let f = |k: &str| clean(w.get(k).and_then(|x| x.as_str()).unwrap_or("-"));
     let id = w.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
@@ -505,129 +520,141 @@ fn print_worker(w: &serde_json::Map<String, Value>) {
             > 0
     });
     if f("state") == "idle" {
-        println!("worker {id}:   {} idle since {}", f("product"), f("since"));
+        println!(
+            "worker {id}:   {}",
+            msg::status_worker_idle(lang, f("product"), f("since"))
+        );
         if let Some(t) = slot_totals {
-            println!("            so far: {}", totals_line(t));
+            println!("            so far: {}", totals_line(lang, t));
         }
         return;
     }
     println!(
-        "worker {id}:   {} {} on {} since {}",
-        f("product"),
-        f("state"),
-        f("task"),
-        f("since")
+        "worker {id}:   {}",
+        msg::status_worker_busy(lang, f("product"), f("state"), f("task"), f("since"))
     );
     // A `none` workspace has no branch and no shell.
     if w.get("workspace").and_then(|x| x.as_str()) == Some("none") {
         println!(
-            "            workspace none: empty private directory {} (no repository, no shell)",
-            f("worktree")
+            "            workspace none: {}",
+            msg::status_no_workspace(lang, f("worktree"))
         );
     } else if w.get("workspace").and_then(|x| x.as_str()) == Some("bundle") {
         // Another account's code task.
-        println!("            workspace: bundle (write-only)");
+        println!("            workspace: {}", msg::status_bundle(lang));
         println!(
-            "            branch {}, worktree {} (removed when the run ends)",
-            f("branch"),
-            f("worktree")
+            "            {}",
+            msg::status_branch_removed(lang, f("branch"), f("worktree"))
         );
     } else {
         println!(
-            "            branch {}, worktree {}",
-            f("branch"),
-            f("worktree")
+            "            {}",
+            msg::status_branch(lang, f("branch"), f("worktree"))
         );
     }
-    match w.get("profile").and_then(|p| p.as_object()) {
-        None => println!("            permissions: not set yet"),
+    let permissions = match w.get("profile").and_then(|p| p.as_object()) {
+        None => msg::status_permissions_unset(lang),
         Some(p) => {
             let n = |k: &str| p.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
-            println!(
-                "            permissions: shell {}, {} allowed command(s), {} network domain(s)",
-                if p.get("shell").and_then(|x| x.as_bool()) == Some(true) {
-                    "on (sandboxed)"
-                } else {
-                    "off"
-                },
-                n("commands"),
-                n("domains")
-            );
+            let shell = if p.get("shell").and_then(|x| x.as_bool()) == Some(true) {
+                msg::status_shell_on(lang)
+            } else {
+                msg::status_shell_off(lang)
+            };
+            msg::status_permissions(lang, shell, n("commands"), n("domains"))
         }
-    }
+    };
+    println!("            permissions: {permissions}");
     let n = |k: &str| w.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
     println!(
-        "            refused so far: {} (let through by the hook: {})",
-        n("refused"),
-        n("allowed")
+        "            refused so far: {}",
+        msg::status_refused_calls(lang, n("refused"), n("allowed"))
     );
     if let Some(u) = w.get("usage").filter(|u| u.is_object()) {
-        println!("            used so far: {}", usage_line(u));
+        println!("            used so far: {}", usage_line(lang, u));
     }
     // Checkpoints and continuation.
     if let Some(n) = w.get("continuedFrom").and_then(|x| x.as_i64()) {
-        println!("            continued from attempt {n}'s checkpoint");
+        println!("            {}", msg::status_continued(lang, n));
     }
     if let Some(cp) = w.get("checkpoints").filter(|c| c.is_object()) {
+        let place = if cp["lastPushed"].as_bool() == Some(true) {
+            msg::status_pushed(lang)
+        } else {
+            msg::status_only_here(lang)
+        };
         println!(
-            "            checkpoints: {}, last {} ({})",
-            cp["count"].as_u64().unwrap_or(0),
-            clean(cp["lastAt"].as_str().unwrap_or("?")),
-            if cp["lastPushed"].as_bool() == Some(true) {
-                "pushed"
-            } else {
-                "on this computer only"
-            }
+            "            checkpoints: {}",
+            msg::status_checkpoints(
+                lang,
+                cp["count"].as_u64().unwrap_or(0),
+                clean(cp["lastAt"].as_str().unwrap_or("?")),
+                place
+            )
         );
     }
     // A worker waiting for an approval.
     if let Some(a) = w.get("approval").filter(|a| a.is_object()) {
         println!(
-            "            waiting for approval request {} ({} risk, {}) since {} (at most {} s; the worker stays started)",
-            a["id"].as_i64().unwrap_or(0),
-            clean(a["risk"].as_str().unwrap_or("?")),
-            clean(a["rule"].as_str().unwrap_or("?")),
-            clean(a["waitingSince"].as_str().unwrap_or("?")),
-            a["waitSecs"].as_u64().unwrap_or(0)
+            "            {}",
+            msg::status_waiting_approval(
+                lang,
+                a["id"].as_i64().unwrap_or(0),
+                clean(a["risk"].as_str().unwrap_or("?")),
+                clean(a["rule"].as_str().unwrap_or("?")),
+                clean(a["waitingSince"].as_str().unwrap_or("?")),
+                a["waitSecs"].as_u64().unwrap_or(0)
+            )
         );
     }
     // A worker waiting for an answer.
     if let Some(q) = w.get("question").filter(|q| q.is_object()) {
         println!(
-            "            waiting for the answer to question {} since {} (at most {} s; the worker stays started)",
-            q["id"].as_i64().unwrap_or(0),
-            clean(q["waitingSince"].as_str().unwrap_or("?")),
-            q["waitSecs"].as_u64().unwrap_or(0)
+            "            {}",
+            msg::status_waiting_answer(
+                lang,
+                q["id"].as_i64().unwrap_or(0),
+                clean(q["waitingSince"].as_str().unwrap_or("?")),
+                q["waitSecs"].as_u64().unwrap_or(0)
+            )
         );
     }
 }
 
+/// The tokens by kind of a `tokens` object.
+fn tokens_text(lang: Lang, k: &Value) -> String {
+    let n = |key: &str| k[key].as_u64().unwrap_or(0);
+    msg::status_tokens(
+        lang,
+        n("total"),
+        n("input"),
+        n("output"),
+        n("cacheRead"),
+        n("cacheWrite"),
+    )
+}
+
 /// Tokens by kind, cost and tasks of a `totals` object.
-fn totals_line(t: &Value) -> String {
+fn totals_line(lang: Lang, t: &Value) -> String {
     let n = |v: &Value| v.as_u64().unwrap_or(0);
-    let k = &t["tokens"];
-    format!(
-        "{} tokens ({} input, {} output, {} cache read, {} cache write), ${:.4}{}; {} done, {} released, {} other",
-        n(&k["total"]),
-        n(&k["input"]),
-        n(&k["output"]),
-        n(&k["cacheRead"]),
-        n(&k["cacheWrite"]),
-        t["costUsd"].as_f64().unwrap_or(0.0),
-        match n(&t["costUnknownTasks"]) {
-            0 => String::new(),
-            u => format!(" (+{u} task(s) of unknown cost)"),
-        },
+    let cost = format!("${:.4}", t["costUsd"].as_f64().unwrap_or(0.0));
+    let cost = match n(&t["costUnknownTasks"]) {
+        0 => cost,
+        u => msg::status_cost_and_unknown(lang, cost, u),
+    };
+    msg::status_totals(
+        lang,
+        tokens_text(lang, &t["tokens"]),
+        cost,
         n(&t["tasksDone"]),
         n(&t["tasksReleased"]),
-        n(&t["tasksOther"])
+        n(&t["tasksOther"]),
     )
 }
 
 /// A task's usage so far.
-fn usage_line(u: &Value) -> String {
+fn usage_line(lang: Lang, u: &Value) -> String {
     let n = |v: &Value| v.as_u64().unwrap_or(0);
-    let k = &u["tokens"];
     let models: Vec<String> = u["models"]
         .as_array()
         .into_iter()
@@ -635,29 +662,24 @@ fn usage_line(u: &Value) -> String {
         .filter_map(|m| m["model"].as_str().map(crate::login::clean))
         .collect();
     let limit = match (u["maxTokens"].as_u64(), u["maxCostUsd"].as_f64()) {
-        (None, None) => "no limit".to_string(),
+        (None, None) => msg::status_no_limit(lang),
         (t, c) => {
             let mut v = Vec::new();
             if let Some(t) = t {
-                v.push(format!("at most {t} tokens"));
+                v.push(msg::status_token_limit(lang, t));
             }
             if let Some(c) = c {
-                v.push(format!("at most ${c:.4}"));
+                v.push(msg::status_cost_limit(lang, format!("${c:.4}")));
             }
             v.join(", ")
         }
     };
-    format!(
-        "{} tokens ({} input, {} output, {} cache read, {} cache write), cost {}, {} model call(s), {} s, model(s) {}; {}",
-        n(&k["total"]),
-        n(&k["input"]),
-        n(&k["output"]),
-        n(&k["cacheRead"]),
-        n(&k["cacheWrite"]),
+    msg::status_usage(
+        lang,
+        tokens_text(lang, &u["tokens"]),
         match u["costUsd"].as_f64() {
             Some(c) => format!("${c:.4}"),
-            None => "unknown (a model has no price; add [prices.\"<model>\"] to the runner settings)"
-                .into(),
+            None => msg::status_cost_unknown(lang),
         },
         n(&u["requests"]),
         n(&u["durationSecs"]),
@@ -666,7 +688,7 @@ fn usage_line(u: &Value) -> String {
         } else {
             models.join(", ")
         },
-        limit
+        limit,
     )
 }
 
@@ -677,8 +699,11 @@ mod version_line_tests {
 
     #[test]
     fn the_version_line_says_what_the_running_runner_was_told() {
-        assert_eq!(version_line(None), format!("version:    {VERSION}"));
-        let of = |c: Value| version_line(Some(&json!({ "clientVersion": c })));
+        assert_eq!(
+            version_line(Lang::En, None),
+            format!("version:    {VERSION}")
+        );
+        let of = |c: Value| version_line(Lang::En, Some(&json!({ "clientVersion": c })));
         assert_eq!(
             of(json!({ "state": "ok", "version": VERSION })),
             format!("version:    {VERSION} (accepted)")
@@ -703,7 +728,7 @@ mod version_line_tests {
 /// model; shown here, never charged to the task's budget), and every task whose landing or
 /// landing record this process gave up on. No lines while the relay has done nothing. Text
 /// cleaned of control characters. Pure.
-pub fn relay_lines(v: &serde_json::Value) -> Vec<String> {
+pub fn relay_lines(lang: Lang, v: &serde_json::Value) -> Vec<String> {
     use crate::runner::relay::{LANDING_FAILED_HERE, RECORD_FAILED_HERE};
     let s = |x: &serde_json::Value| crate::login::clean(x.as_str().unwrap_or("?"));
     if let Some(off) = v["relayOff"].as_str() {
@@ -714,20 +739,19 @@ pub fn relay_lines(v: &serde_json::Value) -> Vec<String> {
     if held == 0 && steps.is_empty() {
         return Vec::new();
     }
-    let mut out = vec![format!(
-        "relay:      {held} result{} held for a person of this account (confirm or reject on the task page)",
-        if held == 1 { "" } else { "s" }
-    )];
+    let held = match held {
+        1 => msg::relay_held_one(lang, held),
+        n => msg::relay_held(lang, n),
+    };
+    let mut out = vec![format!("relay:      {held}")];
     if let Some(r) = steps.iter().rev().find(|e| e["step"] == "review") {
         let tokens = match r["tokens"].as_i64() {
-            Some(n) => format!("{n} tokens"),
-            None => "tokens not reported".into(),
+            Some(n) => msg::relay_tokens(lang, n),
+            None => msg::relay_tokens_unknown(lang),
         };
         out.push(format!(
-            "review:     last {} {} at {} ({tokens}; the issuer's own use, not charged to the task budget)",
-            s(&r["task"]),
-            s(&r["result"]),
-            s(&r["at"])
+            "review:     {}",
+            msg::relay_review(lang, s(&r["task"]), s(&r["result"]), s(&r["at"]), tokens)
         ));
     }
     for e in &steps {
@@ -737,9 +761,8 @@ pub fn relay_lines(v: &serde_json::Value) -> Vec<String> {
             _ => continue,
         };
         out.push(format!(
-            "{label}{} {what} at {} (gave up for this run; a restart tries again)",
-            s(&e["task"]),
-            s(&e["at"])
+            "{label}{}",
+            msg::relay_gave_up(lang, s(&e["task"]), what, s(&e["at"]))
         ));
     }
     out
@@ -784,7 +807,7 @@ mod relay_lines_tests {
             ],
             ..Status::default()
         };
-        let lines = relay_lines(&serde_json::to_value(&st).unwrap());
+        let lines = relay_lines(Lang::En, &serde_json::to_value(&st).unwrap());
         assert_eq!(
             lines,
             [
@@ -798,13 +821,15 @@ mod relay_lines_tests {
 
     #[test]
     fn the_status_has_no_relay_lines_before_the_relay_did_anything() {
-        assert!(relay_lines(&serde_json::to_value(Status::default()).unwrap()).is_empty());
+        assert!(
+            relay_lines(Lang::En, &serde_json::to_value(Status::default()).unwrap()).is_empty()
+        );
         let st = Status {
             relay_held: 1,
             ..Status::default()
         };
         assert_eq!(
-            relay_lines(&serde_json::to_value(&st).unwrap()),
+            relay_lines(Lang::En, &serde_json::to_value(&st).unwrap()),
             ["relay:      1 result held for a person of this account (confirm or reject on the task page)"]
         );
         let st = Status {
@@ -812,7 +837,7 @@ mod relay_lines_tests {
             ..Status::default()
         };
         assert_eq!(
-            relay_lines(&serde_json::to_value(&st).unwrap())[1],
+            relay_lines(Lang::En, &serde_json::to_value(&st).unwrap())[1],
             "review:     last core#2 fail at 2026-12-07T10:00:00.000Z (tokens not reported; the issuer's own use, not charged to the task budget)"
         );
     }
@@ -824,7 +849,7 @@ mod relay_lines_tests {
             ..Status::default()
         };
         assert_eq!(
-            relay_lines(&serde_json::to_value(&st).unwrap()),
+            relay_lines(Lang::En, &serde_json::to_value(&st).unwrap()),
             ["relay:      bundle relay off: its state file /w/relay/state.json is unreadable: it does not parse"]
         );
     }
@@ -908,10 +933,11 @@ mod status_json_tests {
             v["clientVersion"],
             json!({ "state": "ok", "version": crate::api::VERSION, "minimum": null, "since": null })
         );
-        assert_eq!(too_old_line(&v), None);
+        assert_eq!(too_old_line(Lang::En, &v), None);
         // The version said is the runner's own; a minimum that is no version is not shown.
         let old = |minimum: &str| {
             too_old_line(
+                Lang::En,
                 &json!({ "clientVersion": { "state": "too_old", "version": "0.0.9",
                 "minimum": minimum, "since": "2026-11-25T10:00:00.000Z" } }),
             )

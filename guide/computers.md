@@ -327,7 +327,9 @@ system. To choose one yourself, set `COSMEA_LANG` to `en`, `ko` or `ja`:
 
     COSMEA_LANG=ko cosmea --help
 
-Only the help is translated. Everything else that the program prints is English.
+The explanations in `cosmea doctor`, `cosmea status` and `cosmea runner status` follow the same
+choice. The labels at the start of a line, words like `ok` and `FAILED`, and `--json` stay English.
+So does everything else that the program prints, such as errors and logs.
 
 ## Take a computer off the board
 

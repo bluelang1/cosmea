@@ -1,0 +1,198 @@
+too_old_minimum: this server needs cosmea <minimum> or newer (this is cosmea <version>): update cosmea, then run the command again
+too_old_unknown: this server needs a newer cosmea (this is cosmea <version>): update cosmea, then run the command again
+report_server_unknown: not known
+report_none_failed: no required check failed
+report_failed: <n> required check(s) failed
+timed_out: not read (it timed out)
+no_server: no server is known
+run_quoted: run `<command> '<path>'`
+run_with_path: run `<command>` with the path <path>
+run_login: run `cosmea login --server <server>`
+no_config_folder: there is no config folder: HOME, XDG_CONFIG_HOME and COSMEA_CONFIG_DIR are not set
+no_config_folder_fix: set HOME, or set COSMEA_CONFIG_DIR to a folder of yours
+no_config_folder_skipped: not looked at (there is no config folder)
+cannot_inspect: cannot inspect <path>: <error>
+make_readable: make <path> readable by you
+not_a_folder: <path> is not a plain folder (a symbolic link is refused)
+not_a_file: <path> is not a plain file (a symbolic link is refused)
+replace_with_folder: replace <path> with a plain folder
+replace_with_file: replace <path> with a plain file
+another_users: <path> belongs to another user
+make_it_yours: make <path> yours, or set COSMEA_CONFIG_DIR to a folder of yours
+open_to_others: <path> can be used by other users (mode <mode>)
+written_by_others: <path> can be written by other users
+not_signed_in_yet: not signed in yet (there is no <folder>)
+folder_closed: <folder> is closed to other users
+server_option_bad: --server is not a server's address (https, plain http only to this computer; no user name, password or path)
+server_option_fix: give the server's address, like --server https://board.example.com
+signed_in_to: signed in to <server>
+token_in_file: the token is in the credentials file <path>
+token_in_store: the token is in the <store>
+not_signed_in: not signed in
+not_signed_in_to: not signed in to <server>
+not_signed_in_anywhere: not signed in to any server
+several_servers: signed in to several servers (<servers>): choose one with --server
+several_servers_fix: run `cosmea doctor --server <address>` with one of them
+credentials_fix: correct or remove the file, then <login> if the sign-in is gone
+is_a_link: it is a symbolic link
+is_not_a_file: it is not a plain file
+is_written_by_others: it can be written by other users
+folder_written_by_others: its folder can be written by other users
+close_the_folder: close the folder of <path> to other users
+not_valid_at: it is not valid (line <line>, column <column>)
+not_valid_or_readable: it is not valid, or it cannot be read
+see_the_message: <run> to see the full message (it can quote the file), then correct the file
+settings_valid: <path> is valid
+settings_missing: there is no settings file <path>
+settings_missing_fix: give --config a file that exists, or make <path>
+settings_default: no settings file (defaults); looked for <path>
+settings_unusable: the settings file <path> cannot be used: <why>
+no_https: HTTPS cannot be set up
+no_answer_in_time: it did not answer in time
+cannot_connect: cannot connect
+request_failed: the request failed
+version_status: it answered <status> to /version
+version_not_a_boards: its /version is not that of a board server
+server_answers: <server> answers (<version>)
+version_is: version <version>
+version_not_read: version not read
+server_fix: check the server's address and your network, then run `cosmea doctor` again
+minimum_unknown: the server's minimum is not known
+server_silent: the server did not answer
+refused_as_old: the server refuses cosmea <version> as too old
+refused_version: the server refuses this version of cosmea
+token_refused: <server>: it no longer accepts this computer's token (HTTP <status>)
+no_account: <server>: it gave no account (HTTP <status>)
+no_answer_to_me: <server> gave no answer to /v1/me
+not_an_account: <server> did not answer with an account
+account_on: <name> (<role>), this computer is "<computer>"
+version_no_minimum: cosmea <version> (the server sets no minimum)
+version_odd_minimum: cosmea <version>; the server's minimum is not a version
+version_too_old: cosmea <version> is older than the server's minimum <minimum>
+version_new_enough: cosmea <version> (the server needs <minimum> or newer)
+runner_silent: the runner did not answer
+runner_none: no runner is running on this computer
+runner_running: a runner is running (cosmea <version>, <said>)
+runner_accepted: accepted by the server
+runner_too_old: refused by the server as too old: update cosmea and restart the runner
+runner_unsaid: it does not say if the server accepts it
+an_empty_entry: an empty entry (the current folder)
+a_relative_entry: the relative entry "<entry>"
+found_through: <name> is found through <what> of PATH; it was not started
+remove_from_path: remove <what> from PATH
+remove_or_move: remove <entry> from PATH (or move the program to a folder only you can write)
+not_inspected: <path> cannot be inspected; it was not started
+make_readable_or: make <path> readable, or <avoid>
+another_user_can_change: <program> was not started: <path> belongs to another user, who can change it
+install_as_yourself: install <name> as your own user, or <avoid>
+everybody_can_change: <program> was not started: every user of this computer can change <path>
+not_found: not found
+output_too_long: its output was over 16 KiB
+ended_with_an_error: it exited with an error
+it_timed_out: it timed out
+could_not_be_run: it could not be run
+answer_unclear: its answer does not say it
+no_version_in_line: its first line holds none
+version_not_read_why: version not read (<why>)
+product_signed_in: signed in
+product_signed_out: not signed in
+product_sign_in_unknown: sign-in state not read (<why>)
+product_maybe_signed_out: not signed in (or not readable)
+gemini_sign_in_unknown: sign-in state not read (Gemini CLI has no command for it)
+product_line: <program>, <version>, <sign_in>
+group_can_change: <line>; the group of <path> can change it
+accept_not_read: not read: the runner would not start with this settings file (see settings)
+accept_no_settings: no other account's tasks, only this account's own (no settings file: the default, [accept] scope = "own")
+accept_own: no other account's tasks, only this account's own (the default, [accept] scope = "own")
+accept_needs: [accept] scope = "any" takes other accounts' tasks only with a model sign-in kind that is read and is not a personal subscription (an API key, cloud credentials or a Team/Enterprise plan), and never on Windows
+accept_kind: model sign-in kind here: <kind> (<how>)
+accept_kind_not_read: model sign-in kind here: not read (claude was not started)
+accept_meets: <needs>; <kind>; this computer meets it: takes <takes>
+accept_does_not_meet: <needs>; <kind>; this computer does not meet it: takes <takes>
+accept_not_taken: <line>; not taken: <reasons>
+memory_unknown: the free memory could not be read
+memory_pool: suggested pool_max: <n> (<why>)
+pool_why: <cores> cores, <free> free, <per_worker> per worker after <reserved> for the system, at most <cap>; the provider's usage limit, not memory, is usually the real ceiling
+pool_unknown: unknown
+container_timed_out: the container runtime timed out
+container_host_mode: not asked for ([isolation] mode is "host")
+container_no_settings: not asked for (no settings read)
+container_fix: start the Docker-compatible runtime (or install one), or set [isolation] mode = "host"
+docker_missing: the docker program of the settings ([isolation] docker) is not found
+docker_elsewhere: set [isolation] docker to a program in a folder only you can write
+docker_too_long: the docker program printed more than 16 KiB
+docker_timed_out: the docker program did not answer in time
+docker_not_run: the docker program could not be run
+docker_context_failed: docker context inspect failed
+docker_not_local: the docker daemon is not local (DOCKER_HOST or the docker context names a remote one)
+docker_silent: the docker daemon did not answer (is it running?)
+container_answers: <program> answers (<version>)
+container_version: server version <version>
+container_version_not_read: server version not read
+service_not_installed: not installed (optional: `cosmea runner service install` starts the runner at sign-in)
+service_none: no user service on this system
+service_unknown_user: not looked at (this program or its user is not known)
+service_root: not looked at (root has no user service)
+service_not_looked_at: not looked at: <error>
+service_installed: installed (<kind>, <state>): <unit>
+service_problem: <line>; <problem>
+unit_not_ours: the unit is not one cosmea wrote: run install again
+unit_program_missing: the program the unit starts is missing: run install again
+unit_differs: the unit differs from what install would write now: run install again
+unit_refused: install would refuse now: <error>
+service_fix: run `cosmea runner service install --server <server>` again (or `cosmea runner service uninstall --server <server>`)
+status_no_runner: no runner is running for <server> on this computer
+status_accepted: accepted
+status_refused: refused: <why>
+status_unsaid: the running runner does not say if it is accepted
+status_other_version: the running runner is still cosmea <version>, <said>
+status_refused_since: since <since>: <why>; no work is taken
+status_runner: <runner> (pid <pid>, account <account>)
+status_not_read: not read
+status_accepts: <takes> (model sign-in kind: <kind>)
+status_kind_not_read: not read by this runner (it reads it only to take other accounts' tasks; `cosmea doctor` shows the sign-in)
+status_workers_off: off
+status_pool: <busy> busy, <idle> idle (pool_min <min>, pool_max <max>; suggested pool_max <suggested>)
+status_limited: <product> is at its usage limit until <until>
+status_no_worker: none open (no task waiting)
+status_worker_idle: <product> idle since <since>
+status_worker_busy: <product> <state> on <task> since <since>
+status_no_workspace: empty private directory <folder> (no repository, no shell)
+status_bundle: bundle (write-only)
+status_branch: branch <branch>, worktree <worktree>
+status_branch_removed: branch <branch>, worktree <worktree> (removed when the run ends)
+status_permissions_unset: not set yet
+status_permissions: shell <shell>, <commands> allowed command(s), <domains> network domain(s)
+status_shell_on: on (sandboxed)
+status_shell_off: off
+status_refused_calls: <refused> (let through by the hook: <allowed>)
+status_continued: continued from attempt <attempt>'s checkpoint
+status_checkpoints: <count>, last <last> (<place>)
+status_pushed: pushed
+status_only_here: on this computer only
+status_waiting_approval: waiting for approval request <id> (<risk> risk, <rule>) since <since> (at most <secs> s; the worker stays started)
+status_waiting_answer: waiting for the answer to question <id> since <since> (at most <secs> s; the worker stays started)
+status_tokens: <total> tokens (<input> input, <output> output, <cache_read> cache read, <cache_write> cache write)
+status_totals: <tokens>, <cost>; <done> done, <released> released, <other> other
+status_cost_and_unknown: <cost> (+<tasks> task(s) of unknown cost)
+status_cost_unknown: unknown (a model has no price; add [prices."<model>"] to the runner settings)
+status_usage: <tokens>, cost <cost>, <calls> model call(s), <secs> s, model(s) <models>; <limit>
+status_no_limit: no limit
+status_token_limit: at most <tokens> tokens
+status_cost_limit: at most <cost>
+status_cleanup: <worktrees> worktree(s) removed, <branches> branch(es) deleted, <kept> kept (not merged or pushed), <tampered> tampered removed
+status_kept: branch <branch> of <task> (<hours> h since its task ended; the only copy of its work: delete it with git when no longer wanted)
+status_tampered: <task> kept for inspection (<hours> h old; do not open it with git)
+relay_held_one: <n> result held for a person of this account (confirm or reject on the task page)
+relay_held: <n> results held for a person of this account (confirm or reject on the task page)
+relay_tokens: <n> tokens
+relay_tokens_unknown: tokens not reported
+relay_review: last <task> <result> at <at> (<tokens>; the issuer's own use, not charged to the task budget)
+relay_gave_up: <task> <what> at <at> (gave up for this run; a restart tries again)
+task_not_a_checkout: <path> (not a git checkout now)
+task_no_branch: none yet (the task has no result with a branch)
+task_branch_withheld: not shown (the result names one that is not a plain branch name)
+task_commit_withheld: not shown (the result names one that is not a commit id)
+task_remote_withheld: not shown (the result names one that is not a plain remote address)
+task_no_remote: none (the task has no result with a remote)
+task_fork_note: the branch of a fork task is on the remote its result names, not in this checkout

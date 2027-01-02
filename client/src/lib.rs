@@ -22,6 +22,7 @@ pub mod help_i18n;
 pub mod init;
 pub mod login;
 pub mod mcp;
+pub mod msg_i18n;
 pub mod runner;
 pub mod server;
 #[cfg(unix)]

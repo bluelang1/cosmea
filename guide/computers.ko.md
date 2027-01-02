@@ -322,7 +322,10 @@ Cosmea는 가격을 전혀 모릅니다. 비용 한도를 쓰려면 Claude Code�
 
     COSMEA_LANG=ko cosmea --help
 
-번역된 것은 도움말뿐입니다. 프로그램이 출력하는 그 밖의 모든 것은 영어입니다.
+`cosmea doctor`, `cosmea status`, `cosmea runner status`의 설명도 같은 언어로 나옵니다. 줄 맨 앞의
+이름, `ok`나 `FAILED` 같은 단어, `--json`은 영어 그대로입니다. 오류와 로그처럼 프로그램이 출력하는
+그 밖의 모든 것도 영어입니다. 이 안내서의 출력 예시는 영어이지만, 화면에서는 설명 부분이 한국어로
+나옵니다.
 
 ## 보드에서 컴퓨터 빼기
 

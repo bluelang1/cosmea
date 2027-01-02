@@ -1106,12 +1106,20 @@ fn status_says_what_is_installed_and_whether_it_is_current() {
         host.path_var = Some(std::env::join_paths([&moved, &w.root.join("bin")]).unwrap());
         let i = inspect(&host, &m, SERVER, None);
         assert!(!i.up_to_date);
-        assert!(i.problem.unwrap().contains("differs"));
+        assert!(i
+            .problem
+            .unwrap()
+            .get(cosmea::help_i18n::Lang::En)
+            .contains("differs"));
 
         // Changed by hand.
         let text = fs::read_to_string(&p.unit.path).unwrap();
         fs::write(&p.unit.path, format!("{text}\n")).unwrap();
-        assert!(look().problem.unwrap().contains("differs"));
+        assert!(look()
+            .problem
+            .unwrap()
+            .get(cosmea::help_i18n::Lang::En)
+            .contains("differs"));
         fs::write(&p.unit.path, "something else").unwrap();
         let i = look();
         assert!(i.installed && !i.up_to_date && i.target.is_none());

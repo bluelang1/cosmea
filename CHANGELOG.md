@@ -11,9 +11,15 @@ commands, settings, the API and the database schema may change between versions.
 - **User guide.** [`guide/`](guide/README.md) shows how to use Cosmea step by step, in English,
   Korean and Japanese: the first task, posting tasks, reviewing results, setting computers up,
   working with other accounts, and troubleshooting.
+- **Reports in Korean and Japanese.** `cosmea doctor`, `cosmea status` and `cosmea runner status`
+  (with `--task` too) explain themselves in the language that `COSMEA_LANG` or the locale picks,
+  as `--help` does. Labels, check names, states, `--json` and errors stay English, and the
+  English text is unchanged.
 
 ### Fixed
 
+- **`cosmea doctor`: an e-mail address at the end of a sentence.** The report hides e-mail
+  addresses in the texts it shows; one directly followed by a full stop was shown.
 - **Skill and client README.** The skill no longer says that an account cannot review work its
   own runner did on its own task, and says that a tag in `baseRef` is written `refs/tags/…`. The
   `bundle` example in `client/README.md` has the `push` line that the settings require.

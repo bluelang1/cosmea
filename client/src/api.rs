@@ -34,14 +34,7 @@ pub const PROBE_WAIT_MAX: Duration = Duration::from_secs(60);
 /// What is said about the refusal: text of this client only, and `minimum` when it is a
 /// version ([`valid_minimum`]). `version`: the refused client's own.
 pub fn too_old_text(version: &str, minimum: Option<&str>) -> String {
-    match minimum.and_then(valid_minimum) {
-        Some(m) => format!(
-            "this server needs cosmea {m} or newer (this is cosmea {version}): {TOO_OLD_TEXT}"
-        ),
-        None => {
-            format!("this server needs a newer cosmea (this is cosmea {version}): {TOO_OLD_TEXT}")
-        }
-    }
+    crate::msg_i18n::too_old(crate::help_i18n::Lang::En, version, minimum)
 }
 
 /// `text` when it is 1-4 dot-separated groups of 1-9 ASCII digits. The server's `minimum` is

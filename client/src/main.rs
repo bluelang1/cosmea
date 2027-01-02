@@ -618,7 +618,8 @@ mod runner_cli {
     ) -> Result<(), String> {
         let s = Settings::load(&settings_path(store, config)).ok();
         let server = server_of(store, server, s.as_ref())?;
-        control::show_status(&store.dir, &server, json, with_version).await
+        let lang = cosmea::help_i18n::lang_from_env();
+        control::show_status(&store.dir, &server, json, with_version, lang).await
     }
 
     /// `cosmea runner status --task <team>#<n>`: the settings must be readable (they are where
@@ -644,7 +645,7 @@ mod runner_cli {
         if json {
             println!("{}", found.json());
         } else {
-            for l in found.lines() {
+            for l in found.lines(cosmea::help_i18n::lang_from_env()) {
                 println!("{l}");
             }
         }
@@ -691,7 +692,10 @@ async fn run(cli: Cli) -> Result<(), String> {
             server,
             config,
             json,
-        } => cosmea::doctor::command(store(), server, config, json).await,
+        } => {
+            let lang = cosmea::help_i18n::lang_from_env();
+            cosmea::doctor::command(store(), server, config, json, lang).await
+        }
         #[cfg(unix)]
         Command::Init {
             server,

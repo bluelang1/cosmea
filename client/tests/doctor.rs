@@ -335,6 +335,14 @@ fn assert_absent(markers: &[&str], what: &str, text: &str) {
     }
 }
 
+/// [`assert_absent`] in the text of `r` in every language.
+fn assert_absent_in_text(markers: &[&str], r: &Report) {
+    use cosmea::help_i18n::Lang;
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
+        assert_absent(markers, "the text", &r.text_in(lang));
+    }
+}
+
 // ---- A real Barycenter (as in `min_version.rs`) ----
 
 fn pg_url() -> Option<String> {
@@ -602,7 +610,7 @@ async fn no_token_address_or_product_answer_is_printed() {
     for id in ["product_claude", "product_codex"] {
         assert!(check(&r, id).text.ends_with(", signed in"), "{}", r.text());
     }
-    assert_absent(&markers, "the text", &r.text());
+    assert_absent_in_text(&markers, &r);
     assert_absent(&markers, "the JSON", &r.json().to_string());
 
     for args in [&["doctor"][..], &["doctor", "--json"]] {
@@ -642,14 +650,14 @@ async fn a_broken_file_or_a_server_that_echoes_the_token_puts_no_secret_in_the_r
     ];
     let r = c.doctor().await;
     assert_eq!(check(&r, "account").state, State::Failed, "{}", r.text());
-    assert_absent(&markers, "the text", &r.text());
+    assert_absent_in_text(&markers, &r);
     for (file, text, id) in bad {
         let p = c.at("cfg").join(file);
         fs::write(&p, text).unwrap();
         chmod(&p, 0o600);
         let r = c.doctor().await;
         assert_eq!(check(&r, id).state, State::Failed, "{}", r.text());
-        assert_absent(&markers, "the text", &r.text());
+        assert_absent_in_text(&markers, &r);
         assert_absent(&markers, "the JSON", &r.json().to_string());
         let ran = c.cosmea(&["doctor"]).await;
         assert_eq!(ran.code, 1);
@@ -1052,7 +1060,7 @@ async fn a_product_that_prints_megabytes_does_not_grow_the_report() {
     assert!(started.elapsed() < Duration::from_secs(40));
     let text = r.text();
     assert!(text.len() < 6 * 1024, "{} bytes", text.len());
-    assert_absent(&["FLOOD"], "the text", &text);
+    assert_absent_in_text(&["FLOOD"], &r);
     assert!(
         check(&r, "product_claude").text.contains("over 16 KiB"),
         "{text}"
@@ -1140,8 +1148,7 @@ async fn of_a_hostile_version_line_only_a_version_is_shown() {
                 gemini.display()
             )
         );
-        let text = r.text();
-        assert_absent(&["@example.com", "NOTREAL", "MARKER"], "the text", &text);
+        assert_absent_in_text(&["@example.com", "NOTREAL", "MARKER"], &r);
     }
 }
 
@@ -1508,9 +1515,13 @@ async fn nothing_docker_says_or_its_address_holds_is_printed() {
         assert_eq!(s["state"], state, "{s}");
         assert!(s["text"].as_str().unwrap().ends_with(want), "{want}: {s}");
         assert_absent(&["MARKER", "10.0.0.5"], "the JSON", &ran.out);
-        let ran = c.cosmea_with(&["doctor"], &env).await;
-        assert_absent(&["MARKER", "10.0.0.5"], "the text", &ran.out);
-        assert_absent(&["MARKER", "10.0.0.5"], "stderr", &ran.err);
+        for lang in ["en", "ko", "ja"] {
+            let mut env = env.clone();
+            env.push(("COSMEA_LANG", OsStr::new(lang)));
+            let ran = c.cosmea_with(&["doctor"], &env).await;
+            assert_absent(&["MARKER", "10.0.0.5"], "the text", &ran.out);
+            assert_absent(&["MARKER", "10.0.0.5"], "stderr", &ran.err);
+        }
     }
 }
 
@@ -1547,8 +1558,13 @@ async fn refused_values_and_server_errors_are_not_quoted() {
     );
     // An address given by hand, refused with its password.
     let given = format!("http://u:{key}@board.example.com");
-    for args in [&["doctor", "--server", &given][..], &["doctor"]] {
-        let ran = c.cosmea(args).await;
+    let runs = [&["doctor", "--server", &given][..], &["doctor"]];
+    for (args, lang) in runs
+        .iter()
+        .flat_map(|args| ["en", "ko", "ja"].map(|lang| (*args, lang)))
+    {
+        let env = [("COSMEA_LANG", OsStr::new(lang))];
+        let ran = c.cosmea_with(args, &env).await;
         assert_eq!(ran.code, 1);
         assert_absent(&markers, "stdout", &ran.out);
         assert_absent(&markers, "stderr", &ran.err);
@@ -1633,6 +1649,63 @@ async fn runner_status_task_prints_the_local_path_without_a_runner_and_nothing_s
     assert_ne!(ran.code, 0);
     assert!(ran.err.contains("<team>#<n>"), "{}", ran.err);
     assert_eq!(rec.whats().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn runner_status_task_explains_in_the_language_asked_for() {
+    let t = json!({ "task": {
+        "seq": 12, "state": "review", "repository": "app", "workspace": "fork",
+        "result": { "branch": "--upload-pack=x", "commit": "0123abcd" },
+    }});
+    let (_rec, origin) = Recorder::serve(good_version(), (200, String::new(), t.to_string())).await;
+    let c = Computer::signed_in(&origin, FAKE_TOKEN);
+    let app = c.at("src-app");
+    fs::create_dir_all(&app).unwrap();
+    c.settings(&format!(
+        "server = \"{origin}\"\nteams = [\"core\"]\nproducts = [\"claude\"]\ntypes = [\"implement\"]\n\n[[repositories]]\nname = \"app\"\npath = \"{}\"\n",
+        app.display()
+    ));
+    let args = ["runner", "status", "--task", "core#12", "--json"];
+    let mut json = Vec::new();
+    for (lang, gone, branch, remote, note) in [
+        (
+            "en",
+            "not a git checkout now",
+            "not shown (the result names one that is not a plain branch name)",
+            "none (the task has no result with a remote)",
+            "the branch of a fork task is on the remote its result names, not in this checkout",
+        ),
+        (
+            "ko",
+            "지금은 git 체크아웃이 아닙니다",
+            "표시하지 않습니다(결과에 적힌 값이 일반적인 브랜치 이름이 아닙니다)",
+            "없습니다(작업에 원격이 있는 결과가 없습니다)",
+            "fork 작업의 브랜치는 이 체크아웃이 아니라 결과에 적힌 원격에 있습니다",
+        ),
+        (
+            "ja",
+            "現在は git のチェックアウトではありません",
+            "表示しません(結果にある値が通常のブランチ名ではありません)",
+            "ありません(タスクにリモートのある結果がありません)",
+            "fork タスクのブランチは、このチェックアウトではなく、結果にあるリモートにあります",
+        ),
+    ] {
+        let env = [("COSMEA_LANG", OsStr::new(lang))];
+        let ran = c.cosmea_with(&args[..4], &env).await;
+        assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+        assert_eq!(
+            ran.out,
+            format!(
+                "task: core#12\nrepository: app\npath: {} ({gone})\nbranch: {branch}\ncommit: 0123abcd\nremote: {remote}\nnote: {note}\n",
+                app.display()
+            )
+        );
+        let ran = c.cosmea_with(&args, &env).await;
+        assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+        json.push(ran.out);
+    }
+    assert!(json[0].contains("the branch of a fork task"), "{}", json[0]);
+    assert!(json.iter().all(|j| *j == json[0]), "{json:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
