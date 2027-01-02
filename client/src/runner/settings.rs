@@ -1442,6 +1442,57 @@ pub struct FirstFile {
     pub products: Vec<String>,
     pub types: Vec<String>,
     pub pool_max: u32,
+    pub repository: Option<RepoEntry>,
+}
+
+/// A `[[repositories]]` entry `cosmea init` writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoEntry {
+    pub name: String,
+    pub path: PathBuf,
+    /// What a worker may run in it (empty: nothing).
+    pub commands: Vec<String>,
+}
+
+impl RepoEntry {
+    /// The entry as the settings loader reads it, or the loader's refusal.
+    pub fn check(&self) -> Result<Repo, String> {
+        repo_of(&RawRepo {
+            name: Some(self.name.clone()),
+            remote: None,
+            path: self.path.clone(),
+            commands: self.commands.clone(),
+            network: Vec::new(),
+            deny_read: Vec::new(),
+            read: Vec::new(),
+        })
+    }
+
+    /// What to put after the settings text `old` to add this entry. Both texts are parsed here
+    /// before anybody gets it: the new one must say what `old` says and this entry, no more.
+    pub fn added_to(&self, old: &str) -> Result<String, String> {
+        let path = self
+            .path
+            .to_str()
+            .ok_or("repositories: the path is not UTF-8 text")?;
+        let mut want = Settings::parse(old)?;
+        want.repositories.push(self.check()?);
+        let added = format!(
+            "{}\n[[repositories]]\nname = {}\npath = {}\ncommands = {}\n",
+            if old.is_empty() || old.ends_with('\n') {
+                ""
+            } else {
+                "\n"
+            },
+            toml::Value::from(self.name.as_str()),
+            toml::Value::from(path),
+            toml::Value::from(self.commands.clone()),
+        );
+        if Settings::parse(&format!("{old}{added}"))? != want {
+            return Err("the settings would not say what was asked for".into());
+        }
+        Ok(added)
+    }
 }
 
 impl FirstFile {
@@ -1450,8 +1501,9 @@ impl FirstFile {
     pub fn text(&self) -> Result<String, String> {
         // As TOML values, so nothing in a name can end its string.
         let list = |v: &[String]| toml::Value::from(v.to_vec()).to_string();
-        let text = format!(
-            "# Written once by `cosmea init`, which never changes it again: edit it by hand.\n\
+        let mut text = format!(
+            "# Written by `cosmea init`, which later only adds a repository at the end, after a yes:\n\
+             # edit the rest by hand.\n\
              # Every setting: client/README.md, \"The runner\".\n\
              server = {}\n\
              # Teams to watch, products this computer offers, task types it takes.\n\
@@ -1481,8 +1533,50 @@ impl FirstFile {
         {
             return Err("the settings would not say what was asked for".into());
         }
+        if let Some(r) = &self.repository {
+            text += &r.added_to(&text)?;
+        }
         Ok(text)
     }
+}
+
+/// The rule for a repository's `path`.
+pub fn repository_path_ok(p: &Path) -> Result<(), String> {
+    if p.is_absolute() {
+        Ok(())
+    } else {
+        Err("must be absolute".into())
+    }
+}
+
+/// A `[[repositories]]` entry, checked (its path is looked at, not opened).
+fn repo_of(r: &RawRepo) -> Result<Repo, String> {
+    let names: Vec<String> = [&r.name, &r.remote]
+        .into_iter()
+        .flatten()
+        .map(|n| n.trim().to_string())
+        .collect();
+    if names.is_empty() {
+        return Err(format!(
+            "repositories: {} needs a name or a remote",
+            r.path.display()
+        ));
+    }
+    for n in &names {
+        repository_ok(n).map_err(|e| format!("repositories: {n:?}: {e}"))?;
+    }
+    repository_path_ok(&r.path)
+        .map_err(|e| format!("repositories: path {} {e}", r.path.display()))?;
+    let policy = policy_of(
+        &format!("repositories: {}", r.path.display()),
+        (&r.commands, &r.network, &r.deny_read, &r.read),
+    )?;
+    Ok(Repo {
+        names,
+        path: r.path.clone(),
+        available: is_available(&r.path),
+        policy,
+    })
 }
 
 /// The store's team id rule: 1-128 of `A-Z a-z 0-9 _ -` (also what makes a name safe in a
@@ -1789,40 +1883,11 @@ impl Settings {
         if raw.repositories.len() > MAX_REPOSITORIES / 2 {
             return Err(format!("repositories: at most {}", MAX_REPOSITORIES / 2));
         }
-        let mut repositories = Vec::new();
-        for r in &raw.repositories {
-            let names: Vec<String> = [&r.name, &r.remote]
-                .into_iter()
-                .flatten()
-                .map(|n| n.trim().to_string())
-                .collect();
-            if names.is_empty() {
-                return Err(format!(
-                    "repositories: {} needs a name or a remote",
-                    r.path.display()
-                ));
-            }
-            for n in &names {
-                repository_ok(n).map_err(|e| format!("repositories: {n:?}: {e}"))?;
-            }
-            if !r.path.is_absolute() {
-                return Err(format!(
-                    "repositories: path {} must be absolute",
-                    r.path.display()
-                ));
-            }
-            let available = is_available(&r.path);
-            let policy = policy_of(
-                &format!("repositories: {}", r.path.display()),
-                (&r.commands, &r.network, &r.deny_read, &r.read),
-            )?;
-            repositories.push(Repo {
-                names,
-                path: r.path.clone(),
-                available,
-                policy,
-            });
-        }
+        let repositories = raw
+            .repositories
+            .iter()
+            .map(repo_of)
+            .collect::<Result<Vec<Repo>, String>>()?;
         if !TURN_SECS.contains(&raw.turn_timeout_secs) {
             return Err(format!(
                 "turn_timeout_secs: {} to {}",
@@ -2517,7 +2582,56 @@ mod first_file_tests {
             products: v(&["claude"]),
             types: v(&["test", "implement"]),
             pool_max: 3,
+            repository: None,
         }
+    }
+
+    fn entry(name: &str, commands: &[&str]) -> RepoEntry {
+        RepoEntry {
+            name: name.into(),
+            path: "/nowhere/a \"b\"".into(),
+            commands: v(commands),
+        }
+    }
+
+    #[test]
+    fn an_added_repository_is_the_only_difference() {
+        let old = first().text().unwrap();
+        // With and without a last line end, and after an entry or a table.
+        for old in [
+            old.clone(),
+            old.trim_end().to_string(),
+            format!("{old}[review]\n"),
+            format!("{old}[[repositories]]\nname = \"x\"\npath = \"/x\""),
+        ] {
+            let e = entry("app", &["cargo test", "npm run lint"]);
+            let new = format!("{old}{}", e.added_to(&old).unwrap());
+            let (was, mut is) = (
+                Settings::parse(&old).unwrap(),
+                Settings::parse(&new).unwrap(),
+            );
+            assert_eq!(is.repositories.pop(), Some(e.check().unwrap()));
+            assert_eq!(was, is);
+        }
+    }
+
+    #[test]
+    fn an_entry_or_a_file_the_loader_refuses_is_not_added_to() {
+        let old = first().text().unwrap();
+        for bad in [entry("a b", &[]), entry("app", &["npm ci"]), entry("", &[])] {
+            assert!(bad.added_to(&old).is_err(), "{bad:?}");
+        }
+        let app = entry("app", &[]);
+        assert!(app.added_to(&format!("{old}nonsense = 1\n")).is_err());
+        // TOML has no way to add a table to a list written in one piece.
+        let inline = format!("{old}repositories = [{{ name = \"x\", path = \"/x\" }}]\n");
+        assert!(Settings::parse(&inline).is_ok());
+        assert!(app.added_to(&inline).is_err());
+        let full: String = (0..MAX_REPOSITORIES / 2)
+            .map(|n| format!("[[repositories]]\nname = \"r{n}\"\npath = \"/r{n}\"\n"))
+            .collect();
+        let why = app.added_to(&format!("{old}{full}")).unwrap_err();
+        assert!(why.contains("at most"), "{why}");
     }
 
     #[test]

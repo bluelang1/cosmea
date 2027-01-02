@@ -26,7 +26,7 @@ The Cosmea client, one program for macOS and Linux:
 | `cosmea runner stop [--server URL]` | Asks the running runner to stop (clean shutdown) |
 | `cosmea status [--server URL] [--config FILE] [--json]` | This program's version, then what `cosmea runner status` prints. macOS and Linux only |
 | `cosmea doctor [--server URL] [--config FILE] [--json]` | Looks at this computer's setup and says what to fix; changes nothing. macOS and Linux only; see "Checking the setup" below |
-| `cosmea init [--server URL] [--workers yes\|no] [--product P]… [--team T]… [--type T]… [--pool N] [--register P]… [--wrappers FOLDER] [--service yes\|no] [--yes] [--dry-run] [--no-browser]` | Sets this computer up: signs in when needed, writes a first `runner.toml` when there is none, registers cosmea with Claude Code, Codex and Gemini CLI, offers the runner as a service, then runs `doctor`. macOS and Linux only; see "Setting a computer up" below |
+| `cosmea init [--server URL] [--workers yes\|no] [--product P]… [--team T]… [--type T]… [--pool N] [--repository FOLDER] [--repository-name NAME] [--command COMMAND]… [--register P]… [--wrappers FOLDER] [--service yes\|no] [--yes] [--dry-run] [--no-browser]` | Sets this computer up: signs in when needed, writes a first `runner.toml` when there is none (to one that exists it only adds a repository, after a yes), registers cosmea with Claude Code, Codex and Gemini CLI, offers the runner as a service, then runs `doctor`. macOS and Linux only; see "Setting a computer up" below |
 | `cosmea mcp [--server URL] [--wrapper-version V]` | The board as an MCP server on stdin and stdout, started by an agent product's plugin: each JSON-RPC line becomes one `POST /mcp` to the stored server with the stored token. Lead side only; see "The MCP bridge" below |
 | `cosmea worker-mcp` | Hidden: the per-worker MCP server the agent program starts (stdio). Needs the one-time worker key the runner gives the worker; holds no token |
 | `cosmea version` | The version |
@@ -59,16 +59,26 @@ pressing Approve. Only approve a login you started yourself.
    (Enter: no), and if so with which product (only `claude` is available as a worker yet), for
    which teams (the server's list is shown), for which task types and how many at once per
    product (Enter: the suggestion, shown with its reasoning).
-3. `settings`: writes `runner.toml` (mode 0600) from these answers and shows it.
-4. `claude_code`, `codex`, `gemini`: registers cosmea with each agent product you say yes to
+3. `repository`: a folder the workers may work in (a git checkout, its absolute path; Enter:
+   none), its name (Enter: the folder's) and the commands a worker may run there, one per line.
+   An answer the settings would refuse is asked again. After three refused commands in a row
+   `init` keeps the accepted ones, says so and goes on; more can be added by editing the file.
+4. `settings`: writes `runner.toml` (mode 0600) from these answers and shows it.
+5. `claude_code`, `codex`, `gemini`: registers cosmea with each agent product you say yes to
    (Enter: no); see below.
-5. `service`: offers to start the runner now and at every login, as a service of this user
+6. `service`: offers to start the runner now and at every login, as a service of this user
    (Enter: no); see below.
-6. `doctor`: runs `cosmea doctor`. The exit code is an error when a check it requires failed, or
-   when a product you chose could not be registered with, or the service you chose could not be
-   installed.
+7. `doctor`: runs `cosmea doctor`. The exit code is an error when a check it requires failed, or
+   when a product you chose could not be registered with, a repository you chose could not be
+   added, or the service you chose could not be installed.
 
-A `runner.toml` that exists is never changed, and then nothing of 2 is asked: edit it by hand.
+A `runner.toml` that exists only ever gets a repository entry added at its end, and nothing of 2
+is asked. `init` shows the entry and asks (Enter: no); `--yes` with `--repository` is a yes. The
+rest of the file stays as it is: edit it by hand. Nothing is added when the file does not load,
+is a link, has a second name (a hard link), is read-only or belongs to another user, when it
+turns workers off, or when the folder or the name is in it already. A folder in cosmea's own
+settings folder is refused; the home folder, or one above it, needs a yes of its own and is
+refused with `--yes`. A running runner reads the added entry only after a restart.
 No file is written without workers, or while a team or a task type is missing. Running `init`
 again skips what is done. It never asks for a token or any other secret.
 
@@ -167,8 +177,15 @@ An option answers its question. When the input is not a terminal, `init` refuses
 also `--wrappers`, also when they are set up already. There is no way to accept the default answers. This stops accidents only: any program
 with a shell can pass the options. A sign-in still needs a person in the browser.
 
+A repository is the one choice `--yes` does not ask for: without `--repository` none is added. With
+it, the entry is added also to a `runner.toml` that exists, without a question. `--repository-name`
+and `--command` are refused without `--repository`, and `--repository` with `--workers no`. At a
+terminal, `--repository` answers the questions about the name and the commands too: without
+`--repository-name` the folder's name is used, and without `--command` no command is allowed.
+
     cosmea init --yes --server https://board.example.com --workers yes --product claude \
-      --team example-team --type implement --type test --pool 2 --register codex \
+      --team example-team --type implement --type test --pool 2 \
+      --repository /home/you/src/example-repo --command "cargo test" --register codex \
       --service no
 
 ## The MCP bridge (`cosmea mcp`)

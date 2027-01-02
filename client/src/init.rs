@@ -5,7 +5,8 @@
 //!
 //! - Every step prints a line ([`STEPS`], in that order), also a step that is skipped, with why.
 //! - It writes in cosmea's own folder only: what `cosmea login` writes, and `runner.toml`. A
-//!   `runner.toml` that is there (even a broken one, or a link) is never touched. A yes to the
+//!   `runner.toml` that is there only ever gets a repository entry at its end, shown first and
+//!   after a yes ([`repository`]); a broken one, or a link, is never touched. A yes to the
 //!   service also writes what `cosmea runner service install` writes; a service that is
 //!   installed is never changed.
 //! - No file of another product is edited: a product changes its own files, through its own
@@ -40,18 +41,21 @@ use products::Products;
 use service::Surroundings;
 
 mod products;
+mod repository;
 mod service_step;
 pub use crate::doctor::Product;
 pub use products::Limits;
+pub use repository::{NO_CHECKOUT, RESTART};
 
 /// Every step, in the order shown.
-pub const STEPS: [&str; 12] = [
+pub const STEPS: [&str; 13] = [
     "sign_in",
     "workers",
     "products",
     "teams",
     "types",
     "pool",
+    "repository",
     "settings",
     "claude_code",
     "codex",
@@ -59,6 +63,10 @@ pub const STEPS: [&str; 12] = [
     "service",
     "doctor",
 ];
+/// Where `repository` and `settings` are in [`STEPS`]. The steps from `workers` up to the first
+/// are asked for a new file only, those up to the second only when workers are offered.
+const REPOSITORY: usize = 6;
+const SETTINGS: usize = 7;
 
 /// The products a worker can run (those with a `runner::worker` adapter).
 pub const WORKER_PRODUCTS: [&str; 1] = ["claude"];
@@ -148,6 +156,10 @@ pub struct Flags {
     pub teams: Vec<String>,
     pub types: Vec<String>,
     pub pool: Option<u32>,
+    /// A repository's folder; its name (None: the folder's) and a worker's commands in it.
+    pub repository: Option<PathBuf>,
+    pub repository_name: Option<String>,
+    pub commands: Vec<String>,
     /// The products to register with: `claude`, `codex`, `gemini`, or `none` alone.
     pub register: Vec<String>,
     /// The folder Claude Code gets its plugin from, and Gemini CLI its extension.
@@ -186,16 +198,41 @@ pub enum Question {
     Teams,
     Types,
     Pool,
+    /// A repository's folder, its name, and one command a worker may run in it.
+    Repository,
+    RepositoryName,
+    RepositoryCommand,
+    /// Whether to add the repository to the settings file that is there.
+    RepositoryAdd,
+    /// Whether that repository may be the home folder.
+    RepositoryHome,
     /// Whether to register cosmea with this product.
     Register(Product),
     /// Whether to install the user service.
     Service,
 }
 
+/// Why a question has no answer, with the text `init` ends with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoAnswer {
+    /// Every try was refused. A question `init` can do without may go on.
+    Refused(String),
+    /// Ctrl-C, the end of the input, or an input that cannot be read: `init` ends.
+    Stopped(String),
+}
+
+impl From<NoAnswer> for String {
+    fn from(n: NoAnswer) -> String {
+        match n {
+            NoAnswer::Refused(why) | NoAnswer::Stopped(why) => why,
+        }
+    }
+}
+
 /// Who answers: the terminal, or a test.
 pub trait Ask {
     /// One line, as typed.
-    fn ask(&mut self, q: Question, prompt: &str) -> Result<String, String>;
+    fn ask(&mut self, q: Question, prompt: &str) -> Result<String, NoAnswer>;
 }
 
 /// The question on stdout, the answer from stdin. When both are terminals, a line editor reads
@@ -220,7 +257,7 @@ impl Terminal {
 }
 
 impl Ask for Terminal {
-    fn ask(&mut self, _: Question, prompt: &str) -> Result<String, String> {
+    fn ask(&mut self, _: Question, prompt: &str) -> Result<String, NoAnswer> {
         let mut out = std::io::stdout();
         if !self.editing {
             return ask_line(&mut std::io::stdin().lock(), &mut out, prompt);
@@ -301,7 +338,7 @@ fn ask_edited(
     editing: &mut bool,
     edit: &mut dyn FnMut(&str) -> Edited,
     plain: &mut dyn FnMut() -> LineRead,
-) -> Result<String, String> {
+) -> Result<String, NoAnswer> {
     let (head, last) = prompt.split_at(prompt.rfind('\n').map_or(0, |i| i + 1));
     ask_until_plain(out, &mut |out| {
         let _ = write!(out, "{head}");
@@ -332,7 +369,11 @@ enum Reader {
 /// is a line with a control character: the line is read as typed, without line editing, and an
 /// arrow key puts ESC `[` `D` (and the like) into it. A tab is kept: every answer is trimmed or
 /// split on white space.
-fn ask_line(input: &mut dyn BufRead, out: &mut dyn Write, prompt: &str) -> Result<String, String> {
+fn ask_line(
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    prompt: &str,
+) -> Result<String, NoAnswer> {
     ask_until_plain(out, &mut |out| {
         let _ = write!(out, "{prompt}");
         let _ = out.flush();
@@ -346,7 +387,7 @@ fn ask_line(input: &mut dyn BufRead, out: &mut dyn Write, prompt: &str) -> Resul
 fn ask_until_plain(
     out: &mut dyn Write,
     read: &mut dyn FnMut(&mut dyn Write) -> (LineRead, Reader),
-) -> Result<String, String> {
+) -> Result<String, NoAnswer> {
     let (mut left, mut not_text, mut control, mut control_plain) = (TRIES, false, false, false);
     loop {
         match read(out) {
@@ -370,20 +411,20 @@ fn ask_until_plain(
                 };
                 left -= 1;
                 if left == 0 {
-                    return Err(match (not_text, control, control_plain) {
+                    let why = match (not_text, control, control_plain) {
                         (true, true, _) => NO_PLAIN_ANSWER,
                         (true, false, _) => NO_TEXT_ANSWER,
                         (false, _, false) => NO_EDITED_ANSWER,
                         _ => NO_CONTROL_FREE_ANSWER,
-                    }
-                    .into());
+                    };
+                    return Err(NoAnswer::Refused(why.into()));
                 }
                 line(out, hint);
             }
             (Err(e), _) => {
                 // The error starts on a line of its own.
                 let _ = writeln!(out);
-                return Err(e);
+                return Err(NoAnswer::Stopped(e));
             }
         }
     }
@@ -424,8 +465,9 @@ fn unreadable(e: &std::io::Error) -> String {
 struct Nobody;
 
 impl Ask for Nobody {
-    fn ask(&mut self, _: Question, _: &str) -> Result<String, String> {
-        Err("a choice was not named as an option; nothing is asked with --yes".into())
+    fn ask(&mut self, _: Question, _: &str) -> Result<String, NoAnswer> {
+        let why = "a choice was not named as an option; nothing is asked with --yes";
+        Err(NoAnswer::Stopped(why.into()))
     }
 }
 
@@ -438,6 +480,9 @@ pub struct Given {
     teams: Option<Vec<String>>,
     types: Option<Vec<String>>,
     pool: Option<u32>,
+    repository: Option<settings::RepoEntry>,
+    /// Nothing is asked.
+    yes: bool,
     register: Option<Vec<Product>>,
     /// Links followed.
     wrappers: Option<String>,
@@ -510,6 +555,8 @@ pub fn check(f: &Flags, terminal: bool) -> Result<Given, String> {
             .map(pool_of)
             .transpose()
             .map_err(|e| format!("--pool: {e}"))?,
+        repository: repository::from_flags(f)?,
+        yes: f.yes,
         register: (!f.register.is_empty())
             .then(|| register_of(&f.register))
             .transpose()
@@ -925,14 +972,14 @@ fn ask_for<T>(
     q: Question,
     prompt: &str,
     parse: impl Fn(&str) -> Result<T, String>,
-) -> Result<T, String> {
+) -> Result<T, NoAnswer> {
     for _ in 0..TRIES {
         match parse(&ask.ask(q, prompt)?) {
             Ok(v) => return Ok(v),
             Err(e) => line(out, &e),
         }
     }
-    Err(NO_USABLE_ANSWER.into())
+    Err(NoAnswer::Refused(NO_USABLE_ANSWER.into()))
 }
 
 // ---- The sign-in ---------------------------------------------------------------------------
@@ -1140,7 +1187,7 @@ async fn questions(
 ) -> Result<Result<FirstFile, String>, String> {
     let not_written = |why: &str| Ok(Err(format!("not written: {why}")));
     let skip_from = |out: &mut dyn Write, first: usize, why: &str| {
-        for id in &STEPS[first..6] {
+        for id in &STEPS[first..SETTINGS] {
             step(out, "skipped", id, why);
         }
     };
@@ -1249,6 +1296,8 @@ async fn questions(
         products,
         types,
         pool_max,
+        // Chosen next ([`repository::choose`]).
+        repository: None,
     }))
 }
 
@@ -1304,6 +1353,8 @@ where
     Fut: std::future::Future<Output = ()>,
 {
     let given = check(&o.flags, o.terminal)?;
+    let places = repository::Places::new(&o.store.dir, o.home.as_deref());
+    places.check(&given)?;
     let file = o.store.dir.join(settings::FILE);
     let products = Products {
         given: &given,
@@ -1364,24 +1415,29 @@ where
         step(out, "done", "sign_in", &format!("signed in to {server}"));
     }
 
+    let mut repository_fine = true;
     if exists(&file)? {
-        for id in &STEPS[1..6] {
+        for id in &STEPS[1..REPOSITORY] {
             step(out, "skipped", id, "not asked: the settings file exists");
         }
-        step(out, "skipped", "settings", &kept(&file));
+        repository_fine = repository::offer(&given, &places, &file, ask, out)?;
         if let Some(text) = names_another(&file, &server) {
             line(out, &text);
         }
     } else {
         match questions(&o.store, &server, &given, ask, out).await? {
             Err(why) => step(out, "skipped", "settings", &why),
-            Ok(first) => {
+            Ok(mut first) => {
+                first.repository = repository::choose(&given, &places, ask, out)?;
                 let text = first.text()?;
                 // Private, like the credentials.
                 if write_new(&file, &text, 0o600)? {
                     let done = format!("wrote {}:", file.display());
                     step(out, "done", "settings", &done);
                     file_text(out, &text);
+                    if first.repository.is_some() {
+                        line(out, repository::BY_HAND);
+                    }
                     line(out, "Start the runner with `cosmea runner run`.");
                 } else {
                     step(out, "skipped", "settings", &kept(&file));
@@ -1412,6 +1468,9 @@ where
     let _ = write!(out, "{}", report.text());
     let _ = out.flush();
     let mut wrong = Vec::new();
+    if !repository_fine {
+        wrong.push("the repository was not added to the settings".into());
+    }
     if !failed.is_empty() {
         wrong.push(format!("not registered with: {}", failed.join(", ")));
     }
@@ -1431,7 +1490,7 @@ where
 
 fn kept(file: &Path) -> String {
     format!(
-        "{} exists and was not changed (init never changes it: edit it by hand)",
+        "{} exists and was not changed (init only ever adds a repository to it, after a yes: edit the rest by hand)",
         file.display()
     )
 }
@@ -1494,17 +1553,18 @@ fn dry_run(
             None
         }
     };
+    let places = repository::Places::new(&store.dir, products.home.as_deref());
     if exists(file)? {
-        for id in &STEPS[1..6] {
+        for id in &STEPS[1..REPOSITORY] {
             would(id, "skip this: the settings file exists");
         }
-        would("settings", &format!("leave {} as it is", file.display()));
+        repository::would(given, &places, file, out);
         if let Some(text) = server.as_deref().and_then(|s| names_another(file, s)) {
-            would("settings", &format!("say: {text}"));
+            step(out, "would", "settings", &format!("say: {text}"));
         }
     } else if given.workers == Some(false) {
         would("workers", "use: no");
-        for id in &STEPS[2..6] {
+        for id in &STEPS[2..SETTINGS] {
             would(id, "skip this: this computer offers no workers");
         }
         would("settings", "write no file: it is only for workers");
@@ -1542,7 +1602,8 @@ fn dry_run(
             }
         };
         would("pool", &pool);
-        let to = format!("write {} (mode 0600)", file.display());
+        would("repository", &repository::would_choose(given, &places));
+        let to = format!("write the new file {} (mode 0600)", file.display());
         match (
             server.clone(),
             given.workers,
@@ -1559,13 +1620,19 @@ fn dry_run(
                 Some(types),
                 Some(pool_max),
             ) => {
-                would("settings", &format!("{to}:"));
+                let and = if given.repository.is_none() && !given.yes {
+                    ", with the repository when one is named"
+                } else {
+                    ""
+                };
+                would("settings", &format!("{to}{and}:"));
                 let first = FirstFile {
                     server,
                     teams: teams.clone(),
                     products: products.clone(),
                     types: types.clone(),
                     pool_max,
+                    repository: given.repository.clone(),
                 };
                 file_text(out, &first.text()?);
             }
@@ -1707,7 +1774,7 @@ mod tests {
     /// The terminal's question with `input` typed: the answer and what was shown.
     fn on_terminal(input: &mut dyn BufRead) -> (Result<String, String>, String) {
         let mut out = Vec::new();
-        let answer = ask_line(input, &mut out, "Which? ");
+        let answer = ask_line(input, &mut out, "Which? ").map_err(String::from);
         (answer, String::from_utf8(out).unwrap())
     }
 
@@ -1778,7 +1845,8 @@ mod tests {
         let (mut out, mut editing) = (Vec::new(), true);
         let mut plain = || -> Result<Option<String>, String> { panic!("the plain reader read") };
         let prompt = "Teams:\n  1. one\nWhich? ";
-        let answer = ask_edited(&mut out, prompt, &mut editing, &mut edit, &mut plain);
+        let answer =
+            ask_edited(&mut out, prompt, &mut editing, &mut edit, &mut plain).map_err(String::from);
         assert_eq!(answer, Ok("aXb".into()));
         assert!(editing);
         assert_eq!(*shown.borrow(), ["Which? ", "Which? "]);
@@ -1801,7 +1869,8 @@ mod tests {
         );
         let (mut out, mut editing) = (Vec::new(), true);
         let mut plain = || -> Result<Option<String>, String> { panic!("the plain reader read") };
-        let answer = ask_edited(&mut out, "Which? ", &mut editing, &mut edit, &mut plain);
+        let answer = ask_edited(&mut out, "Which? ", &mut editing, &mut edit, &mut plain)
+            .map_err(String::from);
         assert_eq!(answer, Err(NO_EDITED_ANSWER.into()));
         assert_eq!(shown.borrow().len(), TRIES);
         let out = String::from_utf8(out).unwrap();
@@ -1820,7 +1889,8 @@ mod tests {
         let (mut out, mut editing) = (Vec::new(), true);
         let mut input: &[u8] = b"a\x1b[Db\nok\n";
         let mut plain = || read_answer(&mut input);
-        let answer = ask_edited(&mut out, "Which? ", &mut editing, &mut edit, &mut plain);
+        let answer = ask_edited(&mut out, "Which? ", &mut editing, &mut edit, &mut plain)
+            .map_err(String::from);
         assert_eq!(answer, Ok("ok".into()));
         let out = String::from_utf8(out).unwrap();
         assert_eq!(
@@ -1840,7 +1910,8 @@ mod tests {
             let (mut out, mut editing) = (Vec::new(), true);
             let mut plain =
                 || -> Result<Option<String>, String> { panic!("the plain reader read") };
-            let answer = ask_edited(&mut out, "Which? ", &mut editing, &mut edit, &mut plain);
+            let answer = ask_edited(&mut out, "Which? ", &mut editing, &mut edit, &mut plain)
+                .map_err(String::from);
             assert_eq!(answer, Err(want.into()));
             assert_eq!(
                 String::from_utf8(out).unwrap(),
@@ -1856,7 +1927,8 @@ mod tests {
         let (mut out, mut editing) = (Vec::new(), true);
         let mut input: &[u8] = b"\xed\x95\nyes\n";
         let mut plain = || read_answer(&mut input);
-        let answer = ask_edited(&mut out, "A\nWhich? ", &mut editing, &mut edit, &mut plain);
+        let answer = ask_edited(&mut out, "A\nWhich? ", &mut editing, &mut edit, &mut plain)
+            .map_err(String::from);
         assert_eq!(answer, Ok("yes".into()));
         assert!(!editing, "the plain reader takes over for later questions");
         assert_eq!(shown.borrow().len(), 1, "the editor was tried once");

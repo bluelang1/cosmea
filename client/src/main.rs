@@ -78,10 +78,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Set this computer up: sign in when needed, ask whether it offers agent workers, write a
-    /// first runner.toml when there is none, register cosmea with the agent products you say yes
-    /// to, offer the runner as a service, then run `doctor`. Prints every step. It never changes
-    /// a runner.toml that exists. macOS and Linux only.
+    /// Set this computer up: sign in when needed, ask whether it offers agent workers and in which
+    /// repository, write a first runner.toml when there is none, register cosmea with the agent
+    /// products you say yes to, offer the runner as a service, then run `doctor`. Prints every
+    /// step. A runner.toml that exists only ever gets a repository added at its end, after a yes.
+    /// macOS and Linux only.
     Init {
         /// The board server (default: the one this computer is signed in to, else asked).
         #[arg(long)]
@@ -101,6 +102,17 @@ enum Command {
         /// How many workers may run at once per product (1-64).
         #[arg(long, value_name = "N")]
         pool: Option<u32>,
+        /// A git checkout the workers may work in (its absolute path), for the new runner.toml or
+        /// added at the end of the one that exists. With --yes that is the yes to adding it.
+        #[arg(long, value_name = "FOLDER")]
+        repository: Option<std::path::PathBuf>,
+        /// The name tasks call that repository by (default: the folder's name).
+        #[arg(long, value_name = "NAME")]
+        repository_name: Option<String>,
+        /// A command a worker may run in that repository, like `cargo test` (repeatable). Without
+        /// one, workers can change files there and run nothing.
+        #[arg(long = "command", value_name = "COMMAND")]
+        commands: Vec<String>,
         /// An agent product to register cosmea with, through the product's own command:
         /// `claude`, `codex` or `gemini` (repeatable), or `none`.
         #[arg(long, value_name = "PRODUCT")]
@@ -704,6 +716,9 @@ async fn run(cli: Cli) -> Result<(), String> {
             teams,
             types,
             pool,
+            repository,
+            repository_name,
+            commands,
             register,
             wrappers,
             service,
@@ -718,6 +733,9 @@ async fn run(cli: Cli) -> Result<(), String> {
                 teams,
                 types,
                 pool,
+                repository,
+                repository_name,
+                commands,
                 register,
                 wrappers,
                 service: service.map(|s| s == "yes"),
