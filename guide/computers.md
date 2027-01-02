@@ -55,16 +55,22 @@ what is done.
 | `teams` | Whose tasks should this computer take? | The names of your teams, such as `example-team`. A new server lists no team yet. Type the name that you want to use. |
 | `types` | Which task types should it take? | For example `implement, test, research`. It takes no other types. |
 | `pool` | How many workers may run at once? | Press Enter for the suggested number. |
+| `repository` | In which repository may the workers work, what is its name, and which commands may they run there? | The absolute path of a git checkout, such as `/home/you/src/example-repo`. Then a name, or Enter for the folder's name. Then one command per line, such as `cargo test`, and Enter to end. |
 | `settings` | Writes `~/.config/cosmea/runner.toml` and shows it. | — |
 | `claude_code`, `codex`, `gemini` | Should it connect cosmea with this product? | See [Connect Claude Code](#connect-claude-code). |
 | `service` | Should the runner start now and at every sign-in? | `y` on a computer that offers workers. |
 | `doctor` | Checks the setup. | — |
 
-`init` never changes a `runner.toml` that exists. To change your answers later, edit the file.
+**To add a repository later,** run `init` again. When `runner.toml` exists and offers workers, the
+only one of the settings questions above that `init` asks is the one about a repository. It shows the entry, and adds it at the end of the file only if you say
+yes. Nothing else in the file changes. Then restart the runner, because it reads its settings only
+when it starts. For a service, run `cosmea runner service install` again, with the same options as
+before.
 
-**One step is left for you:** `init` does not ask for repositories. Until you add one, the runner
-takes only tasks with the workspace `none`. See
-[Settings most people change](#settings-most-people-change).
+To change anything else, edit the file. `init` does not ask for `network` and `read`, which some
+commands need. See [Settings most people change](#settings-most-people-change).
+
+Until the settings name a repository, the runner takes only tasks with the workspace `none`.
 
 To see every step without doing anything, add `--dry-run`. It asks nothing.
 

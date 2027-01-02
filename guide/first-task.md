@@ -20,8 +20,8 @@ Check each point. If one is missing, follow its link first.
 3. **This computer offers workers.** `cosmea init` wrote a settings file, `runner.toml`, with
    `workers = true`, your team, and the task types to take.
    See [Your computers](computers.md#set-a-computer-up).
-4. **The settings name your repository.** `cosmea init` does not add one. You add it by hand, as
-   the next section shows.
+4. **The settings name your repository.** `cosmea init` asks for it. If you named none, add it now,
+   as the next section shows.
 5. **The runner is running.** Run `cosmea status`. It prints a `runner:` line and a `pool:` line.
 6. **The Cosmea plugin is installed in Claude Code, and you restarted Claude Code after that.**
    See [Your computers](computers.md#connect-claude-code).
@@ -29,6 +29,14 @@ Check each point. If one is missing, follow its link first.
 ### Name your repository in the settings
 
 A worker changes code only in repositories that your settings name.
+
+The short way is to run `cosmea init` again. It asks for the folder, which must be a git checkout,
+for its name, and for the commands that a worker may run. It shows the entry, and adds it at the end
+of `runner.toml` only if you say yes. Nothing else in the file changes. Then continue with step 3
+below.
+
+`init` does not ask for `read` and `network`. If your commands need them, as in the example below, or
+if you want to change an entry, edit the file by hand:
 
 1. Open `~/.config/cosmea/runner.toml` in an editor.
 2. Add this at the end of the file. Use your own name, path and test command:

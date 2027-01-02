@@ -12,6 +12,20 @@ commands, settings, the API and the database schema may change between versions.
   the runner skips, each with its reason, in English, Korean or Japanese: at most 20, then how many
   more there are. `--json` has them in `notTaking` (a fixed reason code and its value, at most 500)
   and their number in `notTakingCount`. Before, only the log of `cosmea runner run -v` said it.
+- **`cosmea init` asks for a repository.** It asks for a folder the workers may work in, its name
+  and the commands they may run there, and writes the `[[repositories]]` entry. The folder must be
+  a git checkout outside cosmea's own settings folder; the home folder, or one above it, needs a
+  yes of its own and is refused with `--yes`. The options are `--repository`, `--repository-name`
+  and `--command`. `read` and `network`, which some commands need, are still added by hand.
+
+### Changed
+
+- **`cosmea init` can now add to a `runner.toml` that exists.** It used to leave such a file alone.
+  It shows the repository entry, asks, and only after a yes (or with `--yes` and `--repository`)
+  adds it at the end; nothing else in the file changes, and its permission bits are kept. A folder
+  that is there under the same name is skipped and its entry stays as it is, also when other
+  commands are given. A file that is a hard link, or that turns workers off, is left alone with a
+  sentence saying why. Restart a running runner afterwards.
 
 ### Fixed
 

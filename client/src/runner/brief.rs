@@ -247,7 +247,7 @@ pub fn strip_format(text: &str) -> String {
 
 /// Characters that only look like something: variation selectors and Hangul fillers.
 /// Removed like format characters.
-fn invisible(c: char) -> bool {
+pub(crate) fn invisible(c: char) -> bool {
     matches!(c,
         '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}' | '\u{180B}'..='\u{180D}'
         | '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}')

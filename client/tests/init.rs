@@ -345,8 +345,10 @@ impl Prompt for Browser {
 struct Answers {
     typed: Vec<(Question, String)>,
     asked: Vec<(Question, String)>,
-    /// Runs before the answer to the pool question.
+    /// Runs before the answer to the pool question, or to the one about adding a repository.
     meanwhile: Option<Box<dyn FnOnce()>>,
+    /// How this question ends once its answers are used up.
+    end: Option<(Question, init::NoAnswer)>,
 }
 
 fn typed(a: &[(Question, &str)]) -> Answers {
@@ -357,9 +359,14 @@ fn typed(a: &[(Question, &str)]) -> Answers {
 }
 
 impl Ask for Answers {
-    fn ask(&mut self, q: Question, prompt: &str) -> Result<String, String> {
+    fn ask(&mut self, q: Question, prompt: &str) -> Result<String, init::NoAnswer> {
         self.asked.push((q, prompt.to_string()));
-        if q == Question::Pool {
+        if let Some((at, why)) = &self.end {
+            if *at == q && !self.typed.iter().any(|(t, _)| *t == q) {
+                return Err(why.clone());
+            }
+        }
+        if [Question::Pool, Question::RepositoryAdd].contains(&q) {
             if let Some(f) = self.meanwhile.take() {
                 f();
             }
@@ -498,6 +505,7 @@ fn every_choice_makes_a_file_the_runner_accepts() {
                 let f = FirstFile {
                     server: "https://board.example.com".into(),
                     teams: teams.clone(),
+                    repository: None,
                     products: init::WORKER_PRODUCTS.map(String::from).to_vec(),
                     types: types.clone(),
                     pool_max,
@@ -727,6 +735,641 @@ async fn a_file_made_while_init_asks_is_not_changed() {
     );
 }
 
+// ---- 3b. A repository for the workers ----
+
+/// Settings of the user's own, without a line end at the end.
+const MINE: &str = "# mine\nteams = [\"t\"]   # a team\nproducts = [\"claude\"]\ntypes = [\"test\"]\nworkers = true\n\n[review]\n# the end";
+
+/// A folder with a `.git` in it.
+fn checkout(c: &Computer, name: &str) -> String {
+    let p = c.root.join(name);
+    fs::create_dir_all(p.join(".git")).unwrap();
+    p.to_str().unwrap().to_string()
+}
+
+fn put_settings(c: &Computer, text: &str, mode: u32) {
+    fs::write(c.file(), text).unwrap();
+    chmod(&c.file(), mode);
+}
+
+fn with_repository(server: &str, path: &str, commands: &[&str]) -> Flags {
+    Flags {
+        repository: Some(path.into()),
+        commands: strings(commands),
+        ..all_flags(server)
+    }
+}
+
+#[tokio::test]
+async fn the_first_file_gets_the_repository_and_its_commands() {
+    let b = Board::start().await;
+    let c = Computer::signed_in(&b.origin);
+    let app = checkout(&c, "app");
+    let root = c.root.to_str().unwrap().to_string();
+    use Question::*;
+    let a = typed(&[
+        YES,
+        (Teams, "core"),
+        (Types, "test"),
+        (Repository, "src/app"),
+        (Repository, &root),
+        (Repository, &app),
+        (RepositoryName, "two words"),
+        (RepositoryCommand, "npm ci"),
+        (RepositoryCommand, "cargo test"),
+        (RepositoryCommand, "npm  run lint"),
+    ]);
+    let r = c.init(Flags::default(), a).await;
+    assert_eq!(r.result, Ok(()), "{}", r.out);
+    r.all_steps();
+    // Every refusal is in the rule's own words, and the question comes again.
+    for why in [
+        "the path must be absolute\n",
+        init::NO_CHECKOUT,
+        "one word, without spaces or control characters\n",
+        "`npm ci` fetches or runs outside code\n",
+    ] {
+        assert!(r.out.contains(why), "{why}\n{}", r.out);
+    }
+    let times = |q| r.questions().iter().filter(|a| **a == q).count();
+    assert_eq!(
+        (
+            times(Repository),
+            times(RepositoryName),
+            times(RepositoryCommand)
+        ),
+        (3, 2, 4)
+    );
+    // The new file is not one to be added to.
+    assert_eq!(times(RepositoryAdd), 0);
+    let s = Settings::load(&c.file()).unwrap();
+    let [repo] = s.repositories.as_slice() else {
+        panic!("{:?}", s.repositories)
+    };
+    assert_eq!(repo.names, ["app"]);
+    assert_eq!(repo.path, Path::new(&app));
+    assert_eq!(
+        repo.policy.commands,
+        [
+            strings(&["cargo", "test"]),
+            strings(&["npm", "run", "lint"])
+        ]
+    );
+    assert!(r.out.contains("    [[repositories]]\n    name = \"app\"\n"));
+}
+
+#[tokio::test]
+async fn three_refused_commands_keep_the_answers_before_them() {
+    let b = Board::start().await;
+    use Question::*;
+    let bad = (RepositoryCommand, "npm ci");
+    let good = (RepositoryCommand, "cargo test");
+    // A command that is taken starts the count again.
+    for (commands, kept, asked) in [
+        (vec![bad, bad, good, bad, bad, bad], "cargo test", 6),
+        (vec![bad, bad, bad], "none", 3),
+    ] {
+        for exists in [false, true] {
+            let c = Computer::signed_in(&b.origin);
+            let app = checkout(&c, "app");
+            if exists {
+                put_settings(&c, MINE, 0o600);
+            }
+            let mut a = vec![YES, (Teams, "core"), (Types, "test"), (Repository, &app)];
+            a.extend(&commands);
+            // Never read: no more commands are asked for.
+            a.extend([(RepositoryCommand, "cargo build"), (RepositoryAdd, "yes")]);
+            let r = c.init(Flags::default(), typed(&a)).await;
+            assert_eq!(r.result, Ok(()), "{}", r.out);
+            r.all_steps();
+            let times = |q| r.questions().iter().filter(|a| **a == q).count();
+            assert_eq!(times(RepositoryCommand), asked);
+            let said = format!("3 refused commands in a row: no more are asked for. Commands kept: {kept}. Add more later by editing the settings file.\n");
+            assert_eq!(r.out.matches(&said).count(), 1, "{}", r.out);
+            let s = Settings::load(&c.file()).unwrap();
+            let want: &[Vec<String>] = match kept {
+                "none" => &[],
+                _ => &[strings(&["cargo", "test"])],
+            };
+            assert_eq!(s.repositories[0].policy.commands, want);
+        }
+    }
+    // The other questions end as before.
+    let c = Computer::signed_in(&b.origin);
+    put_settings(&c, MINE, 0o600);
+    let no_folder = (Repository, "relative");
+    let a = typed(&[no_folder, no_folder, no_folder]);
+    let r = c.init(Flags::default(), a).await;
+    assert_eq!(r.result, Err(init::NO_USABLE_ANSWER.into()));
+}
+
+#[tokio::test]
+async fn enter_names_no_repository() {
+    let b = Board::start().await;
+    let c = Computer::signed_in(&b.origin);
+    let a = typed(&[YES, (Question::Teams, "core"), (Question::Types, "test")]);
+    let r = c.init(Flags::default(), a).await;
+    assert_eq!(r.result, Ok(()), "{}", r.out);
+    assert_eq!(r.step("repository").0, "skipped");
+    assert!(Settings::load(&c.file()).unwrap().repositories.is_empty());
+}
+
+#[tokio::test]
+async fn a_repository_is_added_at_the_end_of_an_existing_file() {
+    let b = Board::start().await;
+    for (old, mode) in [
+        (MINE.to_string(), 0o600),
+        (format!("{MINE}\n"), 0o644),
+        (
+            format!("{MINE}\n[[repositories]]\nname = \"x\"\npath = \"/x\"\n"),
+            0o600,
+        ),
+    ] {
+        for yes in [false, true] {
+            let c = Computer::signed_in(&b.origin);
+            let app = checkout(&c, "app");
+            put_settings(&c, &old, mode);
+            let outside = tree(&c.root, Some(&c.cfg()));
+            let (f, a) = if yes {
+                let f = with_repository(&b.origin, &app, &["cargo test"]);
+                (f, typed(&[]))
+            } else {
+                let a = typed(&[
+                    (Question::Repository, &app),
+                    (Question::RepositoryCommand, "cargo test"),
+                    (Question::RepositoryAdd, "y"),
+                ]);
+                (Flags::default(), a)
+            };
+            let r = c.init(f, a).await;
+            assert_eq!(r.result, Ok(()), "{}", r.out);
+            r.all_steps();
+            let new = fs::read_to_string(c.file()).unwrap();
+            let added = new.strip_prefix(&old).expect("the old bytes stay");
+            let block = format!(
+                "[[repositories]]\nname = \"app\"\npath = \"{app}\"\ncommands = [\"cargo test\"]\n"
+            );
+            assert_eq!(added.trim_start(), block);
+            // Exactly that was shown, with the file's path.
+            let shown: String = block.lines().map(|l| format!("    {l}\n")).collect();
+            assert!(r.out.contains(&shown), "{}", r.out);
+            assert!(r.out.contains(&c.file().display().to_string()));
+            assert_eq!(r.out.matches(init::RESTART).count(), 1, "{}", r.out);
+            let (was, is) = (
+                Settings::parse(&old).unwrap(),
+                Settings::load(&c.file()).unwrap(),
+            );
+            assert_eq!(is.repositories.len(), was.repositories.len() + 1);
+            let now = fs::metadata(c.file()).unwrap().permissions().mode();
+            assert_eq!(now & 0o777, mode);
+            assert_eq!(r.step("settings").0, "done");
+            assert_eq!(outside, tree(&c.root, Some(&c.cfg())));
+            assert_eq!(fs::read_dir(c.cfg()).unwrap().count(), 3, "no file is left");
+        }
+    }
+}
+
+#[tokio::test]
+async fn without_a_yes_the_existing_file_stays_as_it_is() {
+    let b = Board::start().await;
+    for (folder, answer) in [(true, ""), (true, "no"), (false, "yes")] {
+        let c = Computer::signed_in(&b.origin);
+        let app = checkout(&c, "app");
+        put_settings(&c, MINE, 0o600);
+        let before = tree(&c.root, None);
+        let a = typed(&[
+            (Question::Repository, if folder { app.as_str() } else { "" }),
+            (Question::RepositoryAdd, answer),
+        ]);
+        let r = c.init(Flags::default(), a).await;
+        assert_eq!(r.result, Ok(()), "{}", r.out);
+        assert_eq!(r.questions().contains(&Question::RepositoryAdd), folder);
+        assert!(r.step("settings").1.contains("was not changed"));
+        assert!(!r.out.contains(init::RESTART));
+        assert_eq!(before, tree(&c.root, None));
+    }
+    // No workers: no question.
+    let c = Computer::signed_in(&b.origin);
+    put_settings(&c, MINE, 0o600);
+    let f = Flags {
+        workers: Some(false),
+        ..Flags::default()
+    };
+    let r = c.init(f, typed(&[])).await;
+    assert_eq!(r.questions(), [Question::Service], "{}", r.out);
+}
+
+#[tokio::test]
+async fn a_repository_that_is_there_is_not_added_again() {
+    let b = Board::start().await;
+    let c = Computer::signed_in(&b.origin);
+    let (app, web) = (checkout(&c, "app"), checkout(&c, "web"));
+    let link = c.root.join("link").to_str().unwrap().to_string();
+    symlink(&app, &link).unwrap();
+    let text = format!("{MINE}\n[[repositories]]\nname = \"app\"\npath = \"{app}\"\n");
+    put_settings(&c, &text, 0o600);
+    let before = tree(&c.root, None);
+    let named = |path: &str, name: &str| Flags {
+        repository_name: Some(name.into()),
+        ..with_repository(&b.origin, path, &[])
+    };
+    for (path, name, why) in [
+        (&web, "app", "already have a repository with that name"),
+        (&app, "other", "already have that folder, as app"),
+        (&link, "other", "already have that folder, as app"),
+    ] {
+        let r = c.init(named(path, name), typed(&[])).await;
+        let (state, said) = r.step("settings");
+        assert_eq!(state, "failed");
+        assert!(said.contains(why), "{said}");
+        let want = "the repository was not added to the settings";
+        assert_eq!(r.result, Err(want.into()));
+    }
+    // The same one again is done already.
+    let r = c.init(named(&app, "app"), typed(&[])).await;
+    assert_eq!(r.result, Ok(()), "{}", r.out);
+    assert_eq!(r.step("settings").0, "skipped");
+    // At a terminal the question comes again.
+    let a = typed(&[
+        (Question::Repository, &link),
+        (Question::Repository, &web),
+        (Question::RepositoryName, "app"),
+    ]);
+    let r = c.init(Flags::default(), a).await;
+    assert!(r.out.contains("already have that folder, as app"));
+    assert!(r.out.contains("already have a repository with that name"));
+    assert_eq!(r.step("repository").1, format!("web ({web})"));
+    assert_eq!(before, tree(&c.root, None));
+}
+
+#[tokio::test]
+async fn nothing_is_added_to_a_file_that_cannot_be_used_or_is_a_link() {
+    let b = Board::start().await;
+    for (text, mode, linked) in [
+        ("not = [toml", 0o600, false),
+        ("nonsense = 1\n", 0o600, false),
+        (MINE, 0o622, false),
+        (MINE, 0o600, true),
+    ] {
+        let c = Computer::signed_in(&b.origin);
+        let app = checkout(&c, "app");
+        put_settings(&c, text, mode);
+        if linked {
+            fs::rename(c.file(), c.root.join("target")).unwrap();
+            symlink(c.root.join("target"), c.file()).unwrap();
+        }
+        let before = tree(&c.root, None);
+        let r = c
+            .init(with_repository(&b.origin, &app, &[]), typed(&[]))
+            .await;
+        assert_eq!(before, tree(&c.root, None));
+        assert_eq!(r.step("settings").0, "failed", "{}", r.out);
+        assert!(r.result.unwrap_err().contains("repository was not added"));
+    }
+}
+
+#[tokio::test]
+async fn a_file_that_changes_during_the_question_is_not_overwritten() {
+    let b = Board::start().await;
+    let c = Computer::signed_in(&b.origin);
+    let app = checkout(&c, "app");
+    put_settings(&c, MINE, 0o600);
+    let (file, theirs) = (c.file(), format!("{MINE}\n# theirs\n"));
+    let text = theirs.clone();
+    let mut a = typed(&[
+        (Question::Repository, &app),
+        (Question::RepositoryAdd, "yes"),
+    ]);
+    a.meanwhile = Some(Box::new(move || fs::write(file, text).unwrap()));
+    let r = c.init(Flags::default(), a).await;
+    assert!(r.step("settings").1.contains("was changed meanwhile"));
+    assert!(r.result.is_err());
+    assert_eq!(fs::read_to_string(c.file()).unwrap(), theirs);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_repository_options_are_checked_before_anything_is_done() {
+    let b = Board::start().await;
+    let c = Computer::signed_in(&b.origin);
+    let app = checkout(&c, "app");
+    let odd = checkout(&c, "two words");
+    let before = tree(&c.root, None);
+    let root = c.root.to_str().unwrap();
+    for (more, want) in [
+        (
+            vec!["--command", "cargo test"],
+            "--command: only with --repository",
+        ),
+        (
+            vec!["--repository-name", "x"],
+            "--repository-name: only with --repository",
+        ),
+        (
+            vec!["--repository", "app"],
+            "--repository: the path must be absolute",
+        ),
+        (
+            vec!["--repository", root],
+            "--repository: that is not a git checkout (a folder that holds .git)",
+        ),
+        (
+            vec!["--repository", &odd],
+            "--repository: the folder's name cannot be the repository's name; add --repository-name",
+        ),
+        (
+            vec!["--repository", &app, "--repository-name", "a b"],
+            "--repository-name: one word, without spaces or control characters",
+        ),
+        (
+            vec!["--repository", &app, "--command", "npm ci"],
+            "--command: `npm ci` fetches or runs outside code",
+        ),
+    ] {
+        let mut args = all_args(&b.origin);
+        args.extend(more);
+        let (code, out, err) = c.cosmea(&args, &[]).await;
+        assert_eq!((code, out.as_str()), (1, ""), "{want}");
+        assert_eq!(err, format!("cosmea: {want}\n"));
+    }
+    let mut f = with_repository(&b.origin, &app, &[]);
+    f.workers = Some(false);
+    let r = c.init(f, typed(&[])).await;
+    let want = "--repository: only with `--workers yes`";
+    assert_eq!((r.result, r.out.as_str()), (Err(want.into()), ""));
+    assert_eq!(before, tree(&c.root, None));
+    assert_eq!(b.asked(), Vec::<String>::new());
+
+    // The good ones, with the program: a dry run, then the file.
+    let mut args = all_args(&b.origin);
+    args.extend(["--repository", &app, "--repository-name", "example"]);
+    args.extend(["--command", "cargo test", "--command", "npm run lint"]);
+    let mut dry = args.clone();
+    dry.push("--dry-run");
+    let (code, out, _) = c.cosmea(&dry, &[]).await;
+    assert!(code == 0 && out.contains("write the new file "), "{out}");
+    assert!(out.contains("    name = \"example\"\n"), "{out}");
+    assert_eq!(before, tree(&c.root, None));
+    let (code, out, err) = c.cosmea(&args, &[]).await;
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    let s = Settings::load(&c.file()).unwrap();
+    assert_eq!(s.repositories[0].names, ["example"]);
+    assert_eq!(s.repositories[0].policy.commands.len(), 2);
+}
+
+#[tokio::test]
+async fn a_dry_run_shows_what_would_be_added_and_writes_nothing() {
+    let b = Board::start().await;
+    let c = Computer::signed_in(&b.origin);
+    let app = checkout(&c, "app");
+    put_settings(&c, MINE, 0o600);
+    let before = tree(&c.root, None);
+    for yes in [true, false] {
+        let f = Flags {
+            dry_run: true,
+            yes,
+            ..with_repository(&b.origin, &app, &["cargo test"])
+        };
+        let r = c.init(f, typed(&[])).await;
+        assert_eq!((r.result.clone(), r.asked.len()), (Ok(()), 0), "{}", r.out);
+        r.all_steps();
+        let text = r.step("settings").1;
+        assert!(text.contains("add this at the end of "), "{text}");
+        assert_eq!(text.starts_with("after a yes, "), !yes, "{text}");
+        assert!(r.out.contains("    commands = [\"cargo test\"]\n"));
+    }
+    let f = Flags {
+        dry_run: true,
+        ..Flags::default()
+    };
+    let r = c.init(f, typed(&[])).await;
+    assert!(r.step("repository").1.starts_with("ask for "), "{}", r.out);
+    assert_eq!(before, tree(&c.root, None));
+}
+
+/// Only a question whose tries were all refused goes on: Ctrl-C and the end of the input stop
+/// `init`, with commands accepted already, and nothing is written.
+#[tokio::test]
+async fn a_stop_at_a_command_ends_init_and_writes_nothing() {
+    use init::NoAnswer::{Refused, Stopped};
+    use Question::*;
+    let b = Board::start().await;
+    for exists in [true, false] {
+        for end in [
+            Stopped(init::STOPPED.into()),
+            Stopped(init::INPUT_ENDED.into()),
+            // The kind decides, not the text.
+            Stopped(init::NO_TEXT_ANSWER.into()),
+            Refused(init::NO_TEXT_ANSWER.into()),
+        ] {
+            let c = Computer::signed_in(&b.origin);
+            let app = checkout(&c, "app");
+            if exists {
+                put_settings(&c, MINE, 0o600);
+            }
+            let before = tree(&c.root, None);
+            let mut a = typed(&[
+                YES,
+                (Teams, "core"),
+                (Types, "test"),
+                (Repository, &app),
+                (RepositoryCommand, "cargo test"),
+                (RepositoryAdd, "yes"),
+            ]);
+            a.end = Some((RepositoryCommand, end.clone()));
+            let r = c.init(Flags::default(), a).await;
+            if let Stopped(why) = end {
+                assert_eq!(r.result, Err(why));
+                assert_eq!(r.questions().last(), Some(&RepositoryCommand));
+                assert_eq!(before, tree(&c.root, None));
+            } else {
+                assert_eq!(r.result, Ok(()), "{}", r.out);
+                let s = Settings::load(&c.file()).unwrap();
+                assert_eq!(s.repositories[0].policy.commands.len(), 1);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn windows_line_ends_and_a_byte_order_mark_stay() {
+    let b = Board::start().await;
+    let windows = MINE.replace('\n', "\r\n");
+    for old in [
+        windows.clone(),
+        format!("{windows}\r\n"),
+        format!("\u{feff}{MINE}\n"),
+    ] {
+        let c = Computer::signed_in(&b.origin);
+        let app = checkout(&c, "app");
+        put_settings(&c, &old, 0o600);
+        let f = with_repository(&b.origin, &app, &["cargo test"]);
+        let r = c.init(f, typed(&[])).await;
+        assert_eq!(r.result, Ok(()), "{}", r.out);
+        let new = fs::read(c.file()).unwrap();
+        assert!(new.starts_with(old.as_bytes()));
+        let s = Settings::load(&c.file()).unwrap();
+        assert_eq!(s.repositories.len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_added_where_workers_are_off_or_the_file_has_two_names() {
+    let b = Board::start().await;
+    let off = MINE.replace("workers = true", "workers = false");
+    for (text, linked, why) in [
+        (off.as_str(), false, "workers turned off"),
+        (MINE, true, "has another name too (a hard link)"),
+    ] {
+        let c = Computer::signed_in(&b.origin);
+        let app = checkout(&c, "app");
+        put_settings(&c, text, 0o600);
+        if linked {
+            fs::hard_link(c.file(), c.root.join("other name")).unwrap();
+        }
+        let before = tree(&c.root, None);
+        let f = with_repository(&b.origin, &app, &["cargo test"]);
+        let dry = Flags {
+            dry_run: true,
+            ..f.clone()
+        };
+        let r = c.init(f, typed(&[])).await;
+        let (state, said) = r.step("settings");
+        assert!(state == "failed" && said.contains(why), "{}", r.out);
+        let want = "the repository was not added to the settings";
+        assert!(r.result.unwrap_err().contains(want));
+        let said = c.init(dry, typed(&[])).await.step("settings").1;
+        assert!(said.contains("add nothing") && said.contains(why), "{said}");
+        // Without the option nothing is asked about a repository either.
+        let r = c.init(Flags::default(), typed(&[])).await;
+        assert!(!r.questions().contains(&Question::Repository));
+        assert_eq!(before, tree(&c.root, None));
+    }
+}
+
+#[tokio::test]
+async fn cosmeas_folder_and_paths_that_mislead_are_refused() {
+    let b = Board::start().await;
+    let c = Computer::signed_in(&b.origin);
+    put_settings(&c, MINE, 0o600);
+    let (cfg, inside) = (checkout(&c, "cfg"), checkout(&c, "cfg/inside"));
+    let link = c.root.join("link").to_str().unwrap().to_string();
+    symlink(&inside, &link).unwrap();
+    let up = format!("{}/../app", checkout(&c, "app"));
+    let (zero, filler) = (checkout(&c, "a\u{200b}b"), checkout(&c, "a\u{3164}b"));
+    let before = tree(&c.root, None);
+    for (path, why) in [
+        (&cfg, "cosmea's own settings folder"),
+        (&inside, "cosmea's own settings folder"),
+        (&link, "cosmea's own settings folder"),
+        (&up, "must not contain `..`"),
+        (&zero, "characters that cannot be shown"),
+        (&filler, "characters that cannot be shown"),
+    ] {
+        let r = c
+            .init(with_repository(&b.origin, path, &[]), typed(&[]))
+            .await;
+        let said = r.result.unwrap_err();
+        assert!(said.starts_with("--repository: "), "{said}");
+        assert!(said.contains(why) && r.out.is_empty(), "{said}");
+        // At a terminal it is asked again.
+        let a = typed(&[(Question::Repository, path)]);
+        let r = c.init(Flags::default(), a).await;
+        assert!(r.out.contains(why), "{}", r.out);
+        let asked = r.questions();
+        let times = asked.iter().filter(|q| **q == Question::Repository);
+        assert_eq!(times.count(), 2);
+    }
+    let named = Flags {
+        repository_name: Some("a\u{200b}b".into()),
+        ..with_repository(&b.origin, c.root.join("app").to_str().unwrap(), &[])
+    };
+    let said = c.init(named, typed(&[])).await.result.unwrap_err();
+    assert!(said.contains("characters that cannot be shown"), "{said}");
+    assert_eq!(before, tree(&c.root, None));
+}
+
+#[tokio::test]
+async fn the_home_folder_needs_a_yes_of_its_own() {
+    use Question::*;
+    let b = Board::start().await;
+    for exists in [true, false] {
+        for option in [true, false] {
+            for (answer, yes) in [("", false), ("no", false), ("yes", true)] {
+                let c = Computer::signed_in(&b.origin);
+                let home = c.root.to_str().unwrap().to_string();
+                fs::create_dir(c.root.join(".git")).unwrap();
+                if exists {
+                    put_settings(&c, MINE, 0o600);
+                }
+                let before = tree(&c.root, None);
+                let with_yes = with_repository(&b.origin, &home, &[]);
+                let f = if option {
+                    Flags {
+                        yes: false,
+                        ..with_yes.clone()
+                    }
+                } else {
+                    Flags::default()
+                };
+                // With --yes nobody can confirm it.
+                let r = c.init(with_yes, typed(&[])).await;
+                let said = r.result.unwrap_err();
+                assert!(said.contains("home folder") && r.out.is_empty(), "{said}");
+                assert_eq!(before, tree(&c.root, None));
+
+                let a = typed(&[
+                    YES,
+                    (Teams, "core"),
+                    (Types, "test"),
+                    (Repository, &home),
+                    (RepositoryHome, answer),
+                    (RepositoryAdd, "yes"),
+                ]);
+                let r = c.init(f, a).await;
+                assert_eq!(r.result, Ok(()), "{}", r.out);
+                let asked = r.questions();
+                assert_eq!(asked.iter().filter(|q| **q == RepositoryHome).count(), 1);
+                assert!(r.out.contains("Warning: that is your home folder"));
+                let s = Settings::load(&c.file()).unwrap();
+                assert_eq!(s.repositories.len(), usize::from(yes), "{}", r.out);
+                if exists && !yes {
+                    assert_eq!(before, tree(&c.root, None));
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn what_init_leaves_out_is_said() {
+    use Question::*;
+    let b = Board::start().await;
+    for exists in [true, false] {
+        let c = Computer::signed_in(&b.origin);
+        let app = checkout(&c, "app");
+        if exists {
+            put_settings(&c, MINE, 0o600);
+        }
+        let a = typed(&[
+            YES,
+            (Teams, "core"),
+            (Types, "test"),
+            (Repository, &app),
+            (RepositoryCommand, "cargo test"),
+            (RepositoryCommand, "cargo  test"),
+            (RepositoryAdd, "yes"),
+        ]);
+        let r = c.init(Flags::default(), a).await;
+        assert_eq!(r.result, Ok(()), "{}", r.out);
+        for said in [
+            "that command is in the list already\n",
+            "init does not ask for `read` and `network`: ",
+        ] {
+            assert_eq!(r.out.matches(said).count(), 1, "{}", r.out);
+        }
+    }
+}
+
 // ---- 4. No secret is read ----
 
 #[tokio::test]
@@ -745,7 +1388,7 @@ async fn no_question_asks_for_a_secret() {
     use Question::*;
     assert_eq!(
         r.questions(),
-        [Server, Workers, Products, Teams, Types, Pool, Service]
+        [Server, Workers, Products, Teams, Types, Pool, Repository, Service]
     );
     for (_, prompt) in &r.asked {
         let p = prompt.to_lowercase();
@@ -988,8 +1631,8 @@ async fn a_second_run_changes_nothing() {
     // With the questions of a terminal it is the same.
     let r = c.init(Flags::default(), typed(&[YES])).await;
     assert_eq!(r.result, Ok(()), "{}", r.out);
-    // Not installed, so it is offered again.
-    assert_eq!(r.questions(), [Question::Service]);
+    // No repository was named and the service is not installed, so both are offered again.
+    assert_eq!(r.questions(), [Question::Repository, Question::Service]);
     assert_eq!(before, tree(&c.root, None));
 }
 
@@ -2945,18 +3588,19 @@ async fn a_yes_installs_the_service_once() {
             assert!(between.contains(&part), "{part}: {}", r.out);
         }
 
-        // Again: nothing is asked, loaded or written.
+        // Again: the service is not asked about, loaded or written.
         let before = tree(&c.root, None);
         let no_option = Flags {
             register: strings(&["none"]),
             ..Flags::default()
         };
-        for flags in [no_option, wants_service(&b.origin)] {
+        let asked: [&[Question]; 2] = [&[Question::Repository], &[]];
+        for (flags, asked) in [no_option, wants_service(&b.origin)].into_iter().zip(asked) {
             let r = c
                 .init_with(flags, typed(&[SERVICE_YES]), &f.bin(), Limits::default())
                 .await;
             assert_eq!(r.result, Ok(()), "{}", r.out);
-            assert_eq!(r.questions(), []);
+            assert_eq!(r.questions(), asked);
             let want = ("skipped".to_string(), "already installed".to_string());
             assert_eq!(r.step("service"), want);
             assert_eq!(c.manager.calls(), ["state", "state"]);
